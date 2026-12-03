@@ -1207,196 +1207,287 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Minimizes the automaton by merging equivalent states.
+    /// Minimizes the automaton by computing the coarsest language-equivalent partition
+    /// of its states using Hopcroft-style partition refinement.
     /// This method updates the states, transitions, and associated internal data structures.
     /// </summary>
     private void Minimize()
     {
-        var numStatesOld = _statesList[0].Length;
-        var statesMap = new int[numStatesOld];
-        var positions = new int[numStatesOld];
+        var oldStates = _statesList[0];
+        var oldAdjacency = _adjacencyList[0];
+        var numStatesOld = oldStates.Length;
+        var numEvents = _eventsUnion.Length;
 
-        int k, l, numStates;
-        int iState = 0, numEvents = _eventsUnion.Length;
-        var hasEvents = new bool[numEvents];
-        var transitions = new int[numEvents];
-
-        for (var i = 0; i < numStatesOld; ++i)
+        if (numStatesOld <= 1)
         {
-            statesMap[i] = i;
-            positions[i] = i;
+            Name = "Min(" + Name + ")";
+            return;
         }
 
-        while (true)
+        // Build reverse transitions in CSR format: for each destination state v,
+        // revOffsets[v]..revOffsets[v + 1] lists (revEvents[k], revOrigins[k])
+        // such that delta(origin, e) = v.
+        var revCounts = new int[numStatesOld];
+        var totalTransitions = 0;
+        for (var origin = 0; origin < numStatesOld; ++origin)
         {
-            var changed = false;
-            RadixSort(statesMap, positions);
-            numStates = 0;
-            for (var i = 0; i < numStatesOld;)
+            var outgoing = oldAdjacency[origin];
+            totalTransitions += outgoing.Count;
+            for (var j = 0; j < outgoing.Count; ++j)
+                revCounts[outgoing[j].s]++;
+        }
+
+        var revOffsets = new int[numStatesOld + 1];
+        for (var s = 0; s < numStatesOld; ++s)
+            revOffsets[s + 1] = revOffsets[s] + revCounts[s];
+
+        var revEvents = new int[totalTransitions];
+        var revOrigins = new int[totalTransitions];
+        var revCursor = new int[numStatesOld];
+        Array.Copy(revOffsets, revCursor, numStatesOld);
+
+        for (var origin = 0; origin < numStatesOld; ++origin)
+        {
+            var outgoing = oldAdjacency[origin];
+            for (var j = 0; j < outgoing.Count; ++j)
             {
-                var nextState = false;
-                k = positions[i];
-                if (statesMap[k] != k)
-                {
-                    ++i;
-                    continue;
-                }
+                var (e, dest) = outgoing[j];
+                var idx = revCursor[dest]++;
+                revEvents[idx] = e;
+                revOrigins[idx] = origin;
+            }
+        }
 
-                ++numStates;
-                for (var e = 0; e < numEvents; ++e)
-                {
-                    hasEvents[e] = _adjacencyList[0].TryGet(k, e, out int val);
-                    if (hasEvents[e]) transitions[e] = val;
-                }
+        // Refinable partition representation:
+        // - elements[blockStart[b] .. blockEnd[b]) holds the states in block b.
+        // - location[s] is the index of state s in elements.
+        // - blockOf[s] is the block id containing state s.
+        var elements = new int[numStatesOld];
+        var location = new int[numStatesOld];
+        var blockOf = new int[numStatesOld];
+        var blockStart = new int[numStatesOld];
+        var blockEnd = new int[numStatesOld];
 
-                var j = i + 1;
-                while (true)
+        // Initial partition: {unmarked, marked}, dropping any empty block.
+        var unmarkedCount = 0;
+        for (var s = 0; s < numStatesOld; ++s)
+            if (!oldStates[s].IsMarked) unmarkedCount++;
+
+        int blockCount;
+        if (unmarkedCount == 0 || unmarkedCount == numStatesOld)
+        {
+            for (var s = 0; s < numStatesOld; ++s)
+            {
+                elements[s] = s;
+                location[s] = s;
+                blockOf[s] = 0;
+            }
+
+            blockStart[0] = 0;
+            blockEnd[0] = numStatesOld;
+            blockCount = 1;
+        }
+        else
+        {
+            var uPos = 0;
+            var mPos = unmarkedCount;
+            for (var s = 0; s < numStatesOld; ++s)
+            {
+                if (!oldStates[s].IsMarked)
                 {
-                    while (j < numStatesOld && statesMap[positions[j]] == k) ++j;
-                    if (j >= numStatesOld) break;
-                    l = positions[j];
-                    for (var e = numEvents - 1; e >= 0; --e)
+                    elements[uPos] = s;
+                    location[s] = uPos;
+                    blockOf[s] = 0;
+                    uPos++;
+                }
+                else
+                {
+                    elements[mPos] = s;
+                    location[s] = mPos;
+                    blockOf[s] = 1;
+                    mPos++;
+                }
+            }
+
+            blockStart[0] = 0;
+            blockEnd[0] = unmarkedCount;
+            blockStart[1] = unmarkedCount;
+            blockEnd[1] = numStatesOld;
+            blockCount = 2;
+        }
+
+        // Scratch structures reused across refinement steps.
+        var predsByEvent = new List<int>[numEvents];
+        var touchedEvents = new List<int>();
+        var touchedBlocks = new List<int>();
+        var splitCount = new int[numStatesOld];
+        var splitEnd = new int[numStatesOld];
+
+        // Every initial block and every newly created (smaller-half) block is processed once
+        // in FIFO order. Processing all initial blocks is required for partial DFAs so that
+        // states with a defined transition into a block are separated from states lacking one.
+        for (var splitter = 0; splitter < blockCount; ++splitter)
+        {
+            if (blockCount == numStatesOld) break;
+
+            var cStart = blockStart[splitter];
+            var cEnd = blockEnd[splitter];
+
+            // Snapshot incoming transitions grouped by event before splitting any blocks,
+            // so even if splitter splits itself on an earlier event, later events still
+            // refine against the full snapshot.
+            touchedEvents.Clear();
+            for (var i = cStart; i < cEnd; ++i)
+            {
+                var dest = elements[i];
+                var rStart = revOffsets[dest];
+                var rEnd = revOffsets[dest + 1];
+                for (var r = rStart; r < rEnd; ++r)
+                {
+                    var e = revEvents[r];
+                    var list = predsByEvent[e];
+                    if (list == null)
                     {
-                        if (hasEvents[e] == _adjacencyList[0].TryGet(l, e, out int val) &&
-                            (!hasEvents[e] || statesMap[transitions[e]] == statesMap[val])) continue;
-                        nextState = true;
-                        break;
+                        list = new List<int>();
+                        predsByEvent[e] = list;
                     }
 
-                    if (nextState) break;
+                    if (list.Count == 0)
+                        touchedEvents.Add(e);
 
-                    if (_statesList[0][k].IsMarked != _statesList[0][l].IsMarked) break;
-                    statesMap[l] = k;
-                    changed = true;
-                    ++j;
+                    list.Add(revOrigins[r]);
                 }
-
-                i = j;
             }
 
-            if (!changed) break;
-            for (var i = 0; i < numStatesOld; ++i)
+            for (var ti = 0; ti < touchedEvents.Count; ++ti)
             {
-                k = i;
-                while (statesMap[k] != k) k = statesMap[k];
-                if (i != k) statesMap[i] = k;
+                var e = touchedEvents[ti];
+                var preds = predsByEvent[e];
+
+                touchedBlocks.Clear();
+                for (var pi = 0; pi < preds.Count; ++pi)
+                {
+                    var u = preds[pi];
+                    var b = blockOf[u];
+                    if (splitCount[b] == 0)
+                    {
+                        touchedBlocks.Add(b);
+                        splitEnd[b] = blockStart[b];
+                    }
+
+                    var loc = location[u];
+                    var target = splitEnd[b];
+                    if (loc >= target)
+                    {
+                        var other = elements[target];
+                        elements[target] = u;
+                        elements[loc] = other;
+                        location[u] = target;
+                        location[other] = loc;
+                        splitEnd[b] = target + 1;
+                        splitCount[b]++;
+                    }
+                }
+
+                preds.Clear();
+
+                for (var bi = 0; bi < touchedBlocks.Count; ++bi)
+                {
+                    var b = touchedBlocks[bi];
+                    var countIn = splitCount[b];
+                    splitCount[b] = 0;
+
+                    var start = blockStart[b];
+                    var end = blockEnd[b];
+                    var total = end - start;
+
+                    if (countIn == total) continue;
+
+                    var newBlock = blockCount++;
+                    var countOut = total - countIn;
+                    var mid = start + countIn;
+
+                    // Always assign the smaller half to newBlock so every state halves its
+                    // block size when entering a new block (O((n + |E|) log n) total work).
+                    if (countIn <= countOut)
+                    {
+                        blockStart[newBlock] = start;
+                        blockEnd[newBlock] = mid;
+                        blockStart[b] = mid;
+                    }
+                    else
+                    {
+                        blockStart[newBlock] = mid;
+                        blockEnd[newBlock] = end;
+                        blockEnd[b] = mid;
+                    }
+
+                    for (var k = blockStart[newBlock]; k < blockEnd[newBlock]; ++k)
+                        blockOf[elements[k]] = newBlock;
+                }
             }
         }
 
-        var newStates = new AbstractState[numStates];
-        var newTransitions = new AdjacencyMatrix(numStates, numEvents, true);
-        var initial = 0;
+        // Build minimized states and transitions, ensuring the initial state's block is at index 0.
+        var initialBlock = blockOf[0];
+        var newStates = new AbstractState[blockCount];
+        var newTransitions = new AdjacencyMatrix(blockCount, numEvents, true);
 
-        for (var i = 0; i < numStatesOld; ++i)
+        for (var b = 0; b < blockCount; ++b)
         {
-            k = positions[i];
-            if (statesMap[k] == k)
+            var start = blockStart[b];
+            var end = blockEnd[b];
+            var len = end - start;
+            if (len > 1)
+                Array.Sort(elements, start, len);
+
+            var newIdx = b == initialBlock ? 0 : b == 0 ? initialBlock : b;
+
+            if (len == 1)
             {
-                if (k == 0) initial = iState;
-                newStates[iState] = _statesList[0][k];
-                statesMap[k] = iState++;
+                newStates[newIdx] = oldStates[elements[start]];
+            }
+            else if (len == 2)
+            {
+                newStates[newIdx] = oldStates[elements[start]].MergeWith(oldStates[elements[start + 1]]);
             }
             else
             {
-                var pos = statesMap[statesMap[k]];
-                if (k == 0) initial = pos;
-                newStates[pos] = newStates[pos].MergeWith(_statesList[0][k]);
-                statesMap[k] = pos;
+                var totalParts = 0;
+                for (var k = start; k < end; ++k)
+                    totalParts += oldStates[elements[k]].S.Length;
+
+                var parts = new AbstractState[totalParts];
+                var offset = 0;
+                for (var k = start; k < end; ++k)
+                {
+                    var sParts = oldStates[elements[k]].S;
+                    Array.Copy(sParts, 0, parts, offset, sParts.Length);
+                    offset += sParts.Length;
+                }
+
+                newStates[newIdx] = new CompoundState(parts, oldStates[elements[start]].Marking);
             }
-        }
 
-        if (initial != 0) (newStates[0], newStates[initial]) = (newStates[initial], newStates[0]);
-
-        for (var i = 0; i < numStatesOld; ++i)
-        {
-            k = statesMap[i];
-            k = k == 0 ? initial : k == initial ? 0 : k;
-            for (var e = 0; e < numEvents; ++e)
+            // Every state in block b shares identical outgoing transitions modulo blockOf.
+            var rep = elements[start];
+            var repTransitions = oldAdjacency[rep];
+            for (var j = 0; j < repTransitions.Count; ++j)
             {
-                if (!_adjacencyList[0].TryGet(i, e, out int val)) continue;
-                l = statesMap[val];
-                l = l == 0 ? initial : l == initial ? 0 : l;
-                newTransitions.Add(k, e, l);
+                var (e, dest) = repTransitions[j];
+                var destBlock = blockOf[dest];
+                var newDest = destBlock == initialBlock ? 0 : destBlock == 0 ? initialBlock : destBlock;
+                newTransitions.Add(newIdx, e, newDest);
             }
         }
+
+        newTransitions.TrimExcess();
 
         _statesList[0] = newStates;
         _adjacencyList[0] = newTransitions;
         _maxSize[0] = (1 << MinNumOfBits(newStates.Length)) - 1;
         Size = newStates.Length;
         Name = "Min(" + Name + ")";
-    }
-
-    /// <summary>
-    /// Performs a radix sort on the positions array based on the states and transitions.
-    /// This method is used by the minimization process.
-    /// </summary>
-    /// <param name="map">An array mapping old state indices to new ones.</param>
-    /// <param name="positions">The array of state positions to be sorted.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void RadixSort(int[] map, int[] positions)
-    {
-        int n = positions.Length;
-
-        // Cache references for efficiency.
-        var states = _statesList[0];
-        var adjacency = _adjacencyList[0];
-        var events = _eventsUnion;
-
-        // Auxiliary array for sorted positions.
-        var b = new int[n];
-        // Bucket array with one extra element.
-        var bucket = new int[n + 1];
-
-        // -------- 1) Sort based on IsMarked property --------
-        for (int i = 0; i < n; i++)
-            bucket[states[positions[i]].IsMarked ? 1 : 0]++;
-
-        bucket[1] += bucket[0];
-
-        for (int i = n - 1; i >= 0; i--)
-        {
-            int pos = positions[i];
-            bool marked = states[pos].IsMarked;
-            b[--bucket[marked ? 1 : 0]] = pos;
-        }
-
-        // Swap references instead of copying arrays.
-        var temp = positions;
-        positions = b;
-        b = temp;
-
-        bucket[0] = bucket[1] = 0;
-
-        // -------- 2) Sort by transitions for each event --------
-        int eventCount = events.Length;
-        for (int e = 0; e < eventCount; e++)
-        {
-            Array.Clear(bucket, 0, n + 1);
-
-            for (int i = 0; i < n; i++)
-            {
-                int pos = positions[i];
-                int dest = adjacency.TryGet(pos, e, out int val) ? map[val] : n;
-                bucket[dest]++;
-            }
-
-            for (int i = 1; i <= n; i++)
-            {
-                bucket[i] += bucket[i - 1];
-            }
-
-            for (int i = n - 1; i >= 0; i--)
-            {
-                int pos = positions[i];
-                int dest = adjacency.TryGet(pos, e, out int val) ? map[val] : n;
-                b[--bucket[dest]] = pos;
-            }
-
-            temp = positions;
-            positions = b;
-            b = temp;
-        }
     }
 
     /// <summary>
