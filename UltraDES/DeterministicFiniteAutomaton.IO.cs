@@ -1,9 +1,8 @@
 ﻿using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Runtime.Serialization;
-using System.Runtime.Serialization.Formatters.Binary;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
@@ -47,18 +46,337 @@ partial class DeterministicFiniteAutomaton
         }
     }
 
+    // Custom little-endian binary format ("ULDS" v1) used by SerializeAutomaton / DeserializeAutomaton.
+    // Replaces legacy System.Runtime.Serialization.Formatters.Binary.BinaryFormatter (insecure; removed in .NET 9).
+    //
+    // Layout (little-endian integers, UTF-8 length-prefixed strings via BinaryWriter/BinaryReader):
+    //   [0..3]  Magic: 4 ASCII bytes 'U', 'L', 'D', 'S'
+    //   [4..5]  Version: UInt16 (currently 1)
+    //   Name:   string (automaton name, empty string if null)
+    //   Events: Int32 count, followed by `count` entries:
+    //             byte kind (0 = Event, 1 = Epsilon, 2 = Empty)
+    //             if kind == 0: string alias, byte controllability (0 = Uncontrollable, 1 = Controllable)
+    //   States: Int32 count, followed by `count` recursively encoded states:
+    //             byte kind (0 = State, 1 = CompoundState)
+    //             byte marking (0 = Unmarked, 1 = Marked)
+    //             if kind == 0: string alias
+    //             if kind == 1: Int32 componentCount, followed by `componentCount` child states
+    //   InitialStateIndex: Int32 (-1 if StateCount == 0; otherwise 0 <= index < StateCount)
+    //   Transitions: Int32 count, followed by `count` triples of (Int32 originIdx, Int32 eventIdx, Int32 destIdx)
+    private static readonly byte[] BinaryMagic = { (byte)'U', (byte)'L', (byte)'D', (byte)'S' };
+    private const ushort BinaryFormatVersion = 1;
+    private const byte EventKindStandard = 0;
+    private const byte EventKindEpsilon = 1;
+    private const byte EventKindEmpty = 2;
+    private const byte StateKindSimple = 0;
+    private const byte StateKindCompound = 1;
+    private const int MaxStateNestingDepth = 64;
+    private static readonly UTF8Encoding BinaryUtf8Encoding = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     /// <summary>
-    /// Deserializes an automaton from a binary file.
+    /// Deserializes an automaton from a binary file written in the UltraDES binary format (<c>ULDS</c> v1).
     /// </summary>
+    /// <remarks>
+    /// Files produced by older versions of UltraDES using <c>BinaryFormatter</c> are no longer supported
+    /// because <c>BinaryFormatter</c> is insecure and was removed in .NET 9. If a legacy <c>BinaryFormatter</c>
+    /// stream is detected, a <see cref="NotSupportedException"/> is thrown with migration guidance.
+    /// </remarks>
     /// <param name="filepath">The path of the file to deserialize.</param>
     /// <returns>A new instance of <see cref="DeterministicFiniteAutomaton"/> loaded from the file.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="filepath"/> is <c>null</c>.</exception>
+    /// <exception cref="NotSupportedException">
+    /// Thrown when the file is a legacy <c>BinaryFormatter</c> stream or uses an unsupported <c>ULDS</c> format version.
+    /// </exception>
+    /// <exception cref="InvalidDataException">
+    /// Thrown when the file does not contain a valid <c>ULDS</c> header or is truncated or corrupted.
+    /// </exception>
     public static DFA DeserializeAutomaton(string filepath)
     {
-        IFormatter formatter = new BinaryFormatter();
-        Stream stream = new FileStream(filepath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        var obj = (DFA)formatter.Deserialize(stream);
-        stream.Close();
-        return obj;
+        if (filepath is null)
+            throw new ArgumentNullException(nameof(filepath));
+
+        using var stream = new FileStream(filepath, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+        var header = new byte[17];
+        var bytesRead = ReadUpTo(stream, header, 0, header.Length);
+
+        if (bytesRead >= BinaryMagic.Length &&
+            header[0] == BinaryMagic[0] &&
+            header[1] == BinaryMagic[1] &&
+            header[2] == BinaryMagic[2] &&
+            header[3] == BinaryMagic[3])
+        {
+            stream.Seek(BinaryMagic.Length, SeekOrigin.Begin);
+            using var reader = new BinaryReader(stream, BinaryUtf8Encoding, leaveOpen: true);
+            try
+            {
+                return ReadAutomatonBinary(reader);
+            }
+            catch (EndOfStreamException ex)
+            {
+                throw new InvalidDataException(
+                    "Invalid automaton binary file: unexpected end of file while reading automaton data.", ex);
+            }
+            catch (DecoderFallbackException ex)
+            {
+                throw new InvalidDataException(
+                    "Invalid automaton binary file: invalid UTF-8 string data.", ex);
+            }
+            catch (FormatException ex)
+            {
+                throw new InvalidDataException(
+                    "Invalid automaton binary file: malformed string length encoding.", ex);
+            }
+        }
+
+        if (LooksLikeBinaryFormatterStream(header, bytesRead))
+        {
+            throw new NotSupportedException(
+                "This file appears to have been written by an older version of UltraDES using BinaryFormatter. " +
+                "BinaryFormatter format is no longer supported because it is insecure and was removed in .NET 9. " +
+                "Re-export the automaton from a previous version of UltraDES via XML, JSON, ADS, or FSM, " +
+                "or rewrite it using the current SerializeAutomaton method.");
+        }
+
+        if (bytesRead < BinaryMagic.Length)
+        {
+            throw new InvalidDataException(
+                "Invalid automaton binary file: file is too short to contain a valid 'ULDS' header.");
+        }
+
+        throw new InvalidDataException(
+            "Invalid automaton binary file: unrecognized format header (expected 'ULDS').");
+    }
+
+    private static int ReadUpTo(Stream stream, byte[] buffer, int offset, int count)
+    {
+        var totalRead = 0;
+        while (totalRead < count)
+        {
+            var n = stream.Read(buffer, offset + totalRead, count - totalRead);
+            if (n == 0)
+                break;
+            totalRead += n;
+        }
+
+        return totalRead;
+    }
+
+    private static bool LooksLikeBinaryFormatterStream(byte[] header, int bytesRead)
+    {
+        // MS-NRBF SerializedStreamHeader (17 bytes):
+        //   [0]      RecordTypeEnum = 0x00 (SerializedStreamHeader)
+        //   [1..4]   TopId (Int32, typically 1)
+        //   [5..8]   HeaderId (Int32, typically -1)
+        //   [9..12]  MajorVersion (Int32, 1)
+        //   [13..16] MinorVersion (Int32, 0)
+        if (bytesRead >= 17 && header[0] == 0x00)
+        {
+            var majorVersion = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(9, 4));
+            var minorVersion = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(13, 4));
+            if (majorVersion == 1 && minorVersion == 0)
+                return true;
+        }
+
+        // Also recognize shorter streams starting with SerializedStreamHeader (0x00) and root id 1.
+        if (bytesRead >= 5 && header[0] == 0x00)
+        {
+            var topId = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(1, 4));
+            if (topId == 1)
+                return true;
+        }
+
+        return false;
+    }
+
+    private static DFA ReadAutomatonBinary(BinaryReader reader)
+    {
+        var version = reader.ReadUInt16();
+        if (version != BinaryFormatVersion)
+        {
+            throw new NotSupportedException(
+                $"Unsupported UltraDES binary format version {version}. Supported version: {BinaryFormatVersion}.");
+        }
+
+        var name = reader.ReadString();
+
+        var eventCount = reader.ReadInt32();
+        if (eventCount < 0)
+            throw new InvalidDataException($"Invalid automaton binary file: negative event count ({eventCount}).");
+        if (reader.BaseStream.CanSeek && eventCount > reader.BaseStream.Length - reader.BaseStream.Position)
+            throw new InvalidDataException("Invalid automaton binary file: event count exceeds remaining file length.");
+
+        var events = new AbstractEvent[eventCount];
+        for (var i = 0; i < eventCount; ++i)
+            events[i] = ReadBinaryEvent(reader);
+
+        var stateCount = reader.ReadInt32();
+        if (stateCount < 0)
+            throw new InvalidDataException($"Invalid automaton binary file: negative state count ({stateCount}).");
+        if (reader.BaseStream.CanSeek && stateCount * 2L > reader.BaseStream.Length - reader.BaseStream.Position)
+            throw new InvalidDataException("Invalid automaton binary file: state count exceeds remaining file length.");
+
+        var states = new AbstractState[stateCount];
+        for (var i = 0; i < stateCount; ++i)
+            states[i] = ReadBinaryState(reader);
+
+        var initialStateIndex = reader.ReadInt32();
+        if (stateCount == 0)
+        {
+            if (initialStateIndex != -1)
+            {
+                throw new InvalidDataException(
+                    $"Invalid automaton binary file: empty automaton must have initial state index -1 (found {initialStateIndex}).");
+            }
+        }
+        else if (initialStateIndex < 0 || initialStateIndex >= stateCount)
+        {
+            throw new InvalidDataException(
+                $"Invalid automaton binary file: initial state index {initialStateIndex} is out of range [0, {stateCount - 1}].");
+        }
+
+        var transitionCount = reader.ReadInt32();
+        if (transitionCount < 0)
+            throw new InvalidDataException($"Invalid automaton binary file: negative transition count ({transitionCount}).");
+        if (reader.BaseStream.CanSeek && transitionCount * 12L > reader.BaseStream.Length - reader.BaseStream.Position)
+            throw new InvalidDataException("Invalid automaton binary file: transition count exceeds remaining file length.");
+
+        var transitions = new List<Transition>(transitionCount);
+        for (var i = 0; i < transitionCount; ++i)
+        {
+            var originIdx = reader.ReadInt32();
+            var eventIdx = reader.ReadInt32();
+            var destIdx = reader.ReadInt32();
+
+            if (originIdx < 0 || originIdx >= stateCount)
+                throw new InvalidDataException($"Invalid automaton binary file: transition {i} origin index {originIdx} is out of range.");
+            if (eventIdx < 0 || eventIdx >= eventCount)
+                throw new InvalidDataException($"Invalid automaton binary file: transition {i} event index {eventIdx} is out of range.");
+            if (destIdx < 0 || destIdx >= stateCount)
+                throw new InvalidDataException($"Invalid automaton binary file: transition {i} destination index {destIdx} is out of range.");
+
+            transitions.Add(new Transition(states[originIdx], events[eventIdx], states[destIdx]));
+        }
+
+        if (stateCount == 0)
+            return new DFA(0) { Name = name, _eventsUnion = events, Size = 0 };
+
+        return new DFA(transitions, states[initialStateIndex], name);
+    }
+
+    private static void WriteBinaryEvent(BinaryWriter writer, AbstractEvent ev)
+    {
+        if (ev is Epsilon)
+        {
+            writer.Write(EventKindEpsilon);
+            return;
+        }
+
+        if (ev is Empty)
+        {
+            writer.Write(EventKindEmpty);
+            return;
+        }
+
+        writer.Write(EventKindStandard);
+        writer.Write((ev is Event standard ? standard.Alias : ev.ToString()) ?? string.Empty);
+        writer.Write((byte)ev.Controllability);
+    }
+
+    private static AbstractEvent ReadBinaryEvent(BinaryReader reader)
+    {
+        var kind = reader.ReadByte();
+        switch (kind)
+        {
+            case EventKindStandard:
+                var alias = reader.ReadString();
+                var controllabilityByte = reader.ReadByte();
+                if (controllabilityByte != (byte)UltraDES.Controllability.Uncontrollable &&
+                    controllabilityByte != (byte)UltraDES.Controllability.Controllable)
+                {
+                    throw new InvalidDataException(
+                        $"Invalid automaton binary file: unrecognized event controllability value {controllabilityByte}.");
+                }
+
+                return new Event(alias, (Controllability)controllabilityByte);
+
+            case EventKindEpsilon:
+                return Epsilon.EpsilonEvent;
+
+            case EventKindEmpty:
+                return Empty.EmptyEvent;
+
+            default:
+                throw new InvalidDataException(
+                    $"Invalid automaton binary file: unrecognized event kind {kind}.");
+        }
+    }
+
+    private static void WriteBinaryState(BinaryWriter writer, AbstractState state)
+    {
+        if (state is AbstractCompoundState compound)
+        {
+            writer.Write(StateKindCompound);
+            writer.Write((byte)compound.Marking);
+            var components = compound.S ?? Array.Empty<AbstractState>();
+            writer.Write(components.Length);
+            foreach (var component in components)
+                WriteBinaryState(writer, component);
+            return;
+        }
+
+        writer.Write(StateKindSimple);
+        writer.Write((byte)state.Marking);
+        writer.Write((state is State simple ? simple.Alias : state.ToString()) ?? string.Empty);
+    }
+
+    private static AbstractState ReadBinaryState(BinaryReader reader, int depth = 0)
+    {
+        if (depth > MaxStateNestingDepth)
+        {
+            throw new InvalidDataException(
+                $"Invalid automaton binary file: compound state nesting depth exceeds maximum allowed ({MaxStateNestingDepth}).");
+        }
+
+        var kind = reader.ReadByte();
+        var markingByte = reader.ReadByte();
+        if (markingByte != (byte)Marking.Unmarked && markingByte != (byte)Marking.Marked)
+        {
+            throw new InvalidDataException(
+                $"Invalid automaton binary file: unrecognized state marking value {markingByte}.");
+        }
+
+        var marking = (Marking)markingByte;
+
+        switch (kind)
+        {
+            case StateKindSimple:
+                var alias = reader.ReadString();
+                return new State(alias, marking);
+
+            case StateKindCompound:
+                var componentCount = reader.ReadInt32();
+                if (componentCount < 0)
+                {
+                    throw new InvalidDataException(
+                        $"Invalid automaton binary file: negative compound state component count ({componentCount}).");
+                }
+
+                if (reader.BaseStream.CanSeek && componentCount * 2L > reader.BaseStream.Length - reader.BaseStream.Position)
+                {
+                    throw new InvalidDataException(
+                        "Invalid automaton binary file: compound state component count exceeds remaining file length.");
+                }
+
+                var components = new AbstractState[componentCount];
+                for (var i = 0; i < componentCount; ++i)
+                    components[i] = ReadBinaryState(reader, depth + 1);
+                return new CompoundState(components, marking);
+
+            default:
+                throw new InvalidDataException(
+                    $"Invalid automaton binary file: unrecognized state kind {kind}.");
+        }
     }
 
     /// <summary>
@@ -505,15 +823,106 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Serializes the automaton into a binary file.
+    /// Serializes the automaton into a binary file using the UltraDES little-endian binary format (<c>ULDS</c> v1).
     /// </summary>
+    /// <remarks>
+    /// This method writes a custom little-endian binary format starting with the 4-byte ASCII magic
+    /// <c>ULDS</c> and a 16-bit version header (currently <c>1</c>), storing the automaton name, UTF-8 events
+    /// and controllability, simple and nested compound states with markings, initial state index, and transitions.
+    /// It does not use <c>BinaryFormatter</c> (which is insecure and was removed in .NET 9).
+    /// </remarks>
     /// <param name="filepath">The file path where the automaton will be saved.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="filepath"/> is <c>null</c>.</exception>
     public void SerializeAutomaton(string filepath)
     {
-        IFormatter formatter = new BinaryFormatter();
-        Stream stream = new FileStream(filepath, FileMode.Create, FileAccess.Write, FileShare.None);
-        formatter.Serialize(stream, this);
-        stream.Close();
+        if (filepath is null)
+            throw new ArgumentNullException(nameof(filepath));
+
+        var events = new List<AbstractEvent>();
+        var eventIndex = new Dictionary<AbstractEvent, int>();
+        foreach (var ev in Events)
+        {
+            if (!eventIndex.ContainsKey(ev))
+            {
+                eventIndex.Add(ev, events.Count);
+                events.Add(ev);
+            }
+        }
+
+        var states = new List<AbstractState>();
+        var stateIndex = new Dictionary<AbstractState, int>();
+        foreach (var state in States)
+        {
+            if (!stateIndex.ContainsKey(state))
+            {
+                stateIndex.Add(state, states.Count);
+                states.Add(state);
+            }
+        }
+
+        var initialStateIndex = -1;
+        var initialState = InitialState;
+        if (initialState != null)
+        {
+            if (!stateIndex.TryGetValue(initialState, out initialStateIndex))
+            {
+                initialStateIndex = states.Count;
+                stateIndex.Add(initialState, initialStateIndex);
+                states.Add(initialState);
+            }
+        }
+
+        var transitions = new List<(int Origin, int Trigger, int Destination)>();
+        foreach (var t in Transitions)
+        {
+            if (!stateIndex.TryGetValue(t.Origin, out var originIdx))
+            {
+                originIdx = states.Count;
+                stateIndex.Add(t.Origin, originIdx);
+                states.Add(t.Origin);
+            }
+
+            if (!eventIndex.TryGetValue(t.Trigger, out var triggerIdx))
+            {
+                triggerIdx = events.Count;
+                eventIndex.Add(t.Trigger, triggerIdx);
+                events.Add(t.Trigger);
+            }
+
+            if (!stateIndex.TryGetValue(t.Destination, out var destIdx))
+            {
+                destIdx = states.Count;
+                stateIndex.Add(t.Destination, destIdx);
+                states.Add(t.Destination);
+            }
+
+            transitions.Add((originIdx, triggerIdx, destIdx));
+        }
+
+        using var stream = new FileStream(filepath, FileMode.Create, FileAccess.Write, FileShare.None);
+        using var writer = new BinaryWriter(stream, BinaryUtf8Encoding, leaveOpen: false);
+
+        writer.Write(BinaryMagic);
+        writer.Write(BinaryFormatVersion);
+        writer.Write(Name ?? string.Empty);
+
+        writer.Write(events.Count);
+        foreach (var ev in events)
+            WriteBinaryEvent(writer, ev);
+
+        writer.Write(states.Count);
+        foreach (var state in states)
+            WriteBinaryState(writer, state);
+
+        writer.Write(initialStateIndex);
+
+        writer.Write(transitions.Count);
+        foreach (var (origin, trigger, destination) in transitions)
+        {
+            writer.Write(origin);
+            writer.Write(trigger);
+            writer.Write(destination);
+        }
     }
 
     /// <summary>
