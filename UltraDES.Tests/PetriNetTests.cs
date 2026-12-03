@@ -23,7 +23,7 @@ public class PetriNetTests
         Assert.Empty(net.EnabledTransitions(m1));
     }
 
-    [Fact(Skip = "bug: IncidenceMatrix uses pre - post (Weight(p,t) - Weight(t,p)); the textbook incidence matrix is C = post - pre, so the sign is inverted (expected +1 for a place that t feeds, got -1)")]
+    [Fact]
     public void IncidenceMatrix_ProducerConsumerArc_HasExpectedEntries()
     {
         var p = new Place("p");
@@ -76,7 +76,7 @@ public class PetriNetTests
         });
     }
 
-    [Fact(Skip = "bug: IsSiphon checks S• ⊆ •S (which is the trap condition) and IsTrap checks •S ⊆ S• (the siphon condition): names are swapped relative to the textbook")]
+    [Fact]
     public void SiphonAndTrap_TextbookSourcePlaceAndFullCycle()
     {
         // p1 --t1--> p2 --t2--> p1. {p1,p2} is both a siphon and a trap.
@@ -106,7 +106,7 @@ public class PetriNetTests
         if (libSiphon != textbookSiphonPA || libTrap != textbookTrapPA)
         {
             Assert.True(libSiphon == textbookSiphonPA && libTrap == textbookTrapPA,
-                $"Siphon/trap names appear swapped or incorrect: IsSiphon({{pA}})={libSiphon} (textbook {textbookSiphonPA}), IsTrap({{pA}})={libTrap} (textbook {textbookTrapPA}). Library IsSiphon checks S• ⊆ •S (trap) and IsTrap checks •S ⊆ S• (siphon).");
+                $"Siphon/trap incorrect: IsSiphon({{pA}})={libSiphon} (textbook {textbookSiphonPA}), IsTrap({{pA}})={libTrap} (textbook {textbookTrapPA}).");
         }
     }
 

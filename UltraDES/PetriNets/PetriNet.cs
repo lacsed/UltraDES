@@ -136,20 +136,32 @@ namespace UltraDES.PetriNets
                 (mark, p) => mark.Update(p, mark[p] + _weights[t][p]));
         public Marking Fire(Marking m, IEnumerable<Transition> transitions) => transitions.Aggregate(m, Fire);
 
+        /// <summary>
+        /// Determines whether the given set of places <c>S</c> is a siphon, i.e. <c>•S ⊆ S•</c>
+        /// (every transition that puts tokens into <c>S</c> also takes tokens from <c>S</c>).
+        /// </summary>
+        /// <param name="places">The set of places <c>S</c>.</param>
+        /// <returns><c>true</c> if <c>•S ⊆ S•</c>; otherwise, <c>false</c>.</returns>
         public bool IsSiphon(IEnumerable<Place> places)
         {
             var sInput = new HashSet<Transition>(places.SelectMany(Inputs));
             var sOutput = new HashSet<Transition>(places.SelectMany(Outputs));
 
-            return sOutput.IsSubsetOf(sInput);
+            return sInput.IsSubsetOf(sOutput);
         }
 
+        /// <summary>
+        /// Determines whether the given set of places <c>S</c> is a trap, i.e. <c>S• ⊆ •S</c>
+        /// (every transition that takes tokens from <c>S</c> also puts tokens into <c>S</c>).
+        /// </summary>
+        /// <param name="places">The set of places <c>S</c>.</param>
+        /// <returns><c>true</c> if <c>S• ⊆ •S</c>; otherwise, <c>false</c>.</returns>
         public bool IsTrap(IEnumerable<Place> places)
         {
             var sInput = new HashSet<Transition>(places.SelectMany(Inputs));
             var sOutput = new HashSet<Transition>(places.SelectMany(Outputs));
 
-            return sInput.IsSubsetOf(sOutput);
+            return sOutput.IsSubsetOf(sInput);
         }
 
         public IEnumerable<(Marking o, Transition t, Marking d)> CoverabilityTree(Marking m0)
@@ -258,6 +270,14 @@ namespace UltraDES.PetriNets
             return aux.Any(a => a.o.Values.Any(v => v.val == null) || a.d.Values.Any(v => v.val == null)) ? null : aux;
         }
 
+        /// <summary>
+        /// Computes the incidence matrix <c>C = Post − Pre</c>, where
+        /// <c>C[i, j] = Weight(t_j, p_i) − Weight(p_i, t_j)</c> is the net token change in place <c>p_i</c>
+        /// when transition <c>t_j</c> fires (so <c>M' = M + C · u</c>).
+        /// </summary>
+        /// <param name="placeIdx">Maps each place to its row index in the returned matrix.</param>
+        /// <param name="transitionIdx">Maps each transition to its column index in the returned matrix.</param>
+        /// <returns>The incidence matrix <c>C = Post − Pre</c> indexed by <c>[placeIdx[p], transitionIdx[t]]</c>.</returns>
         public int[,] IncidenceMatrix(out Dictionary<Place,int> placeIdx, out Dictionary<Transition, int> transitionIdx)
         {
             var p = _places.ToArray();
@@ -272,7 +292,7 @@ namespace UltraDES.PetriNets
             {
                 for (int j = 0; j < t.Length; j++)
                 {
-                    m[i, j] = (int) Weight(p[i], t[j]) - (int) Weight(t[j], p[i]);
+                    m[i, j] = (int) Weight(t[j], p[i]) - (int) Weight(p[i], t[j]);
                 }   
             }
 
