@@ -62,4 +62,4 @@ net.ShowPetriNet("Resource", m0);
 coverability.ShowGraph("Coverability");
 ```
 
-`CoverabilityTree` explores firing sequences and introduces `ω` when token growth is unbounded. `CoverabilityGraph` merges equivalent coverability markings. `ReachabilityTree` enumerates reachable markings without the `ω` abstraction and may not terminate for an unbounded net. `ToDotCode` and `ShowPetriNet` export or display the net.
+`CoverabilityTree` explores firing sequences and introduces `ω` when token growth is unbounded. `CoverabilityGraph` merges equivalent coverability markings. `ReachabilityTree` returns the edges of the (finite) reachability tree for a bounded net and `null` when the coverability tree contains `ω` (unbounded net). `Fire` throws `InvalidOperationException` when the transition is not enabled; the `+` operator keeps arc weights and throws if the same arc has different weights in the two nets. `ToDotCode` and `ShowPetriNet` export or display the net.

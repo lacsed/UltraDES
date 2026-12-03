@@ -74,7 +74,8 @@ namespace UltraDES.PetriNets
         {
             if (other is null) return false;
             if (ReferenceEquals(this, other)) return true;
-            return !_dic.Except(other._dic).Any();
+            // Same token count (or ω) in every place; like the indexer, a place absent from a marking counts as 0.
+            return _dic.Keys.Concat(other._dic.Keys).Distinct().All(p => this[p] == other[p]);
         }
 
         /// <summary>
@@ -96,7 +97,18 @@ namespace UltraDES.PetriNets
         /// <returns>A hash code for this instance, suitable for use in hashing algorithms and data structures like a hash table.</returns>
         public override int GetHashCode()
         {
-            return (_dic != null ? _dic.GetHashCode() : 0);
+            // Content based and consistent with Equals: order independent and ignoring places with 0 tokens.
+            unchecked
+            {
+                var hash = 0;
+                foreach (var kvp in _dic)
+                {
+                    if (kvp.Value == 0u) continue;
+                    hash += kvp.Key.GetHashCode() * 397 ^ (kvp.Value.HasValue ? kvp.Value.Value.GetHashCode() : -1);
+                }
+
+                return hash;
+            }
         }
 
         /// <summary>
@@ -163,7 +175,7 @@ namespace UltraDES.PetriNets
             if(t1._dic.Keys.Except(t2._dic.Keys).Any() || t2._dic.Keys.Except(t1._dic.Keys).Any())
                 throw new Exception("The markings must have the same places");
 
-            return t1._dic.Keys.All(p => t1[p] != null && (t2[p] == null || t1[p] <= t2[p]));
+            return t1._dic.Keys.All(p => t2[p] == null || (t1[p] != null && t1[p] <= t2[p]));
         }
 
         /// <summary>
@@ -178,7 +190,7 @@ namespace UltraDES.PetriNets
             if (t1._dic.Keys.Except(t2._dic.Keys).Any() || t2._dic.Keys.Except(t1._dic.Keys).Any())
                 throw new Exception("The markings must have the same places");
 
-            return t1._dic.Keys.All(p => t2[p] != null && (t1[p] == null || t1[p] >= t2[p]));
+            return t1._dic.Keys.All(p => t1[p] == null || (t2[p] != null && t1[p] >= t2[p]));
         }
 
         /// <summary>

@@ -98,7 +98,7 @@ namespace UltraDES.PetriNets
             Name = name;
             foreach (var (x, y) in arcs)
             {
-                var w = 0u;
+                var w = 1u;
                 if (x is Place)
                 {
                     _places.Add(x as Place);
@@ -131,9 +131,41 @@ namespace UltraDES.PetriNets
         public uint Output(Place p, Transition t) => Weight(t, p);
         public IEnumerable<Transition> EnabledTransitions(Marking m) => _transitions.Where(t => Inputs(t).All(p => m[p] >= _weights[p][t] || m[p] == null));
 
-        public Marking Fire(Marking m, Transition t) =>
-            Outputs(t).Aggregate(Inputs(t).Aggregate(m, (mark, p) => mark.Update(p, mark[p] - _weights[p][t])),
+        /// <summary>
+        /// Fires a single enabled transition <paramref name="t"/> from marking <paramref name="m"/>,
+        /// consuming <c>Weight(p, t)</c> tokens from each input place and producing <c>Weight(t, p)</c>
+        /// tokens in each output place. Places marked with ω (<c>null</c>) are always sufficient and remain ω.
+        /// </summary>
+        /// <param name="m">The current marking.</param>
+        /// <param name="t">The transition to fire.</param>
+        /// <returns>The resulting marking after firing <paramref name="t"/>.</returns>
+        /// <exception cref="InvalidOperationException">
+        /// Thrown if <paramref name="t"/> is not enabled at <paramref name="m"/> (some input place has a finite token count strictly less than the input arc weight).
+        /// </exception>
+        public Marking Fire(Marking m, Transition t)
+        {
+            foreach (var p in Inputs(t))
+            {
+                var weight = Weight(p, t);
+                var tokens = m[p];
+                if (tokens.HasValue && tokens.Value < weight)
+                    throw new InvalidOperationException($"Transition '{t}' is not enabled at place '{p}': has {tokens.Value} token(s), requires {weight}.");
+            }
+
+            return Outputs(t).Aggregate(Inputs(t).Aggregate(m, (mark, p) => mark.Update(p, mark[p] - _weights[p][t])),
                 (mark, p) => mark.Update(p, mark[p] + _weights[t][p]));
+        }
+
+        /// <summary>
+        /// Fires a sequence of transitions in order starting from marking <paramref name="m"/> by aggregating <see cref="Fire(Marking, Transition)"/>.
+        /// Places marked with ω (<c>null</c>) are always sufficient and remain ω.
+        /// </summary>
+        /// <param name="m">The initial marking.</param>
+        /// <param name="transitions">The sequence of transitions to fire.</param>
+        /// <returns>The resulting marking after firing all transitions in <paramref name="transitions"/>.</returns>
+        /// <exception cref="InvalidOperationException">
+        /// Thrown if any transition in <paramref name="transitions"/> is not enabled at the intermediate marking when it is fired.
+        /// </exception>
         public Marking Fire(Marking m, IEnumerable<Transition> transitions) => transitions.Aggregate(m, Fire);
 
         /// <summary>
@@ -164,105 +196,177 @@ namespace UltraDES.PetriNets
             return sOutput.IsSubsetOf(sInput);
         }
 
-        public IEnumerable<(Marking o, Transition t, Marking d)> CoverabilityTree(Marking m0)
+        private sealed class CoverNode
         {
-            var v0 = new HashSet<(Place p, uint? v)>(m0.Values);
-            var V = new HashSet<HashSet<(Place p, uint? v)>>(HashSet<(Place p, uint? v)>.CreateSetComparer()) { v0 };
-            var A = new List<(HashSet<(Place p, uint? v)> o, Transition t, HashSet<(Place p, uint? v)> d)>();
-            var mu = new Dictionary<HashSet<(Place p, uint? v)>, Marking>(HashSet<(Place p, uint? v)>.CreateSetComparer()) { { v0, m0 } };
+            public Marking M { get; }
+            public CoverNode Parent { get; }
 
-            var unprocessed = new Queue<HashSet<(Place p, uint? v)>>();
-            unprocessed.Enqueue(v0);
-
-            while (unprocessed.Count > 0)
+            public CoverNode(Marking m, CoverNode parent)
             {
-                var v = unprocessed.Peek();
-                if (V.Except(unprocessed).Any(u => mu[u] == mu[v]))
+                M = m;
+                Parent = parent;
+            }
+        }
+
+        private sealed class MarkingEqualityComparer : IEqualityComparer<Marking>
+        {
+            private readonly Place[] _places;
+
+            public MarkingEqualityComparer(Place[] places) => _places = places;
+
+            public bool Equals(Marking x, Marking y)
+            {
+                if (ReferenceEquals(x, y)) return true;
+                if (x is null || y is null) return false;
+                foreach (var p in _places)
+                    if (x[p] != y[p]) return false;
+                return true;
+            }
+
+            public int GetHashCode(Marking obj)
+            {
+                if (obj is null) return 0;
+                unchecked
                 {
-                    unprocessed.Dequeue();
-                    continue;
-                }
-
-                foreach (var t in EnabledTransitions(mu[v]))
-                {
-                    var M = Fire(mu[v], t);
-                    var w = new HashSet<(Place p, uint? v)>(M.Values);
-                    V.Add(w);
-                    A.Add((v, t, w));
-                    unprocessed.Enqueue(w);
-
-                    mu[w] = M;
-
-                    var aux = A.Select(a => (a.o, a.d)).VerticesBetween(v0, v, (i, j) => i.SetEquals(j)).Where(x => mu[x] <= M).ToList();
-                    if (!aux.Any()) continue;
-
-
-                    var u = aux.First();
+                    int hash = 17;
                     foreach (var p in _places)
                     {
-                        mu[w] = mu[w].Update(p,
-                            mu[u][p] < M[p] || (mu[u][p] != null && M[p] == null) ? null : M[p]);
+                        var v = obj[p];
+                        hash = hash * 31 + (v.HasValue ? v.Value.GetHashCode() : -1);
                     }
-
+                    return hash;
                 }
-
-                unprocessed.Dequeue();
             }
-
-            return A.Select(a => (new Marking(a.o), a.t, new Marking(a.d))).ToList();
-
         }
 
+        private sealed class EdgeEqualityComparer : IEqualityComparer<(Marking o, Transition t, Marking d)>
+        {
+            private readonly MarkingEqualityComparer _markingComparer;
+
+            public EdgeEqualityComparer(MarkingEqualityComparer markingComparer) => _markingComparer = markingComparer;
+
+            public bool Equals((Marking o, Transition t, Marking d) x, (Marking o, Transition t, Marking d) y) =>
+                EqualityComparer<Transition>.Default.Equals(x.t, y.t) &&
+                _markingComparer.Equals(x.o, y.o) &&
+                _markingComparer.Equals(x.d, y.d);
+
+            public int GetHashCode((Marking o, Transition t, Marking d) obj)
+            {
+                unchecked
+                {
+                    int hash = 17;
+                    hash = hash * 31 + _markingComparer.GetHashCode(obj.o);
+                    hash = hash * 31 + (obj.t != null ? obj.t.GetHashCode() : 0);
+                    hash = hash * 31 + _markingComparer.GetHashCode(obj.d);
+                    return hash;
+                }
+            }
+        }
+
+        private static bool IsLessOrEqual(Marking a, Marking b, Place[] places)
+        {
+            foreach (var p in places)
+            {
+                var av = a[p];
+                var bv = b[p];
+                if (bv.HasValue && (!av.HasValue || av.Value > bv.Value))
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Builds the Karp–Miller coverability tree starting from initial marking <paramref name="m0"/>
+        /// using breadth-first exploration with ω-acceleration (<c>null</c> represents ω / unboundedness).
+        /// Duplicate markings already expanded are left as leaves.
+        /// </summary>
+        /// <param name="m0">The initial marking.</param>
+        /// <returns>The directed edges <c>(o, t, d)</c> of the coverability tree in BFS discovery order.</returns>
+        public IEnumerable<(Marking o, Transition t, Marking d)> CoverabilityTree(Marking m0)
+        {
+            var places = _places.ToArray();
+            var markingComparer = new MarkingEqualityComparer(places);
+            var initial = new Marking(places.Select(p => (p, m0[p])));
+
+            var queue = new Queue<CoverNode>();
+            queue.Enqueue(new CoverNode(initial, null));
+
+            var expanded = new HashSet<Marking>(markingComparer);
+            var edges = new List<(Marking o, Transition t, Marking d)>();
+
+            while (queue.Count > 0)
+            {
+                var v = queue.Dequeue();
+                if (!expanded.Add(v.M)) continue;
+
+                foreach (var t in EnabledTransitions(v.M))
+                {
+                    var m = Fire(v.M, t);
+
+                    bool changed;
+                    do
+                    {
+                        changed = false;
+                        for (var u = v; u != null; u = u.Parent)
+                        {
+                            if (IsLessOrEqual(u.M, m, places) && !markingComparer.Equals(u.M, m))
+                            {
+                                foreach (var p in places)
+                                {
+                                    var uv = u.M[p];
+                                    var mv = m[p];
+                                    if (uv.HasValue && mv.HasValue && uv.Value < mv.Value)
+                                    {
+                                        m = m.Update(p, null);
+                                        changed = true;
+                                    }
+                                }
+                            }
+                        }
+                    } while (changed);
+
+                    var child = new CoverNode(m, v);
+                    edges.Add((v.M, t, m));
+                    queue.Enqueue(child);
+                }
+            }
+
+            return edges;
+        }
+
+        /// <summary>
+        /// Builds the Karp–Miller coverability graph starting from initial marking <paramref name="m0"/>
+        /// by merging equal-labelled nodes of the coverability tree (deduplicating edges <c>(o, t, d)</c>
+        /// while preserving first-occurrence order).
+        /// </summary>
+        /// <param name="m0">The initial marking.</param>
+        /// <returns>The distinct directed edges <c>(o, t, d)</c> of the coverability graph.</returns>
         public IEnumerable<(Marking o, Transition t, Marking d)> CoverabilityGraph(Marking m0)
         {
-            var v0 = new HashSet<(Place p, uint? v)>(m0.Values);
-            var V = new HashSet<HashSet<(Place p, uint? v)>>(HashSet<(Place p, uint? v)>.CreateSetComparer()) { v0 };
-            var A = new List<(HashSet<(Place p, uint? v)> o, Transition t, HashSet<(Place p, uint? v)> d)>();
-            var mu = new Dictionary<HashSet<(Place p, uint? v)>, Marking>(HashSet<(Place p, uint? v)>.CreateSetComparer()) { { v0, m0 } };
+            var places = _places.ToArray();
+            var seen = new HashSet<(Marking o, Transition t, Marking d)>(
+                new EdgeEqualityComparer(new MarkingEqualityComparer(places)));
+            var result = new List<(Marking o, Transition t, Marking d)>();
 
-            var unprocessed = new Queue<HashSet<(Place p, uint? v)>>();
-            unprocessed.Enqueue(v0);
-
-            while (unprocessed.Count > 0)
+            foreach (var edge in CoverabilityTree(m0))
             {
-                var v = unprocessed.Dequeue();
-
-                foreach (var t in EnabledTransitions(mu[v]))
-                {
-                    var _M = Fire(mu[v], t);
-                    Marking M = _M;
-
-                    var aux = A.Select(a => (a.o, a.d)).VerticesBetween(v0, v, (i, j) => i.SetEquals(j)).Where(x => mu[x] <= _M).ToList();
-                    if (aux.Any())
-                    {
-                        var u = aux.First();
-                        foreach (var p in _places)
-                        {
-                            M = M.Update(p, mu[u][p] < _M[p] || (mu[u][p] != null && _M[p] == null) ? null : _M[p]);
-                        }
-                    }
-
-                    aux = V.Where(_v => mu[_v] == M).ToList();
-                    if (!aux.Any())
-                    {
-                        var w = new HashSet<(Place p, uint? v)>(_M.Values);
-                        V.Add(w);
-                        mu.Add(w, M);
-                        unprocessed.Enqueue(w);
-                        A.Add((v, t, w));
-                    }
-                    else
-                    {
-                        var w = aux.First();
-                        A.Add((v, t, w));
-                    }
-                }
+                if (seen.Add(edge))
+                    result.Add(edge);
             }
 
-            return A.Select(a => (new Marking(a.o), a.t, new Marking(a.d))).ToList();
-
+            return result;
         }
 
+        /// <summary>
+        /// Computes the reachability tree starting from initial marking <paramref name="m0"/>.
+        /// Returns <c>null</c> for unbounded nets (when any coverability tree edge contains ω,
+        /// since the reachability tree would be infinite).
+        /// </summary>
+        /// <param name="m0">The initial marking.</param>
+        /// <returns>
+        /// The edges of the reachability tree if the net is bounded from <paramref name="m0"/>;
+        /// otherwise, <c>null</c>.
+        /// </returns>
         public IEnumerable<(Marking o, Transition t , Marking d)> ReachabilityTree(Marking m0)
         {
             var aux = CoverabilityTree(m0);
@@ -342,7 +446,25 @@ splines = FALSE;
 
         public static PetriNet operator +(PetriNet p1, PetriNet p2)
         {
-            return new PetriNet(p1.Arcs.Union(p2.Arcs), $"{p1.Name}+{p2.Name}");
+            var arcs = new Dictionary<(Node x, Node y), uint>();
+            foreach (var (x, y) in p1.Arcs)
+                arcs[(x, y)] = p1.Weight(x, y);
+
+            foreach (var (x, y) in p2.Arcs)
+            {
+                var w2 = p2.Weight(x, y);
+                if (arcs.TryGetValue((x, y), out var w1))
+                {
+                    if (w1 != w2)
+                        throw new InvalidOperationException($"Arc ({x}, {y}) has conflicting weights ({w1} and {w2}) in nets '{p1.Name}' and '{p2.Name}'.");
+                }
+                else
+                {
+                    arcs[(x, y)] = w2;
+                }
+            }
+
+            return new PetriNet(arcs.Select(kvp => (kvp.Key.x, kvp.Key.y, kvp.Value)), $"{p1.Name}+{p2.Name}");
         }
 
     }
