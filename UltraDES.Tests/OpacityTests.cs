@@ -54,11 +54,10 @@ public class OpacityTests
         Assert.False(lib);
     }
 
-    [Fact(Skip = "bug: LanguageBasedOpacity tests isomorphism (equality) of minimized projections instead of inclusion P(Ls) ⊆ P(Lns)")]
+    [Fact]
     public void LanguageBasedOpacity_StrictInclusionOfSecretProjection_IsOpaque()
     {
         // Ls = {a}, Lns = a*  (over observable a). P(Ls)={a} ⊂ {ε,a,aa,...}=P(Lns), so opaque.
-        // Isomorphism of the two automata is false, so the library is expected to return false.
         var a = new Event("a", Controllability.Controllable);
         RegularExpression secret = (Symbol)a;
         RegularExpression nonSecret = ((Symbol)a).Kleene;
@@ -68,7 +67,7 @@ public class OpacityTests
             $"Library returned {lib}; textbook language-based opacity holds because P(Ls) is a strict subset of P(Lns).");
     }
 
-    [Fact(Skip = "bug: KStepsOpacity's violation check uses only seq[0], not the K-step window of the definition")]
+    [Fact]
     public void KStepsOpacity_UsesFullWindow_NotOnlyFirstComponent()
     {
         // k=1: after one observable event the *previous* state may be certainly secret
@@ -82,9 +81,9 @@ public class OpacityTests
         var secret = new HashSet<AbstractState> { qS };
         var unobs = new HashSet<AbstractEvent>();
         var lib = OpacityAlgorithms.KStepsOpacity(g, unobs, secret, k: 1, out _);
-        // Textbook: after observation 'a' we were in q0 (not secret); after 'a a' we were in qS
-        // (secret) one step ago and the current state qN is not secret. 1-step opacity fails
-        // because the state 1 step in the past is uniquely qS.
+        // Textbook (X0 = all states, the library convention): after "a" the estimate is {kS, kN};
+        // after "a a" the current state is kN and the state one observation ago is uniquely kS
+        // (secret), so 1-step opacity fails.
         Assert.False(lib, $"Library returned {lib}; textbook K=1 opacity fails (the unique 1-step-ago state after aa is secret).");
     }
 

@@ -53,7 +53,7 @@ public class DiagnosabilityTests
         Assert.Equal(g.Transitions.Count(), obs.Transitions.Count());
     }
 
-    [Fact(Skip = "bug: IsDiagnosable looks for the letter \"Y\" in observer state names instead of a diagnoser/twin-plant test for an uncertain cycle after a fault")]
+    [Fact]
     public void IsDiagnosable_AmbiguousCycleAfterUnobservableFault_IsNotDiagnosable()
     {
         // Sampath-style non-diagnosable plant: n0 -a-> n0, n0 -f-> f0, f0 -a-> f0;
@@ -64,18 +64,19 @@ public class DiagnosabilityTests
         var n0 = new State("n0", Marking.Marked);
         var f0 = new State("f0", Marking.Unmarked);
         var g = new DFA(new Transition[] { (n0, a, n0), (n0, f, f0), (f0, a, f0) }, n0, "NonDiag");
-        var observer = DiagnosticsAlgoritms.CreateObserver(g, new HashSet<AbstractEvent> { f });
+        // Library convention: the fault is identified by composing G with the labeler N -f-> Y -f-> Y.
+        var observer = DiagnosticsAlgoritms.CreateObserver(DiagnosabilityFixTests.Labeled(g, f), new HashSet<AbstractEvent> { f });
         var lib = DiagnosticsAlgoritms.IsDiagnosable(observer);
         Assert.False(lib,
-            $"Library returned {lib}; textbook diagnosability fails (an infinite a-cycle stays in the uncertain estimate {{n0,f0}}). IsDiagnosable only inspects state names for the letter Y.");
+            $"Library returned {lib}; textbook diagnosability fails (an infinite a-cycle stays in the uncertain estimate {{n0,f0}}).");
     }
 
     [Fact]
-    public void IsDiagnosable_CertainIndicationAfterFault_LibraryAgreesWhenNoYInNames()
+    public void IsDiagnosable_CertainIndicationAfterFault_IsDiagnosable()
     {
         // Diagnosable plant: n0 -a-> n0, n0 -f-> f0, f0 -b-> f1 -b-> f1; f unobs.
-        // After the first b the estimate is certainly faulty. The library's "no Y in
-        // names" check happens to return true here, which matches the textbook answer.
+        // After the first b the estimate is certainly faulty (the old name check said false for the
+        // certainly-faulty b-loop once the labeler was used, and true without it only because no name had a Y).
         var a = new Event("a", Controllability.Controllable);
         var b = new Event("b", Controllability.Controllable);
         var f = new Event("f", Controllability.Uncontrollable);
@@ -83,7 +84,7 @@ public class DiagnosabilityTests
         var f0 = new State("f0", Marking.Unmarked);
         var f1 = new State("f1", Marking.Unmarked);
         var g = new DFA(new Transition[] { (n0, a, n0), (n0, f, f0), (f0, b, f1), (f1, b, f1) }, n0, "Diag");
-        var observer = DiagnosticsAlgoritms.CreateObserver(g, new HashSet<AbstractEvent> { f });
+        var observer = DiagnosticsAlgoritms.CreateObserver(DiagnosabilityFixTests.Labeled(g, f), new HashSet<AbstractEvent> { f });
         Assert.True(DiagnosticsAlgoritms.IsDiagnosable(observer));
     }
 }
