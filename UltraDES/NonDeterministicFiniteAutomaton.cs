@@ -58,74 +58,230 @@ namespace UltraDES
         public IEnumerable<AbstractEvent> Events => Transitions.Select(t => t.Trigger).Distinct();
 
         /// <summary>
-        /// 
+        /// Converts this (possibly epsilon-) nondeterministic automaton into an equivalent deterministic one
+        /// using the subset construction with epsilon-closure (Cassandras &amp; Lafortune).
         /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The epsilon-closure of a set of states S is the set of all states reachable from S through
+        /// transitions labeled with <see cref="Epsilon.EpsilonEvent"/> only (cycles of epsilon transitions are
+        /// handled). The initial state of the result corresponds to the closure of {<see cref="InitialState"/>};
+        /// from a subset P and an observable event e the successor is the closure of all e-successors of the
+        /// states of P (no transition is created when that set is empty). Only subsets reachable from the
+        /// initial subset are built.
+        /// </para>
+        /// <para>
+        /// A subset is marked if and only if it contains at least one marked state, so L(Det) = L(NFA) and
+        /// Lm(Det) = Lm(NFA), where epsilon is treated as the empty word. A singleton subset {q} is represented
+        /// by q itself; a larger subset is represented by the compound state obtained by merging its members
+        /// (in a stable order) with <see cref="AbstractState.MergeWith(AbstractState, bool)"/>.
+        /// </para>
+        /// <para>The resulting automaton is named <c>P(Name)</c>.</para>
+        /// </remarks>
         public DeterministicFiniteAutomaton Determinize
         {
             get
             {
-                var transitions = Transitions.ToList();
-                var initial = InitialState;
-                while (transitions.Any(t => t.Trigger == Symbol.Epsilon))
+                var transitions = Transitions as IList<Transition> ?? Transitions.ToList();
+
+                // Index states (initial first, then in order of appearance) and observable events.
+                var stateIndex = new Dictionary<AbstractState, int>();
+                var states = new List<AbstractState>();
+                var eventIndex = new Dictionary<AbstractEvent, int>();
+                var events = new List<AbstractEvent>();
+
+                int StateId(AbstractState s)
                 {
-                    var transition = transitions.First(t => t.Trigger == Symbol.Epsilon);
-                    var (o, _, d) = transition;
-
-                    transitions.Remove(transition);
-
-                    var merged = transition.Origin.MergeWith(transition.Destination, false);
-                    if (initial == o || initial == d) initial = merged;
-
-                    foreach (var t in transitions.Where(t => t.Origin == d).ToArray())
-                    {
-                        //transitions.Remove(t);
-                        transitions.Add((merged, t.Trigger, t.Destination));
-                    }
-                    foreach (var t in transitions.Where(t => t.Origin == o).ToArray())
-                    {
-                        transitions.Remove(t);
-                        transitions.Add((merged, t.Trigger, t.Destination));
-                    }
-                    foreach (var t in transitions.Where(t => t.Destination == o).ToArray())
-                    {
-                        transitions.Remove(t);
-                        transitions.Add((t.Origin, t.Trigger, merged));
-                    }
-
-
+                    if (stateIndex.TryGetValue(s, out var id)) return id;
+                    id = states.Count;
+                    stateIndex.Add(s, id);
+                    states.Add(s);
+                    return id;
                 }
 
-                var trans = transitions.GroupBy(t => t.Origin).ToDictionary(g => g.Key, g => g.ToList());
+                StateId(InitialState);
 
-                var todo = new HashSet<HashSet<AbstractState>>(HashSet<AbstractState>.CreateSetComparer());
-                todo.Add(new HashSet<AbstractState>(new[] { initial }));
+                // Adjacency: per origin, epsilon successors and (event -> destinations) for observable events.
+                var epsSucc = new List<List<int>>();
+                var obsSucc = new List<Dictionary<int, List<int>>>();
 
-                var done = new HashSet<HashSet<AbstractState>>(HashSet<AbstractState>.CreateSetComparer());
-
-                var nTrans = new List<(HashSet<AbstractState> o, AbstractEvent t, HashSet<AbstractState> d)>();
-
-                while (todo.Any())
+                void EnsureCapacity(int n)
                 {
-                    var P = todo.First();
-
-                    foreach (var e in Events.Except(new []{Epsilon.EpsilonEvent }))
+                    while (epsSucc.Count < n)
                     {
-                        var Pl = P.Where(q => trans.ContainsKey(q) && trans[q].Any(t => t.Trigger == e))
-                            .SelectMany(q => trans[q].Where(t => t.Trigger == e).Select(t => t.Destination)).ToSet();
-
-                        if (Pl.Count == 0) continue;
-
-                        nTrans.Add((P, e, Pl));
-                        if (!done.Contains(Pl)) todo.Add(Pl);
+                        epsSucc.Add(null);
+                        obsSucc.Add(null);
                     }
-
-                    todo.Remove(P);
-                    done.Add(P);
                 }
 
-                var map = done.ToDictionary(P => P, P => P.Count > 1 ? P.Aggregate((q1, q2) => q1.MergeWith(q2, false)) : P.Single(), HashSet<AbstractState>.CreateSetComparer());
+                foreach (var t in transitions)
+                {
+                    var o = StateId(t.Origin);
+                    var d = StateId(t.Destination);
+                    EnsureCapacity(states.Count);
 
-                return new DeterministicFiniteAutomaton(nTrans.Select(t => new Transition(map[t.o], t.t, map[t.d])), initial, $"P({Name})");
+                    if (t.Trigger == Epsilon.EpsilonEvent)
+                    {
+                        (epsSucc[o] ??= new List<int>()).Add(d);
+                        continue;
+                    }
+
+                    if (!eventIndex.TryGetValue(t.Trigger, out var e))
+                    {
+                        e = events.Count;
+                        eventIndex.Add(t.Trigger, e);
+                        events.Add(t.Trigger);
+                    }
+
+                    var byEvent = obsSucc[o] ??= new Dictionary<int, List<int>>();
+                    if (!byEvent.TryGetValue(e, out var dests)) byEvent.Add(e, dests = new List<int>());
+                    dests.Add(d);
+                }
+
+                var n = states.Count;
+                EnsureCapacity(n);
+
+                // Epsilon-closure by iterative DFS with a visited array (terminates on epsilon cycles).
+                var visited = new bool[n];
+                var stack = new Stack<int>();
+
+                int[] Closure(IEnumerable<int> seeds)
+                {
+                    var members = new List<int>();
+                    foreach (var s in seeds)
+                    {
+                        if (visited[s]) continue;
+                        visited[s] = true;
+                        stack.Push(s);
+                    }
+
+                    while (stack.Count > 0)
+                    {
+                        var q = stack.Pop();
+                        members.Add(q);
+                        var eps = epsSucc[q];
+                        if (eps == null) continue;
+                        foreach (var d in eps)
+                        {
+                            if (visited[d]) continue;
+                            visited[d] = true;
+                            stack.Push(d);
+                        }
+                    }
+
+                    foreach (var q in members) visited[q] = false;
+                    members.Sort();
+                    return members.ToArray();
+                }
+
+                // Subset construction (subsets are canonical sorted arrays of state indices).
+                var subsetId = new Dictionary<int[], int>(SubsetComparer.Instance);
+                var subsets = new List<int[]>();
+                var worklist = new Queue<int>();
+                var newTransitions = new List<(int o, int e, int d)>();
+
+                int SubsetId(int[] subset)
+                {
+                    if (subsetId.TryGetValue(subset, out var id)) return id;
+                    id = subsets.Count;
+                    subsetId.Add(subset, id);
+                    subsets.Add(subset);
+                    worklist.Enqueue(id);
+                    return id;
+                }
+
+                SubsetId(Closure(new[] { 0 }));
+
+                while (worklist.Count > 0)
+                {
+                    var p = worklist.Dequeue();
+                    var subset = subsets[p];
+
+                    // Gather the e-successors of all members, grouped by event.
+                    var successors = new SortedDictionary<int, List<int>>();
+                    foreach (var q in subset)
+                    {
+                        var byEvent = obsSucc[q];
+                        if (byEvent == null) continue;
+                        foreach (var kv in byEvent)
+                        {
+                            if (!successors.TryGetValue(kv.Key, out var list))
+                                successors.Add(kv.Key, list = new List<int>());
+                            list.AddRange(kv.Value);
+                        }
+                    }
+
+                    foreach (var kv in successors)
+                    {
+                        var next = Closure(kv.Value);
+                        if (next.Length == 0) continue;
+                        newTransitions.Add((p, kv.Key, SubsetId(next)));
+                    }
+                }
+
+                // Map each subset to a DFA state.
+                var used = new HashSet<AbstractState>(states);
+                var map = new AbstractState[subsets.Count];
+                for (var i = 0; i < subsets.Count; ++i)
+                {
+                    var subset = subsets[i];
+                    if (subset.Length == 1)
+                    {
+                        map[i] = states[subset[0]];
+                        continue;
+                    }
+
+                    var marked = subset.Any(q => states[q].IsMarked);
+                    AbstractState merged = states[subset[0]];
+                    for (var k = 1; k < subset.Length; ++k)
+                        merged = merged.MergeWith(states[subset[k]], false);
+                    if (merged.IsMarked != marked) merged = marked ? merged.ToMarked : merged.ToUnmarked;
+
+                    // Guard against an (unlikely) clash with an original state or another subset's state.
+                    if (used.Contains(merged))
+                    {
+                        var baseName = merged.ToString();
+                        var suffix = 1;
+                        do
+                        {
+                            merged = new State($"{baseName}#{suffix++}", marked ? Marking.Marked : Marking.Unmarked);
+                        } while (used.Contains(merged));
+                    }
+
+                    used.Add(merged);
+                    map[i] = merged;
+                }
+
+                return new DeterministicFiniteAutomaton(
+                    newTransitions.Select(t => new Transition(map[t.o], events[t.e], map[t.d])),
+                    map[0], $"P({Name})");
+            }
+        }
+
+        /// <summary>
+        /// Structural equality for canonical (sorted) subsets of state indices.
+        /// </summary>
+        private sealed class SubsetComparer : IEqualityComparer<int[]>
+        {
+            internal static readonly SubsetComparer Instance = new SubsetComparer();
+
+            public bool Equals(int[] x, int[] y)
+            {
+                if (ReferenceEquals(x, y)) return true;
+                if (x == null || y == null || x.Length != y.Length) return false;
+                for (var i = 0; i < x.Length; ++i)
+                    if (x[i] != y[i]) return false;
+                return true;
+            }
+
+            public int GetHashCode(int[] obj)
+            {
+                unchecked
+                {
+                    var h = 17;
+                    foreach (var v in obj) h = h * 31 + v;
+                    return h;
+                }
             }
         }
 

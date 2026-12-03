@@ -91,7 +91,13 @@ namespace UltraDES
         /// <param name="allMarked">if set to <c>true</c> [all marked].</param>
         /// <returns>AbstractCompoundState.</returns>
         //public override AbstractCompoundState MergeWith(AbstractState s2, bool allMarked) => new CompoundState(new[] { this, s2 }, allMarked);
-        public override AbstractCompoundState MergeWith(AbstractState s2, bool allMarked) => new CompoundState(S.Concat(s2.S).ToArray(), allMarked);
+        public override AbstractCompoundState MergeWith(AbstractState s2, bool allMarked)
+        {
+            // Use the marking of the two states themselves: s2 may be a compound state whose own marking differs
+            // from the marking of its components (e.g. a subset state marked because ONE member is marked).
+            var marked = allMarked ? IsMarked && s2.IsMarked : IsMarked || s2.IsMarked;
+            return new CompoundState(S.Concat(s2.S).ToArray(), marked ? Marking.Marked : Marking.Unmarked);
+        }
 
 
         /// <summary>

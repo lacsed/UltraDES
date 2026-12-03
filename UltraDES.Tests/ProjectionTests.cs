@@ -152,7 +152,7 @@ public class ProjectionTests
         Assert.Equal((true, true), RunWord(proj2, a));
     }
 
-    [Fact(Skip = "bug: Projection/Determinize marks the empty word when a marked state has an unobservable return to the unmarked initial state (epsilon-closure of the initial state is wrongly marked)")]
+    [Fact]
     public void Projection_UnobservableTransitionFromMarkedStateBackToInitial_DoesNotMarkInitial()
     {
         // q0(U) --a--> q1(M) --u--> q0(U)
@@ -269,7 +269,7 @@ public class ProjectionTests
         Assert.True(markG.IsSubsetOf(markLifted));
     }
 
-    [Fact(Skip = "bug: Projection/Determinize accepts extra words vs the textbook projection of the generated language (e.g. trial 11 of seed 202602)")]
+    [Fact]
     public void RandomDfaProjection_MatchesGroundTruthWordImage()
     {
         var rng = new Random(202602);
@@ -296,7 +296,7 @@ public class ProjectionTests
         }
     }
 
-    [Fact(Skip = "bug: Projection/Determinize does not terminate on some automata with unobservable cycles (PC_3 / seed 202603 trial 3, Projection(c,d))")]
+    [Fact]
     public void RandomDfaProjection_CompositionProperty_ProjAOfProjBEqualsProjA()
     {
         // For A subset B subset Sigma:
@@ -322,7 +322,7 @@ public class ProjectionTests
         }
     }
 
-    [Fact(Skip = "bug: Projection/Determinize does not terminate on some automata with unobservable cycles (PC_3 / seed 202603 trial 3, Projection(c,d))")]
+    [Fact]
     public void Projection_UnobservableCyclesWhenRemovingMultipleEvents_ShouldTerminateAndMatchLanguage()
     {
         // Isolated from Random(202603) trial 3. Expected: P_{c,d}(G) is a one-event DFA over {a}

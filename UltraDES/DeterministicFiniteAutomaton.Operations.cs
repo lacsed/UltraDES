@@ -459,18 +459,23 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Computes the projection of the automaton by removing specified events.
-    /// Transitions labeled with a removed event are replaced by transitions labeled with the epsilon event.
-    /// The resulting nondeterministic automaton is then determinized.
+    /// Computes the natural projection of the automaton that erases the specified events.
+    /// Transitions labeled with a removed event are replaced by transitions labeled with the epsilon event and
+    /// the resulting nondeterministic automaton is determinized by the subset construction with
+    /// epsilon-closure (see <see cref="NondeterministicFiniteAutomaton.Determinize"/>): the initial state is the
+    /// unobservable reach (epsilon-closure) of the initial state, and a subset state is marked if and only if
+    /// it contains at least one marked state. Hence the result G' satisfies L(G') = P(L(G)) and
+    /// Lm(G') = P(Lm(G)), where P erases the removed events. Unobservable cycles are handled.
     /// </summary>
     /// <param name="removeEvents">The events to remove from the automaton.</param>
     /// <returns>A new DFA representing the projected automaton.</returns>
     public DFA Projection(IEnumerable<AbstractEvent> removeEvents)
     {
+        var removed = new HashSet<AbstractEvent>(removeEvents);
         var transitions = Transitions.Select(t =>
-            removeEvents.Contains(t.Trigger)
+            removed.Contains(t.Trigger)
                 ? new Transition(t.Origin, Epsilon.EpsilonEvent, t.Destination)
-                : t);
+                : t).ToList();
         return new NondeterministicFiniteAutomaton(transitions, InitialState, Name).Determinize;
     }
 

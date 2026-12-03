@@ -173,7 +173,7 @@ public class NfaTests
         Assert.Equal((false, false), RunWord(chainDet, a, a));
     }
 
-    [Fact(Skip = "bug: Determinize of a+ (q0 -a-> q1 -ε-> q0) marks the empty word, although epsilon-closure of unmarked q0 is {q0}")]
+    [Fact]
     public void Determinize_EpsilonTransitionIntoInitialState_PreservesInitialMarkingAndLanguage()
     {
         // Classic NFA for a+: q0(U) --a--> q1(M), q1(M) --eps--> q0(U).
@@ -296,7 +296,7 @@ public class NfaTests
         }
     }
 
-    [Fact(Skip = "bug: Determinize marks the empty word incorrectly on some epsilon-NFAs (trial 6 of seed 202606: expected (True, False), got (True, True))")]
+    [Fact]
     public void RandomEpsilonNfas_DeterminizeMatchesGroundTruthSimulator()
     {
         var rng = new Random(202606);
