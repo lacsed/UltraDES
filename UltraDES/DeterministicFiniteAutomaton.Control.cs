@@ -327,6 +327,21 @@ partial class DeterministicFiniteAutomaton
     /// </returns>
     public static bool IsConflicting(IEnumerable<DFA> supervisors)
     {
+        if (supervisors == null)
+            throw new ArgumentNullException(nameof(supervisors));
+
+        var supervisorArray = supervisors as DFA[] ?? supervisors.ToArray();
+        if (supervisorArray.Length == 0)
+            throw new InvalidOperationException("Sequence contains no elements.");
+
+        return IsConflictingOnTheFly(supervisorArray);
+    }
+
+    /// <summary>
+    /// Reference implementation kept for differential testing and benchmarking; unused by the public API.
+    /// </summary>
+    private static bool IsConflictingFullComposition(IEnumerable<DFA> supervisors)
+    {
         // Parallel.ForEach(supervisors, new ParallelOptions { MaxDegreeOfParallelism = NumberOfThreads }, s => s.Simplify());
 
         var composition = ParallelComposition(supervisors);
