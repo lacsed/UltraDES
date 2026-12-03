@@ -298,7 +298,7 @@ public class CompositionTests
         Assert.Null(DFA.Product(Array.Empty<DFA>()));
     }
 
-    [Fact(Skip = "bug: Product enables private events (a of G1, b of G2) instead of only the shared alphabet; L(G1 x G2) is not L(G1) ∩ L(G2)")]
+    [Fact]
     public void Product_DifferentAlphabets_MustOnlyAllowSharedEvents()
     {
         // Textbook Product (Cassandras & Lafortune §2.3.1):

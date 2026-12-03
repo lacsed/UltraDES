@@ -103,7 +103,7 @@ public class PartsAndApiTests
         Assert.Empty(empty.Transitions);
     }
 
-    [Fact(Skip = "bug: CoaccessiblePart/RemoveBlockingStates throws ArgumentOutOfRangeException when a component has no marked states")]
+    [Fact]
     public void CoaccessiblePart_ComposedDfaWhereFirstComponentHasNoMarkedStates_ReturnsEmptyDfa()
     {
         // G1 has 0 marked states, G2 has 1 marked state.
@@ -265,7 +265,7 @@ public class PartsAndApiTests
         Assert.Equal(3, minTrim.Minimal.Size);
     }
 
-    [Fact(Skip = "bug: SimplifyStatesName does not preserve language (AreLanguageEquivalent false on a 2-component product)")]
+    [Fact]
     public void SimplifyStatesName_RenamesCompoundStatesAndPreservesLanguageAndMapping()
     {
         var a = new Event("a", Controllability.Controllable);
@@ -324,7 +324,7 @@ public class PartsAndApiTests
         Assert.False(DFA.Isomorphism(g1, gDiffAlpha));
     }
 
-    [Fact(Skip = "bug: Isomorphism is only a reachable-pair correspondence and reports true for language-equivalent DFAs of different size (2-cycle vs 1-loop)")]
+    [Fact]
     public void Isomorphism_TwoStateCycleAndOneStateLoop_NotBijectiveSoNotIsomorphic()
     {
         // Per graph/automata theory and XML doc ("one-to-one correspondence between their states"):

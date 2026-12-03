@@ -391,21 +391,25 @@ partial class DeterministicFiniteAutomaton
     public DFA ParallelCompositionWith(params DFA[] others) => ParallelCompositionWith(others, true);
 
     /// <summary>
-    /// Computes the product of a collection of automata.
-    /// The product is obtained by first concatenating the automata and then building the product state space.
+    /// Computes the (textbook) product G1 x G2 x ... of a collection of automata
+    /// (Cassandras &amp; Lafortune, Introduction to Discrete Event Systems, section 2.3.1).
+    /// An event is enabled in the product only if it is enabled in <b>all</b> components, so
+    /// L(G1 x G2) = L(G1) ∩ L(G2) and Lm(G1 x G2) = Lm(G1) ∩ Lm(G2). Events that belong to the
+    /// alphabet of only some of the components are never enabled. This differs from
+    /// <see cref="ParallelComposition(IEnumerable{DFA}, bool)"/>, where private events are interleaved.
+    /// The input automata are not modified.
     /// </summary>
     /// <param name="list">The collection of automata.</param>
     /// <returns>A new DFA representing the product; null if the list is empty.</returns>
     public static DFA Product(IEnumerable<DFA> list)
     {
         if (!list.Any()) return null;
-        var G1G2 = list.Aggregate(Concatenation);
-        G1G2.BuildProduct();
-        return G1G2;
+        return BuildTextbookProduct(list);
     }
 
     /// <summary>
     /// Computes the product of the current automaton with additional automata.
+    /// See <see cref="Product(IEnumerable{DFA})"/> for the semantics.
     /// </summary>
     /// <param name="G">The first automaton.</param>
     /// <param name="others">Other automata to include in the product.</param>
@@ -414,24 +418,44 @@ partial class DeterministicFiniteAutomaton
 
     /// <summary>
     /// Computes the product of the current automaton with additional automata.
-    /// Overload that accepts a parameter array.
+    /// Overload that accepts a parameter array. See <see cref="Product(IEnumerable{DFA})"/> for the semantics.
     /// </summary>
     /// <param name="Gs">Other automata to include in the product.</param>
     /// <returns>A new DFA representing the product.</returns>
     public DFA ProductWith(params DFA[] Gs) => ProductWith((IEnumerable<DFA>)Gs);
 
     /// <summary>
-    /// Computes the product of the current automaton with a collection of automata.
-    /// The method concatenates the automata, then builds the product state space.
+    /// Computes the product of the current automaton with a collection of automata: an event is enabled
+    /// only if it is enabled in every component (language intersection), see <see cref="Product(IEnumerable{DFA})"/>.
+    /// The input automata are not modified.
     /// </summary>
     /// <param name="list">The collection of automata.</param>
     /// <returns>A new DFA representing the product.</returns>
-    public DFA ProductWith(IEnumerable<DFA> list)
+    public DFA ProductWith(IEnumerable<DFA> list) => BuildTextbookProduct(new[] { this }.Concat(list));
+
+    /// <summary>
+    /// Builds the textbook product of the given automata without mutating them. Each input is first flattened to a
+    /// single component (so that a lazily composed automaton keeps its own parallel semantics), the components are
+    /// concatenated and every component is told that all events of the union belong to its alphabet, so a missing
+    /// transition means "event disabled" (intersection) instead of "event ignored" (parallel composition).
+    /// </summary>
+    private static DFA BuildTextbookProduct(IEnumerable<DFA> automata)
     {
-        var G1G2 = this;
-        G1G2 = list.Aggregate(G1G2, Concatenation);
-        G1G2.BuildProduct();
-        return G1G2;
+        var flat = automata.Select(g =>
+        {
+            var c = g.Clone();
+            if (c._statesList.Count > 1 || c._validStates != null) c.Simplify();
+            return c;
+        }).ToList();
+
+        var product = flat.Count == 1 ? flat[0] : flat.Aggregate(Concatenation);
+
+        foreach (var flags in product._eventsList)
+            for (var e = 0; e < flags.Length; ++e)
+                flags[e] = true;
+
+        product.BuildProduct();
+        return product;
     }
 
     /// <summary>
@@ -458,9 +482,13 @@ partial class DeterministicFiniteAutomaton
     public DFA Projection(params AbstractEvent[] removeEvents) => Projection((IEnumerable<AbstractEvent>)removeEvents);
 
     /// <summary>
-    /// Determines whether two automata are isomorphic.
-    /// Two automata are isomorphic if there exists a one-to-one correspondence between their states
-    /// that preserves transitions and marking.
+    /// Determines whether two automata are isomorphic, i.e. whether there is a <b>bijection</b> f between the
+    /// states of <paramref name="G1"/> and <paramref name="G2"/> such that f maps the initial state to the
+    /// initial state, preserves marking, and q -e-> q' is a transition of G1 if and only if
+    /// f(q) -e-> f(q') is a transition of G2 (same event sets). Unreachable states are matched structurally
+    /// as well (by backtracking over the states that are not reachable from the initial state; this is
+    /// exponential only in the number of unreachable states). Two empty automata are isomorphic; an empty
+    /// automaton is never isomorphic to a non-empty one.
     /// </summary>
     /// <param name="G1">The first automaton.</param>
     /// <param name="G2">The second automaton.</param>
@@ -469,49 +497,81 @@ partial class DeterministicFiniteAutomaton
     /// </returns>
     public static bool Isomorphism(DFA G1, DFA G2)
     {
-        var tran1 = G1.Transitions.GroupBy(t => t.Origin)
-            .ToDictionary(g => g.Key, g => g.ToDictionary(t => t.Trigger, t => t.Destination));
-        var tran2 = G2.Transitions.GroupBy(t => t.Origin)
-            .ToDictionary(g => g.Key, g => g.ToDictionary(t => t.Trigger, t => t.Destination));
+        var empty1 = G1.IsEmpty() || G1.InitialState == null;
+        var empty2 = G2.IsEmpty() || G2.InitialState == null;
+        if (empty1 || empty2) return empty1 && empty2;
 
         if (!new HashSet<AbstractEvent>(G1.Events).SetEquals(new HashSet<AbstractEvent>(G2.Events)))
             return false;
 
-        var events = G1.Events;
+        var states1 = G1.States.ToArray();
+        var states2 = G2.States.ToArray();
+        if (states1.Length != states2.Length) return false;
 
-        // Initialize the state pair (initial states of G1 and G2).
-        var ini = (G1.InitialState, G2.InitialState);
-        var visited = new HashSet<(AbstractState q1, AbstractState q2)>();
-        var frontier = new HashSet<(AbstractState q1, AbstractState q2)> { ini };
+        var tran1 = states1.ToDictionary(q => q, q => new Dictionary<AbstractEvent, AbstractState>());
+        var tran2 = states2.ToDictionary(q => q, q => new Dictionary<AbstractEvent, AbstractState>());
+        var count1 = 0;
+        var count2 = 0;
+        foreach (var t in G1.Transitions) { tran1[t.Origin][t.Trigger] = t.Destination; ++count1; }
+        foreach (var t in G2.Transitions) { tran2[t.Origin][t.Trigger] = t.Destination; ++count2; }
+        if (count1 != count2) return false;
 
-        // Perform a breadth-first search over state pairs.
-        while (frontier.Any())
+        // f: G1 -> G2 and its inverse g, built from the initial states (the correspondence is forced for the
+        // reachable part because the automata are deterministic).
+        var f = new Dictionary<AbstractState, AbstractState>();
+        var g = new Dictionary<AbstractState, AbstractState>();
+        var queue = new Queue<(AbstractState, AbstractState)>();
+
+        bool Match(AbstractState q1, AbstractState q2)
         {
-            visited.UnionWith(frontier);
-            var newFrontier = new HashSet<(AbstractState, AbstractState)>();
-
-            foreach (var (q1, q2) in frontier)
-            {
-                // If both states have no outgoing transitions, continue.
-                if (!tran1.ContainsKey(q1) && !tran2.ContainsKey(q2)) continue;
-                if (!tran1.ContainsKey(q1) || !tran2.ContainsKey(q2)) return false;
-
-                // Compare transitions for each event.
-                foreach (var e in events)
-                {
-                    if (!tran1[q1].ContainsKey(e) && !tran2[q2].ContainsKey(e)) continue;
-                    if (!tran1[q1].ContainsKey(e) || !tran2[q2].ContainsKey(e)) return false;
-
-                    var pair = (tran1[q1][e], tran2[q2][e]);
-                    if (!visited.Contains(pair))
-                        newFrontier.Add(pair);
-                }
-            }
-
-            frontier = newFrontier;
+            if (f.TryGetValue(q1, out var image)) return image.Equals(q2);
+            if (g.ContainsKey(q2)) return false;
+            if (q1.Marking != q2.Marking) return false;
+            if (!tran1[q1].Keys.ToHashSet().SetEquals(tran2[q2].Keys)) return false;
+            f[q1] = q2;
+            g[q2] = q1;
+            queue.Enqueue((q1, q2));
+            return true;
         }
 
-        // All corresponding state pairs must have matching marking.
-        return visited.All(q => q.q1.Marking == q.q2.Marking);
+        if (!Match(G1.InitialState, G2.InitialState)) return false;
+
+        while (queue.Count > 0)
+        {
+            var (q1, q2) = queue.Dequeue();
+            foreach (var kv in tran1[q1])
+                if (!Match(kv.Value, tran2[q2][kv.Key])) return false;
+        }
+
+        if (f.Count == states1.Length) return true;
+
+        // Remaining (unreachable) states: exact matching by backtracking.
+        var rest1 = states1.Where(q => !f.ContainsKey(q)).ToArray();
+        var rest2 = states2.Where(q => !g.ContainsKey(q)).ToArray();
+
+        bool Consistent(AbstractState q, AbstractState r) =>
+            tran1[q].All(kv => !f.TryGetValue(kv.Value, out var d) || d.Equals(tran2[r][kv.Key]));
+
+        bool Extend(int idx)
+        {
+            if (idx == rest1.Length)
+                return states1.All(q => tran1[q].All(kv => f[kv.Value].Equals(tran2[f[q]][kv.Key])));
+
+            var q = rest1[idx];
+            foreach (var r in rest2)
+            {
+                if (g.ContainsKey(r) || q.Marking != r.Marking) continue;
+                if (!tran1[q].Keys.ToHashSet().SetEquals(tran2[r].Keys)) continue;
+                f[q] = r;
+                g[r] = q;
+                if (Consistent(q, r) && Extend(idx + 1)) return true;
+                f.Remove(q);
+                g.Remove(r);
+            }
+
+            return false;
+        }
+
+        return Extend(0);
     }
 }

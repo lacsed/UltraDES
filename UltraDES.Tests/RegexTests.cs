@@ -180,7 +180,7 @@ public class RegexTests
         }
     }
 
-    [Fact(Skip = "bug: Symbol.Empty.ToDFA exposes Empty.EmptyEvent as an alphabet event rather than the empty language")]
+    [Fact]
     public void ToDFA_SymbolEmpty_AcceptsEmptyLanguage()
     {
         // Regular expression ∅ denotes the empty language L(∅) = {} (no string is accepted,

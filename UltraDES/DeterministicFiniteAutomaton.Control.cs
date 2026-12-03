@@ -590,7 +590,11 @@ partial class DeterministicFiniteAutomaton
                 .Select(st => Array.IndexOf(_statesList[i], st)).ToList();
         }
 
-        while (true)
+        // If some component has no marked state there is no marked composite state at all,
+        // hence nothing is coaccessible (and indexing markedStates[i][0] below would be out of range).
+        var hasMarkedTuples = markedStates.All(m => m.Count > 0);
+
+        while (hasMarkedTuples)
         {
             for (i = n - 1; i >= 0; --i)
             {

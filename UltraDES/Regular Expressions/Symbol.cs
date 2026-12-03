@@ -91,6 +91,10 @@ namespace UltraDES
                 var initial = new State($"I_{stateNumber}");
                 var final = new State($"F_{stateNumber}");
 
+                // The regular expression ∅ denotes the empty language: it has no transition at all
+                // (its final state is unreachable) and must not introduce a pseudo-event in the alphabet.
+                if (this is UltraDES.Empty) return (initial, final, new Transition[0]);
+
                 var e = this is AbstractEvent ev
                     ? ev
                     : new Event(ToString(), Controllability.Controllable);

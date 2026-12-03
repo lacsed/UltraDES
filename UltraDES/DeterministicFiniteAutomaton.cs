@@ -1777,14 +1777,30 @@ public sealed partial class DeterministicFiniteAutomaton
     /// <returns>A new <see cref="DeterministicFiniteAutomaton"/> with simplified state names.</returns>
     public DFA SimplifyStatesName(out Dictionary<AbstractState, AbstractState> map)
     {
-        var states = States.ToArray();
-        var num = 0;
-        var dic = states.ToDictionary(q => q, q => (AbstractState)new State(Convert.ToString(num++, states.Length > 1000 ? 16 : 10), q.Marking));
+        if (IsEmpty())
+        {
+            map = new Dictionary<AbstractState, AbstractState>();
+            return Clone();
+        }
 
-        var trans = Transitions.Select(t => new Transition(dic[t.Origin], t.Trigger, dic[t.Destination])).ToArray();
-        map = dic;
+        // Work on a flattened copy (single component, only valid states) instead of rebuilding the automaton from
+        // its transitions: that keeps the complete alphabet (events that label no transition still belong to the
+        // alphabet and matter for later compositions) and never mutates this instance.
+        var G = Clone();
+        G.Simplify();
 
-        return new DFA(trans, dic[InitialState], Name);
+        var oldStates = G._statesList[0];
+        var radix = oldStates.Length > 1000 ? 16 : 10;
+        var newStates = new AbstractState[oldStates.Length];
+        map = new Dictionary<AbstractState, AbstractState>(oldStates.Length);
+        for (var i = 0; i < oldStates.Length; ++i)
+        {
+            newStates[i] = new State(Convert.ToString(i, radix), oldStates[i].Marking);
+            map[oldStates[i]] = newStates[i];
+        }
+
+        G._statesList[0] = newStates; // replace the array: the old one may be shared with this instance
+        return G;
     }
 
     /// <summary>

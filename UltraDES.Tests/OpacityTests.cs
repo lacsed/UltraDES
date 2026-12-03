@@ -16,26 +16,16 @@ public class OpacityTests
     [Fact]
     public void CurrentStepOpacity_SecretNeverAloneInEstimate_IsOpaque()
     {
-        // q0(nons) -a-> q1(secret), q0 -a-> is deterministic so after 'a' the estimate is {q1} ⊆ secret
-        // actually this is NOT opaque. Use a version where a also reaches a nons-secret:
-        // q0 -a-> q1(sec), q0 cannot; wait we need nondeterminism or unobs.
-        // q0 -u-> qS(sec), q0 -u-> qN(nons), only event u unobs. Initial estimate UR(q0)={q0,qS,qN} not ⊆ secret.
-        // No observable events, only this estimate. CSO holds if q0 not secret.
+        // q0 -a-> q1, q1 -u-> qS(secret), q1 -b-> qN, with u unobservable and a, b observable.
+        // After a, the estimate is {q1, qS}, which is not contained in the secret set {qS}, so the system is opaque.
         var u = new Event("u", Controllability.Uncontrollable);
-        var q0 = new State("q0", Marking.Marked);
-        var qS = new State("qS", Marking.Marked);
-        var qN = new State("qN", Marking.Marked);
-        var g = new DFA(new Transition[] { (q0, u, qS), (q0, u, qN) }, q0, "CSO_ok");
-        // DFA constructor is deterministic — second u from q0 overwrites the first!
-        // Use an NFA-like pattern with a private unobs from a copy via two-step:
-        // q0 -a-> q1, q1 -u-> qS, q1 -b-> qN, with u unobs, a,b obs. After a, estimate {q1,qS} not ⊆ {qS}.
         var a = new Event("a", Controllability.Controllable);
         var b = new Event("b", Controllability.Controllable);
-        q0 = new State("c0", Marking.Unmarked);
+        var q0 = new State("c0", Marking.Unmarked);
         var q1 = new State("c1", Marking.Unmarked);
-        qS = new State("cS", Marking.Unmarked);
-        qN = new State("cN", Marking.Unmarked);
-        g = new DFA(new Transition[] { (q0, a, q1), (q1, u, qS), (q1, b, qN) }, q0, "CSO_ok2");
+        var qS = new State("cS", Marking.Unmarked);
+        var qN = new State("cN", Marking.Unmarked);
+        var g = new DFA(new Transition[] { (q0, a, q1), (q1, u, qS), (q1, b, qN) }, q0, "CSO_ok2");
         var secret = new HashSet<AbstractState> { qS };
         var unobs = new HashSet<AbstractEvent> { u };
         var textbook = TextbookCurrentStateOpaque(g, unobs, secret);
