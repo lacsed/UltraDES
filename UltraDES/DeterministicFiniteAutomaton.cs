@@ -657,9 +657,13 @@ public sealed partial class DeterministicFiniteAutomaton
         // Create the initial composite state tuple.
         var initialState = new StatesTuple(new int[_statesList.Count], _bits, _tupleSize);
 
-        // If not accepting all states and the initial state is invalid, return false immediately.
+        // If not accepting all states and the initial state is invalid, the automaton is empty: drop every
+        // remaining (now unreachable) valid state so that no orphan state survives, then return.
         if (!acceptAllStates && !_validStates.ContainsKey(initialState))
+        {
+            _validStates.Clear();
             return false;
+        }
 
         _validStates[initialState] = true;
         statesStack.Push(initialState);
