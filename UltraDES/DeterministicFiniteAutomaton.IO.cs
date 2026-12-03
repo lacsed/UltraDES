@@ -39,8 +39,9 @@ partial class DeterministicFiniteAutomaton
             };
 
             var xmlStr = new StringBuilder();
-            using var writer = XmlWriter.Create(xmlStr, settings);
-            AutomatonToXML(writer);
+            // The writer must be disposed (flushed) BEFORE the builder is read.
+            using (var writer = XmlWriter.Create(xmlStr, settings))
+                AutomatonToXML(writer);
 
             return xmlStr.ToString();
         }
@@ -385,7 +386,11 @@ partial class DeterministicFiniteAutomaton
     /// <param name="adsStr">The file path of the ADS file.</param>
     /// <returns>A new instance of <see cref="DeterministicFiniteAutomaton"/> loaded from the ADS file.</returns>
     /// <exception cref="Exception">Thrown if the file is not in ADS format.</exception>
-    public static DFA FromAdsFile(string adsStr) => AdsToAutomaton(File.OpenText(adsStr));
+    public static DFA FromAdsFile(string adsStr)
+    {
+        using var reader = File.OpenText(adsStr);
+        return AdsToAutomaton(reader, Path.GetFileNameWithoutExtension(adsStr));
+    }
 
     /// <summary>
     /// Reads an automaton from an ADS string.
@@ -395,119 +400,131 @@ partial class DeterministicFiniteAutomaton
     /// <exception cref="Exception">Thrown if the string is not in ADS format.</exception>
     public static DFA FromAdsString(string adsStr)
     {
-        var stream = new MemoryStream();
-        using (var writer = new StreamWriter(stream))
-        {
-            writer.Write(adsStr);
-            writer.Flush();
-            stream.Position = 0;
-        }
-
-        using var reader = new StreamReader(stream);
-        return AdsToAutomaton(reader);
+        if (adsStr == null) throw new ArgumentNullException(nameof(adsStr));
+        using var reader = new StringReader(adsStr);
+        return AdsToAutomaton(reader, "ADS");
     }
 
     /// <summary>
-    /// Converts an ADS-formatted input from a stream reader into a DFA.
+    /// Converts an ADS-formatted input into a DFA.
     /// </summary>
-    /// <param name="stream">The stream reader for ADS data.</param>
+    /// <remarks>
+    /// Accepts the TCT/CTCT layout (comments starting with <c>#</c>; <c>State size</c> followed by the state count on
+    /// the same or the next line; <c>Marker states</c> with one state per line, <c>*</c> for all states or nothing for
+    /// none; <c>Vocal states</c> (ignored); <c>Transitions</c> as <c>source label target</c> triples; odd labels are
+    /// controllable, even labels are uncontrollable) and the files written by older UltraDES versions (an automaton
+    /// name before <c>State size</c>, several marker states on one line). When there is no name line the name is the
+    /// file name (without extension) or <c>ADS</c> for strings.
+    /// </remarks>
+    /// <param name="reader">The reader with the ADS data.</param>
+    /// <param name="defaultName">The automaton name used when the data has no name line.</param>
     /// <returns>A new instance of <see cref="DeterministicFiniteAutomaton"/>.</returns>
-    /// <exception cref="Exception">Thrown if the file is not in ADS format.</exception>
-    private static DFA AdsToAutomaton(StreamReader stream)
+    /// <exception cref="Exception">Thrown if the data is not in ADS format.</exception>
+    private static DFA AdsToAutomaton(TextReader reader, string defaultName)
     {
-        // Helper function that reads the next non-empty, non-comment line.
-        static string NextValidLine(StreamReader file)
+        // Logical lines: comments (from '#') removed, trimmed, blank lines dropped.
+        var lines = new List<string>();
+        string raw;
+        while ((raw = reader.ReadLine()) != null)
         {
-            var line = string.Empty;
-            while (line == string.Empty && !file.EndOfStream)
-            {
-                line = file.ReadLine();
-                if (line == "" || line[0] == '#')
-                {
-                    line = string.Empty;
-                    continue;
-                }
+            var ind = raw.IndexOf('#');
+            if (ind != -1) raw = raw.Remove(ind);
+            raw = raw.Trim();
+            if (raw.Length > 0) lines.Add(raw);
+        }
 
-                var ind = line.IndexOf('#');
-                if (ind != -1) line = line.Remove(ind);
-                line = line.Trim();
+        var pos = 0;
+        if (lines.Count == 0)
+            throw new Exception("File is not on ADS Format.");
+
+        // The name line is optional (files written by TCT have none).
+        string vName;
+        if (lines[pos].Contains("State size"))
+            vName = defaultName;
+        else
+            vName = lines[pos++];
+
+        if (pos >= lines.Count || !lines[pos].Contains("State size"))
+            throw new Exception("File is not on ADS Format.");
+
+        // The state count follows the header, on the same line or on the next one.
+        var header = lines[pos++];
+        var colon = header.LastIndexOf(':');
+        var countText = colon >= 0 ? header.Substring(colon + 1).Trim() : string.Empty;
+        if (countText.Length == 0)
+        {
+            if (pos >= lines.Count) throw new Exception("File is not on ADS Format: missing state size.");
+            countText = lines[pos++];
+        }
+
+        if (!int.TryParse(countText, out var states) || states <= 0)
+            throw new Exception($"File is not on ADS Format: invalid state size '{countText}'.");
+
+        if (pos >= lines.Count || !lines[pos].Contains("Marker states"))
+            throw new Exception("File is not on ADS Format.");
+        ++pos;
+
+        // Marker states: '*' (all), or integers, one per line (TCT) or several per line (old UltraDES files).
+        var marked = new bool[states];
+        while (pos < lines.Count && !lines[pos].Contains("Vocal states"))
+        {
+            foreach (var token in lines[pos].Split((char[])null, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (token == "*")
+                {
+                    for (var i = 0; i < states; ++i) marked[i] = true;
+                }
+                else if (int.TryParse(token, out var m) && m >= 0 && m < states)
+                {
+                    marked[m] = true;
+                }
+                else
+                {
+                    throw new Exception($"File is not on ADS Format: invalid marker state '{token}' (state size {states}).");
+                }
             }
 
-            return line;
+            ++pos;
         }
 
-        // Read automaton name.
-        var vName = NextValidLine(stream);
+        if (pos >= lines.Count)
+            throw new Exception("File is not on ADS Format: missing 'Vocal states' section.");
+        ++pos;
 
-        if (!NextValidLine(stream).Contains("State size"))
-            throw new Exception("File is not on ADS Format.");
+        var vStateSet = new AbstractState[states];
+        for (var i = 0; i < states; ++i)
+            vStateSet[i] = new State(i.ToString(), marked[i] ? Marking.Marked : Marking.Unmarked);
 
-        // Read number of states.
-        var states = int.Parse(NextValidLine(stream));
-
-        if (!NextValidLine(stream).Contains("Marker states"))
-            throw new Exception("File is not on ADS Format.");
-
-        string vMarked = string.Empty;
-        var vLine = NextValidLine(stream);
-        if (!vLine.Contains("Vocal states"))
-        {
-            vMarked = vLine;
-            vLine = NextValidLine(stream);
-        }
-
-        AbstractState[] vStateSet;
-        switch (vMarked)
-        {
-            case "*":
-                vStateSet = Enumerable.Range(0, states)
-                    .Select(i => new State(i.ToString(), Marking.Marked))
-                    .ToArray();
-                break;
-            case "":
-                vStateSet = Enumerable.Range(0, states)
-                    .Select(i => new State(i.ToString()))
-                    .ToArray();
-                break;
-            default:
-                var markedSet = vMarked.Split().Select(int.Parse).ToList();
-                vStateSet = Enumerable.Range(0, states)
-                    .Select(i => markedSet.Contains(i)
-                        ? new State(i.ToString(), Marking.Marked)
-                        : new State(i.ToString()))
-                    .ToArray();
-                break;
-        }
-
-        if (!vLine.Contains("Vocal states"))
-            throw new Exception("File is not on ADS Format.");
-
-        // Skip lines until reaching the "Transitions" section.
-        vLine = NextValidLine(stream);
-        while (!vLine.Contains("Transitions"))
-            vLine = NextValidLine(stream);
+        // Vocal states (ignored) up to the "Transitions" header.
+        while (pos < lines.Count && !lines[pos].Contains("Transitions"))
+            ++pos;
+        if (pos >= lines.Count)
+            throw new Exception("File is not on ADS Format: missing 'Transitions' section.");
+        ++pos;
 
         var evs = new Dictionary<int, AbstractEvent>();
         var transitions = new List<Transition>();
 
-        // Read transitions.
-        while (!stream.EndOfStream)
+        for (; pos < lines.Count; ++pos)
         {
-            vLine = NextValidLine(stream);
-            if (vLine == string.Empty) continue;
+            var parts = lines[pos].Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length != 3
+                || !int.TryParse(parts[0], out var origin)
+                || !int.TryParse(parts[1], out var label)
+                || !int.TryParse(parts[2], out var destination))
+                throw new Exception($"File is not on ADS Format: invalid transition '{lines[pos]}'.");
+            if (origin < 0 || origin >= states || destination < 0 || destination >= states)
+                throw new Exception($"File is not on ADS Format: transition '{lines[pos]}' uses a state outside 0..{states - 1}.");
 
-            var trans = vLine.Split().Where(txt => txt != string.Empty).Select(int.Parse).ToArray();
-
-            if (!evs.ContainsKey(trans[1]))
+            if (!evs.ContainsKey(label))
             {
-                var e = new Event(trans[1].ToString(),
-                    trans[1] % 2 == 0
+                evs.Add(label, new Event(label.ToString(),
+                    label % 2 == 0
                         ? UltraDES.Controllability.Uncontrollable
-                        : UltraDES.Controllability.Controllable);
-                evs.Add(trans[1], e);
+                        : UltraDES.Controllability.Controllable));
             }
 
-            transitions.Add(new Transition(vStateSet[trans[0]], evs[trans[1]], vStateSet[trans[2]]));
+            transitions.Add(new Transition(vStateSet[origin], evs[label], vStateSet[destination]));
         }
 
         return new DFA(transitions, vStateSet[0], vName);
@@ -540,99 +557,95 @@ partial class DeterministicFiniteAutomaton
     /// <returns>A new instance of <see cref="DeterministicFiniteAutomaton"/> loaded from the string.</returns>
     public static DFA FromFsmString(string fsmStr, string name)
     {
-        var stream = new MemoryStream();
-        using (var writer = new StreamWriter(stream))
-        {
-            writer.Write(fsmStr);
-            writer.Flush();
-            stream.Position = 0;
-        }
-
-        using var reader = new StreamReader(stream);
+        if (fsmStr == null) throw new ArgumentNullException(nameof(fsmStr));
+        using var reader = new StringReader(fsmStr);
         return FsmToAutomaton(reader, name);
     }
 
     /// <summary>
-    /// Converts FSM formatted data from a stream reader into a DFA.
+    /// Converts FSM formatted data from a reader into a DFA (single pass: no seeking is needed).
     /// </summary>
-    /// <param name="reader">The stream reader for FSM data.</param>
+    /// <param name="reader">The reader with FSM data.</param>
     /// <param name="automatonName">The name to assign to the automaton.</param>
     /// <returns>A new instance of <see cref="DeterministicFiniteAutomaton"/>.</returns>
     /// <exception cref="Exception">Thrown if the input format is invalid.</exception>
-    private static DeterministicFiniteAutomaton FsmToAutomaton(StreamReader reader, string automatonName)
+    private static DeterministicFiniteAutomaton FsmToAutomaton(TextReader reader, string automatonName)
     {
-        var statesList = new Dictionary<string, AbstractState>();
-        var eventsList = new Dictionary<string, AbstractEvent>();
-        var transitionsList = new List<Transition>();
-        AbstractState initialState = null;
-
-        var numberOfStates = reader.ReadLine();
-        if (string.IsNullOrEmpty(numberOfStates))
-            throw new Exception("Invalid Format.");
-        var numStates = int.Parse(numberOfStates);
-
-        // Read state definitions.
-        for (var i = 0; i < numStates; ++i)
+        static string NextNonBlank(TextReader r)
         {
-            string stateLine;
+            string line;
             do
             {
-                stateLine = reader.ReadLine();
-            } while (stateLine == "");
+                line = r.ReadLine();
+            } while (line != null && line.Trim().Length == 0);
 
-            if (stateLine == null)
-                throw new Exception("Invalid Format.");
-            var stateInfo = stateLine.Split('\t');
-            if (stateInfo.Length != 3)
-                throw new Exception("Invalid Format.");
-            if (statesList.ContainsKey(stateInfo[0]))
-                throw new Exception("Invalid Format: Duplicated state.");
-            var state = new State(stateInfo[0], stateInfo[1] == "1" ? Marking.Marked : Marking.Unmarked);
-            statesList.Add(stateInfo[0], state);
-
-            if (initialState == null)
-                initialState = state;
-
-            var numTransitions = int.Parse(stateInfo[2]);
-            for (var t = 0; t < numTransitions; ++t)
-                reader.ReadLine();
+            return line;
         }
 
-        // Reset the reader to process transitions.
-        reader.DiscardBufferedData();
-        reader.BaseStream.Seek(0, SeekOrigin.Begin);
-        reader.ReadLine();
+        // Fields are tab separated; fall back to any whitespace for hand-edited files.
+        static string[] Fields(string line, int expected)
+        {
+            var parts = line.TrimEnd('\r').Split('\t');
+            if (parts.Length != expected)
+                parts = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            return parts.Length == expected ? parts : null;
+        }
 
-        // Read transitions for each state.
+        var statesList = new Dictionary<string, AbstractState>();
+        var eventsList = new Dictionary<string, AbstractEvent>();
+        var pending = new List<(string origin, string trigger, string destination, bool controllable)>();
+        AbstractState initialState = null;
+
+        var numberOfStates = NextNonBlank(reader);
+        if (string.IsNullOrEmpty(numberOfStates))
+            throw new FormatException("Invalid FSM format: the first line must be the number of states.");
+        if (!int.TryParse(numberOfStates.Trim(), out var numStates) || numStates < 0)
+            throw new FormatException($"Invalid FSM format: '{numberOfStates.Trim()}' is not a valid number of states.");
+
         for (var i = 0; i < numStates; ++i)
         {
-            string stateLine;
-            do
-            {
-                stateLine = reader.ReadLine();
-            } while (stateLine == "");
+            var stateLine = NextNonBlank(reader);
+            if (stateLine == null)
+                throw new FormatException($"Invalid FSM format: expected {numStates} states but found {i}.");
 
-            var stateInfo = stateLine.Split('\t');
-            var numTransitions = int.Parse(stateInfo[2]);
+            var stateInfo = Fields(stateLine, 3);
+            if (stateInfo == null)
+                throw new FormatException($"Invalid FSM format: state line '{stateLine.Trim()}' must have 3 fields (name, marked, number of transitions).");
+            if (statesList.ContainsKey(stateInfo[0]))
+                throw new FormatException($"Invalid FSM format: duplicated state '{stateInfo[0]}'.");
+            if (!int.TryParse(stateInfo[2], out var numTransitions) || numTransitions < 0)
+                throw new FormatException($"Invalid FSM format: invalid number of transitions in '{stateLine.Trim()}'.");
+
+            var state = new State(stateInfo[0], stateInfo[1] == "1" ? Marking.Marked : Marking.Unmarked);
+            statesList.Add(stateInfo[0], state);
+            initialState ??= state;
+
             for (var t = 0; t < numTransitions; ++t)
             {
-                var transition = reader.ReadLine().Split('\t');
-                if (transition.Length != 4)
-                    throw new Exception("Invalid Format.");
-                if (!eventsList.ContainsKey(transition[0]))
-                {
-                    eventsList.Add(transition[0],
-                        new Event(transition[0],
-                            transition[2] == "c"
-                                ? UltraDES.Controllability.Controllable
-                                : UltraDES.Controllability.Uncontrollable));
-                }
-
-                if (!statesList.ContainsKey(transition[1]))
-                    throw new Exception("Invalid transition. Destination state not found.");
-                transitionsList.Add(new Transition(statesList[stateInfo[0]], eventsList[transition[0]],
-                    statesList[transition[1]]));
+                var transitionLine = NextNonBlank(reader);
+                if (transitionLine == null)
+                    throw new FormatException($"Invalid FSM format: state '{stateInfo[0]}' declares {numTransitions} transitions but the input ended.");
+                var transition = Fields(transitionLine, 4);
+                if (transition == null)
+                    throw new FormatException($"Invalid FSM format: transition line '{transitionLine.Trim()}' must have 4 fields.");
+                pending.Add((stateInfo[0], transition[0], transition[1], transition[2] == "c"));
             }
+        }
+
+        var transitionsList = new List<Transition>(pending.Count);
+        foreach (var (origin, trigger, destination, controllable) in pending)
+        {
+            if (!statesList.TryGetValue(destination, out var destinationState))
+                throw new FormatException($"Invalid FSM format: transition from '{origin}' by '{trigger}' goes to unknown state '{destination}'.");
+
+            if (!eventsList.TryGetValue(trigger, out var ev))
+            {
+                ev = new Event(trigger,
+                    controllable ? UltraDES.Controllability.Controllable : UltraDES.Controllability.Uncontrollable);
+                eventsList.Add(trigger, ev);
+            }
+
+            transitionsList.Add(new Transition(statesList[origin], ev, destinationState));
         }
 
         return new DFA(transitionsList, initialState, automatonName);
@@ -795,30 +808,66 @@ partial class DeterministicFiniteAutomaton
     /// <returns>A new instance of <see cref="DeterministicFiniteAutomaton"/>.</returns>
     private static DFA XMLtoAutomaton(bool statesName, XDocument xmlDoc)
     {
-        var vName = xmlDoc.Descendants("Automaton")
-                          .Select(dfa => dfa.Attribute("Name").Value)
-                          .Single();
-        var vStates = xmlDoc.Descendants("State")
-                            .ToDictionary(s => s.Attribute("Id").Value,
-                                s => new State(
-                                    statesName ? s.Attribute("Name").Value : s.Attribute("Id").Value,
-                                    s.Attribute("Marking").Value == "Marked" ? Marking.Marked : Marking.Unmarked));
-        var vEvents = xmlDoc.Descendants("Event")
-                            .ToDictionary(e => e.Attribute("Id").Value,
-                                e => new Event(
-                                    e.Attribute("Name").Value,
-                                    e.Attribute("Controllability").Value == "Controllable"
-                                        ? UltraDES.Controllability.Controllable
-                                        : UltraDES.Controllability.Uncontrollable));
-        var vInitial = xmlDoc.Descendants("InitialState")
-                             .Select(i => vStates[i.Attribute("Id").Value])
-                             .Single();
-        var vTransitions = xmlDoc.Descendants("Transition")
-                                 .Select(t =>
-                                     new Transition(
-                                         vStates[t.Attribute("Origin").Value],
-                                         vEvents[t.Attribute("Trigger").Value],
-                                         vStates[t.Attribute("Destination").Value]));
+        var root = xmlDoc.Root;
+        if (root == null || root.Name.LocalName != "Automaton")
+            throw new FormatException(
+                $"Invalid XML automaton: the root element must be <Automaton> but it is <{root?.Name.LocalName ?? "(none)"}>.");
+
+        static string Attr(XElement element, string attribute) =>
+            element.Attribute(attribute)?.Value
+            ?? throw new FormatException($"Invalid XML automaton: <{element.Name.LocalName}> is missing the '{attribute}' attribute.");
+
+        static XElement Section(XElement parent, string name) =>
+            parent.Element(name)
+            ?? throw new FormatException($"Invalid XML automaton: the <{name}> section is missing.");
+
+        var vName = Attr(root, "Name");
+
+        var vStates = new Dictionary<string, AbstractState>();
+        foreach (var s in Section(root, "States").Elements("State"))
+        {
+            var id = Attr(s, "Id");
+            var marking = Attr(s, "Marking");
+            var name = Attr(s, "Name");
+            if (vStates.ContainsKey(id))
+                throw new FormatException($"Invalid XML automaton: duplicated state Id '{id}'.");
+            vStates.Add(id, new State(statesName ? name : id, marking == "Marked" ? Marking.Marked : Marking.Unmarked));
+        }
+
+        var vEvents = new Dictionary<string, AbstractEvent>();
+        foreach (var e in Section(root, "Events").Elements("Event"))
+        {
+            var id = Attr(e, "Id");
+            var name = Attr(e, "Name");
+            var controllability = Attr(e, "Controllability");
+            if (vEvents.ContainsKey(id))
+                throw new FormatException($"Invalid XML automaton: duplicated event Id '{id}'.");
+            vEvents.Add(id, new Event(name,
+                controllability == "Controllable" ? UltraDES.Controllability.Controllable : UltraDES.Controllability.Uncontrollable));
+        }
+
+        var initials = root.Elements("InitialState").ToArray();
+        if (initials.Length != 1)
+            throw new FormatException($"Invalid XML automaton: expected exactly one <InitialState> but found {initials.Length}.");
+        var initialId = Attr(initials[0], "Id");
+        if (!vStates.TryGetValue(initialId, out var vInitial))
+            throw new FormatException($"Invalid XML automaton: the initial state Id '{initialId}' does not exist.");
+
+        var vTransitions = new List<Transition>();
+        foreach (var t in Section(root, "Transitions").Elements("Transition"))
+        {
+            var origin = Attr(t, "Origin");
+            var trigger = Attr(t, "Trigger");
+            var destination = Attr(t, "Destination");
+            if (!vStates.TryGetValue(origin, out var o))
+                throw new FormatException($"Invalid XML automaton: transition origin state Id '{origin}' does not exist.");
+            if (!vEvents.TryGetValue(trigger, out var ev))
+                throw new FormatException($"Invalid XML automaton: transition event Id '{trigger}' does not exist.");
+            if (!vStates.TryGetValue(destination, out var d))
+                throw new FormatException($"Invalid XML automaton: transition destination state Id '{destination}' does not exist.");
+            vTransitions.Add(new Transition(o, ev, d));
+        }
+
         return new DFA(vTransitions, vInitial, vName);
     }
 
@@ -968,15 +1017,28 @@ partial class DeterministicFiniteAutomaton
     /// <param name="even">The starting even number for uncontrollable events.</param>
     public static void ToAdsFile(IEnumerable<DFA> automata, IEnumerable<string> filepaths, int odd = 1, int even = 2)
     {
-        foreach (var g in automata)
-            g.Simplify();
+        if (automata == null) throw new ArgumentNullException(nameof(automata));
+        if (filepaths == null) throw new ArgumentNullException(nameof(filepaths));
 
-        var vEventsUnion = automata.SelectMany(g => g.Events)
-                                    .Distinct();
-        var vEvents = new Dictionary<AbstractEvent, int>();
+        var inputs = automata.ToArray();
+        var vFilepaths = filepaths.ToArray();
+        if (inputs.Length != vFilepaths.Length)
+            throw new ArgumentException("The number of automata and the number of file paths must be equal.", nameof(filepaths));
 
-        foreach (var e in vEventsUnion)
+        // Work on flattened copies: the input automata must not be modified.
+        var flat = new DFA[inputs.Length];
+        for (var i = 0; i < inputs.Length; ++i)
         {
+            flat[i] = inputs[i].Clone();
+            flat[i].Simplify();
+        }
+
+        // Event numbers are shared by all automata of the call: controllable events get odd numbers
+        // (starting at `odd`), uncontrollable events even numbers (starting at `even`).
+        var vEvents = new Dictionary<AbstractEvent, int>();
+        foreach (var e in flat.SelectMany(g => g._eventsUnion))
+        {
+            if (vEvents.ContainsKey(e)) continue;
             if (!e.IsControllable)
             {
                 vEvents.Add(e, even);
@@ -989,43 +1051,38 @@ partial class DeterministicFiniteAutomaton
             }
         }
 
-        var vFilepaths = filepaths.ToArray();
-        int i = -1;
-        foreach (var g in automata)
+        for (var i = 0; i < flat.Length; ++i)
         {
-            ++i;
-            var vEventsMaps = new Dictionary<int, int>();
-            for (var e = 0; e < g._eventsUnion.Length; ++e)
-                vEventsMaps.Add(e, vEvents[g._eventsUnion[e]]);
-
-            var file = File.CreateText(vFilepaths[i]);
-            file.WriteLine("# UltraDES ADS FILE - LACSED | UFMG\r\n");
-            file.WriteLine($"{g.Name}\r\n");
-            file.WriteLine("State size (State set will be (0,1....,size-1)):");
-            file.WriteLine($"{g.Size}\r\n");
-            file.WriteLine("Marker states:");
-            string vMarkedStates = "";
-            bool vFirst = true;
-            for (var s = 0; s < g._statesList[0].Length; ++s)
-            {
-                if (!g._statesList[0][s].IsMarked)
-                    continue;
-                if (vFirst)
-                {
-                    vFirst = false;
-                    vMarkedStates = s.ToString();
-                }
-                else
-                    vMarkedStates += "\r\n" + s;
-            }
-            file.WriteLine($"{vMarkedStates}\r\n");
-            file.WriteLine("Vocal states:\r\n");
-            file.WriteLine("Transitions:");
-            for (var s = 0; s < g._statesList[0].Length; ++s)
-                foreach (var t in g._adjacencyList[0][s])
-                    file.WriteLine($"{s,-5} {vEventsMaps[t.e],-3} {t.s,-5}");
-            file.Close();
+            using var file = new StreamWriter(vFilepaths[i], false, new UTF8Encoding(false));
+            WriteAds(file, flat[i], vEvents);
         }
+    }
+
+    /// <summary>
+    /// Writes a flattened (single component) automaton in the TCT ADS layout: markers one per line, every list
+    /// ended by a blank line.
+    /// </summary>
+    private static void WriteAds(TextWriter file, DFA g, Dictionary<AbstractEvent, int> numbering)
+    {
+        var states = g._statesList[0];
+        file.WriteLine("# UltraDES ADS FILE - LACSED | UFMG");
+        file.WriteLine();
+        file.WriteLine(g.Name);
+        file.WriteLine();
+        file.WriteLine("State size (State set will be (0,1....,size-1)):");
+        file.WriteLine(states.Length);
+        file.WriteLine();
+        file.WriteLine("Marker states:");
+        for (var s = 0; s < states.Length; ++s)
+            if (states[s].IsMarked)
+                file.WriteLine(s);
+        file.WriteLine(); // the (possibly empty) marker list ends with a blank line
+        file.WriteLine("Vocal states:");
+        file.WriteLine();
+        file.WriteLine("Transitions:");
+        for (var s = 0; s < states.Length; ++s)
+            foreach (var t in g._adjacencyList[0][s])
+                file.WriteLine($"{s,-5} {numbering[g._eventsUnion[t.e]],-3} {t.s,-5}");
     }
 
     /// <summary>
@@ -1051,11 +1108,9 @@ partial class DeterministicFiniteAutomaton
     {
         get
         {
-            var stream = new MemoryStream();
-            var writer = new StreamWriter(stream);
+            using var writer = new StringWriter();
             AutomatonToFsm(writer);
-            writer.Close();
-            return (new StreamReader(stream)).ReadToEnd();
+            return writer.ToString();
         }
     }
 
@@ -1063,7 +1118,7 @@ partial class DeterministicFiniteAutomaton
     /// Writes the automaton in FSM format to the specified stream writer.
     /// </summary>
     /// <param name="writer">The stream writer to output FSM data.</param>
-    private void AutomatonToFsm(StreamWriter writer)
+    private void AutomatonToFsm(TextWriter writer)
     {
         int n = _statesList.Count;
         var pos = new int[n];
@@ -1422,31 +1477,57 @@ partial class DeterministicFiniteAutomaton
     /// <returns>An enumerable collection of automata.</returns>
     public static IEnumerable<DFA> FromJsonString(string jsonStr)
     {
+        // Eager: the whole text is parsed and validated here, not lazily during enumeration.
         var elements = JArray.Parse(jsonStr);
+        var result = new List<DFA>(elements.Count);
         foreach (var aut in elements)
+            result.Add(JsonToAutomaton(aut));
+        return result;
+    }
+
+    private static DFA JsonToAutomaton(JToken aut)
+    {
+        static JToken Require(JToken token, string property) =>
+            (token as JObject)?[property]
+            ?? throw new FormatException($"Invalid JSON automaton: missing property '{property}'.");
+
+        static JArray RequireArray(JToken token, string property) =>
+            Require(token, property) as JArray
+            ?? throw new FormatException($"Invalid JSON automaton: property '{property}' must be an array.");
+
+        static int Id(JToken token, string property) =>
+            int.TryParse(Require(token, property).ToString(), out var v)
+                ? v
+                : throw new FormatException($"Invalid JSON automaton: property '{property}' must be an integer.");
+
+        var states = new Dictionary<int, AbstractState>();
+        foreach (var s in RequireArray(aut, "states"))
+            states[Id(s, "id")] = new State(Require(s, "name").ToString(),
+                Require(s, "marking").ToString() == "marked" ? Marking.Marked : Marking.Unmarked);
+
+        var events = new Dictionary<int, AbstractEvent>();
+        foreach (var ev in RequireArray(aut, "events"))
+            events[Id(ev, "id")] = new Event(Require(ev, "name").ToString(),
+                Require(ev, "controllability").ToString() == "controllable"
+                    ? UltraDES.Controllability.Controllable
+                    : UltraDES.Controllability.Uncontrollable);
+
+        AbstractState Lookup(int id) =>
+            states.TryGetValue(id, out var st) ? st : throw new FormatException($"Invalid JSON automaton: unknown state id {id}.");
+
+        var initialState = Lookup(Id(aut, "initial_state"));
+        var name = Require(aut, "name").ToString();
+
+        var transitions = new List<Transition>();
+        foreach (var t in RequireArray(aut, "transitions"))
         {
-            var states = ((JArray)aut["states"]).ToDictionary(
-                s => int.Parse(s["id"].ToString()),
-                s => new State(s["name"].ToString(),
-                    s["marking"].ToString() == "marked" ? Marking.Marked : Marking.Unmarked));
-
-            var events = ((JArray)aut["events"]).ToDictionary(
-                ev => int.Parse(ev["id"].ToString()),
-                ev => new Event(ev["name"].ToString(),
-                    ev["controllability"].ToString() == "controllable"
-                        ? UltraDES.Controllability.Controllable
-                        : UltraDES.Controllability.Uncontrollable));
-
-            var initialState = states[int.Parse(aut["initial_state"].ToString())];
-            var name = aut["name"].ToString();
-
-            var transitions = aut["transitions"].Select(t => new Transition(
-                states[int.Parse(t["origin"].ToString())],
-                events[int.Parse(t["trigger"].ToString())],
-                states[int.Parse(t["destination"].ToString())])
-            );
-            yield return new DFA(transitions, initialState, name);
+            var trigger = Id(t, "trigger");
+            if (!events.TryGetValue(trigger, out var ev))
+                throw new FormatException($"Invalid JSON automaton: unknown event id {trigger}.");
+            transitions.Add(new Transition(Lookup(Id(t, "origin")), ev, Lookup(Id(t, "destination"))));
         }
+
+        return new DFA(transitions, initialState, name);
     }
 
     /// <summary>
