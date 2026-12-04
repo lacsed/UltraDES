@@ -4,6 +4,7 @@ Usage: cif_driver.py <mode> <CifBenchmark.dll> <models_dir> <out_dir> [timeout_s
   mode = main    : default options (Dcsh, Model, Chaining, Efficient) + verify on the small models
          options : Dcsh+Model with every reachability algorithm x exclusion mode
          orders  : every variable order x edge order (Chaining, Efficient)
+options/orders only run models whose main run was ok within CIF_SWEEP_MAX_MAIN_S (600 s / 120 s).
 Appends one JSON line per run to <out_dir>/results.jsonl (status ok / timeout / error), resumable (skips done keys)."""
 import json, os, subprocess, sys, time
 
@@ -33,8 +34,23 @@ def main():
             try:
                 r = json.loads(l); done.add(r["key"])
             except Exception: pass
+    # options/orders: only models whose default (main) run finished ok within a wall budget,
+    # read from the sibling main/results.jsonl (keeps the sweep bounded on Colab).
+    eligible = None
+    if mode in ("options", "orders"):
+        cap = float(os.environ.get("CIF_SWEEP_MAX_MAIN_S", "600" if mode == "options" else "120"))
+        mres = os.path.join(os.path.dirname(os.path.abspath(out)), "main", "results.jsonl")
+        if os.path.exists(mres):
+            eligible = set()
+            for l in open(mres):
+                try: r = json.loads(l)
+                except Exception: continue
+                if r.get("args", [""])[0] != "verify" and r.get("status") == "ok" and r.get("wall_s", 1e9) <= cap:
+                    eligible.add(r["model"])
+            print("eligible", mode, sorted(eligible), flush=True)
     jobs = []
     for name, f in MODELS:
+        if eligible is not None and name not in eligible: continue
         if mode == "main":
             jobs.append((name, f, ["Dcsh", "Model", "Chaining", "Efficient", "20"]))
             if name in SMALL: jobs.append((name, f, ["verify"]))
