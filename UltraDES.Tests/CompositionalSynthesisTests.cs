@@ -44,7 +44,7 @@ public class CompositionalSynthesisTests
         Assert.Equal(0, stats.Merges);
     }
 
-    private static (List<DFA> plants, List<DFA> specs) TransferLine(int n, int capacity)
+    internal static (List<DFA> plants, List<DFA> specs) TransferLine(int n, int capacity)
     {
         var s = Enumerable.Range(0, n).Select(i => new Event($"s{i}", Controllability.Controllable)).ToArray();
         var f = Enumerable.Range(0, n).Select(i => new Event($"f{i}", Controllability.Uncontrollable)).ToArray();
@@ -106,7 +106,7 @@ public class CompositionalSynthesisTests
         AssertSameClosedLoop(Plants, Specs);
     }
 
-    private static (List<DFA> plants, List<DFA> specs) Philosophers(int n, bool fixedOrder)
+    internal static (List<DFA> plants, List<DFA> specs) Philosophers(int n, bool fixedOrder)
     {
         Event Take(int p, int fork) => new($"t{p}_{fork}", Controllability.Controllable);
         var put = Enumerable.Range(0, n).Select(i => new Event($"p{i}", Controllability.Uncontrollable)).ToArray();
@@ -216,7 +216,7 @@ public class CompositionalSynthesisTests
 
     /// <summary>Random plants (2-3 states, own local uncontrollable event, shared events with a neighbour) and random specs
     /// (2-3 states) over events of 1-2 plants. Deterministic in the seed, so it can be rebuilt for each call.</summary>
-    private static (List<DFA> plants, List<DFA> specs) RandomProblem(int seed)
+    internal static (List<DFA> plants, List<DFA> specs) RandomProblem(int seed)
     {
         var rng = new Random(seed);
         var k = rng.Next(2, 5);
