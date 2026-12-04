@@ -687,9 +687,14 @@ public sealed partial class DeterministicFiniteAutomaton
         // If bad state checking is enabled, remove the invalid states.
         if (checkForBadStates)
         {
-            newBadStates = _validStates
-                .Where(kvp => !kvp.Value)
-                .ToList()
+            var unreached = _validStates.Where(kvp => !kvp.Value).ToList();
+
+            // RemoveBlockingStates releases the cached reverse transitions; rebuild them (single-threaded here)
+            // before walking backwards from the states this pass left unreached.
+            if (unreached.Count > 0)
+                MakeReverseTransitions();
+
+            newBadStates = unreached
                 .Aggregate(newBadStates, (current, kvp) => current | RemoveBadStates(kvp.Key, uncontrollableEventsCount, true));
         }
 
