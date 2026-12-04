@@ -6,7 +6,10 @@ using UltraDES.Symbolic;
 using DFA = UltraDES.DeterministicFiniteAutomaton;
 
 // Benchmark of symbolic (BDD) synthesis against MonolithicSupervisor and CompositionalModularSupervisor.
-// Usage: SymbolicBenchmark <family> <n> <mono|csynth|sym|csym|verify> [variableOrder=Dcsh] [edgeOrder=ReverseModel] [budgetSeconds=20]
+// Usage: SymbolicBenchmark <family> <n> <mono|csynth|sym|csym|verify> [variableOrder=Dcsh] [edgeOrder=ReverseModel] [budgetSeconds=20] [variant=v2]
+//   variant (symbolic methods): v2 = current defaults (saturation, adaptive caches, shared manager in csym);
+//            v2chain = v2 with chaining reachability; v1opts = the options of the first version (legacy breadth-first reachability, fixed
+//            2^16-node table and 2^18-entry caches, one BDD manager per module in csym).
 //   mono / csynth / sym / csym : warm-up + up to 7 repetitions within the budget; median time, sizes, BDD metrics, peak RSS.
 //   verify : runs MonolithicSupervisor, SymbolicMonolithicSupervisor and CompositionalModularSymbolicSupervisor once and checks
 //            that the explicit conversions have the same generated and marked languages as the monolithic supervisor.
@@ -27,12 +30,23 @@ var budget = args.Length > 5 ? double.Parse(args[5], CultureInfo.InvariantCultur
     "random" => Models.RandomChain(n, seed: 2000 + n),
     _ => throw new ArgumentException("unknown family " + family)
 };
-SymbolicSynthesisOptions Options() => new() { VariableOrder = vo, EdgeOrder = eo, RandomSeed = 1 };
+var variant = args.Length > 6 ? args[6] : "v2";
+SymbolicSynthesisOptions Options() => variant switch
+{
+    "v2" => new() { VariableOrder = vo, EdgeOrder = eo, RandomSeed = 1 },
+    "v2chain" => new() { VariableOrder = vo, EdgeOrder = eo, RandomSeed = 1, ReachabilityAlgorithm = SymbolicReachabilityAlgorithm.Chaining },
+    "v1opts" => new()
+    {
+        VariableOrder = vo, EdgeOrder = eo, RandomSeed = 1, ReachabilityAlgorithm = SymbolicReachabilityAlgorithm.Legacy,
+        InitialNodeCapacity = 1 << 16, CacheSize = 1 << 18, MaxCacheSize = 1 << 18, ShareBddManagerAcrossModules = false
+    },
+    _ => throw new ArgumentException("unknown variant " + variant)
+};
 
 var (p0, s0) = Build();
 var info = new Dictionary<string, object>
 {
-    ["family"] = family, ["n"] = n, ["method"] = method, ["vorder"] = vo.ToString(), ["eorder"] = eo.ToString(),
+    ["family"] = family, ["n"] = n, ["method"] = method, ["vorder"] = vo.ToString(), ["eorder"] = eo.ToString(), ["variant"] = variant,
     ["plants"] = p0.Count, ["specs"] = s0.Count, ["component_states"] = p0.Concat(s0).Sum(g => g.States.Count())
 };
 
@@ -97,7 +111,7 @@ for (var rep = 0; ; rep++)
             info["bdd_vars"] = s.BddVariables; info["order_used"] = s.VariableOrderUsed.ToString(); info["wes"] = s.WeightedEventSpan;
             info["iterations"] = s.FixpointIterations; info["op_count"] = s.BddOperationCount;
             info["peak_used_nodes"] = s.PeakUsedBddNodes; info["peak_alloc_nodes"] = s.PeakAllocatedBddNodes;
-            info["gcs"] = s.GarbageCollections; info["sup_bdd_nodes"] = s.SupervisorBddNodes; info["n_bdd_nodes"] = s.ControlledBehaviorBddNodes;
+            info["gcs"] = s.GarbageCollections; info["image_ops"] = s.ImageOperations; info["sup_bdd_nodes"] = s.SupervisorBddNodes; info["n_bdd_nodes"] = s.ControlledBehaviorBddNodes;
             break;
         }
         case "csym":
