@@ -12,6 +12,7 @@ namespace UltraDES.Opacity
         /// <summary>
         /// Checks Language-Based Opacity: whether the projection of the secret language is contained
         /// in the projection of the non-secret language, i.e., P(Ls) &lt;= P(Lns).
+        /// Because this method operates on regular expressions rather than an automaton, it has no initial state.
         /// </summary>
         /// <param name="secretLanguage">Regular expression defining the secret language.</param>
         /// <param name="nonSecretLanguage">Regular expression defining the non-secret language.</param>
@@ -455,6 +456,45 @@ namespace UltraDES.Opacity
             return new DeterministicFiniteAutomaton(transitions, initialState, automatonName);
         }
 
+        private static AbstractState[] GetDefaultInitialStates(DeterministicFiniteAutomaton automaton)
+        {
+            if (automaton == null)
+                throw new ArgumentNullException(nameof(automaton));
+
+            var initialState = automaton.InitialState;
+            if (initialState == null || !automaton.States.Any())
+                throw new ArgumentException("The automaton has no initial state.", nameof(automaton));
+
+            return new[] { initialState };
+        }
+
+        private static int[] ResolveInitialStateIndices(
+            AutomatonModel model,
+            IEnumerable<AbstractState> initialStates)
+        {
+            if (initialStates == null)
+                throw new ArgumentNullException(nameof(initialStates), "The set of initial states cannot be null.");
+
+            var indicesSet = new HashSet<int>();
+            foreach (var state in initialStates)
+            {
+                if (state == null)
+                    throw new ArgumentException("The set of initial states cannot contain a null state.", nameof(initialStates));
+
+                if (!model.StateToIndex.TryGetValue(state, out var idx))
+                    throw new ArgumentException($"Initial state '{state}' does not belong to the automaton.", nameof(initialStates));
+
+                indicesSet.Add(idx);
+            }
+
+            if (indicesSet.Count == 0)
+                throw new ArgumentException("The set of initial states cannot be empty.", nameof(initialStates));
+
+            var indices = indicesSet.ToArray();
+            Array.Sort(indices);
+            return indices;
+        }
+
         /// <summary>
         /// Auxiliary BFS function for mapping pairs of states (used in ISO and IFSO).
         /// Initial estimate: {(x0, x) : x0 in X0, x in UR(x0)}.
@@ -463,14 +503,14 @@ namespace UltraDES.Opacity
         private static (List<Transition> transitionsHistory,
                         List<long[]> mappingHistory,
                         AbstractState initialState)
-            BfsPairMapping(AutomatonModel model)
+            BfsPairMapping(AutomatonModel model, int[] initialStateIndices)
         {
-            var n = model.States.Length;
             var initialPairsSet = new HashSet<long>();
-            for (var x0 = 0; x0 < n; x0++)
+            foreach (var x0 in initialStateIndices)
             {
-                foreach (var x in model.UnobservableReach[x0])
-                    initialPairsSet.Add(PackPair(x0, x));
+                var reach = model.UnobservableReach[x0];
+                for (var r = 0; r < reach.Length; r++)
+                    initialPairsSet.Add(PackPair(x0, reach[r]));
             }
 
             var initialPairs = initialPairsSet.ToArray();
@@ -545,19 +585,37 @@ namespace UltraDES.Opacity
 
         /// <summary>
         /// Auxiliary BFS function for mapping individual states (used in CurrentStepOpacity).
-        /// Initial estimate: UR(X0) = all states.
+        /// Initial estimate: UR(X0).
         /// Next(X, sigma) = UR({ delta(x, sigma) : x in X }).
         /// </summary>
         private static (List<Transition> transitionsHistory,
                         List<int[]> mappingHistory,
                         AbstractState initialState)
-            BfsSingleStateMapping(AutomatonModel model)
+            BfsSingleStateMapping(AutomatonModel model, int[] initialStateIndices)
         {
             var n = model.States.Length;
-            var initialIndices = new int[n];
-            for (var i = 0; i < n; i++)
-                initialIndices[i] = i;
+            var inNext = new bool[n];
+            var nextList = new List<int>();
 
+            foreach (var x0 in initialStateIndices)
+            {
+                var reach = model.UnobservableReach[x0];
+                for (var r = 0; r < reach.Length; r++)
+                {
+                    var y = reach[r];
+                    if (!inNext[y])
+                    {
+                        inNext[y] = true;
+                        nextList.Add(y);
+                    }
+                }
+            }
+
+            foreach (var y in nextList)
+                inNext[y] = false;
+
+            nextList.Sort();
+            var initialIndices = nextList.ToArray();
             var initialKey = new IntArrayKey(initialIndices);
 
             var usedNames = new HashSet<string>(StringComparer.Ordinal);
@@ -572,9 +630,6 @@ namespace UltraDES.Opacity
 
             var queue = new Queue<IntArrayKey>();
             queue.Enqueue(initialKey);
-
-            var inNext = new bool[n];
-            var nextList = new List<int>();
 
             while (queue.Count > 0)
             {
@@ -643,17 +698,27 @@ namespace UltraDES.Opacity
         private static (List<Transition> transitionsHistory,
                         List<IntSequence[]> mappingHistory,
                         AbstractState initialState)
-            BfsKStepMapping(AutomatonModel model, int k)
+            BfsKStepMapping(AutomatonModel model, int k, int[] initialStateIndices)
         {
-            var n = model.States.Length;
             var windowLen = k + 1;
 
-            var initialWindows = new IntSequence[n];
-            for (var x = 0; x < n; x++)
+            var initialReachSet = new HashSet<int>();
+            foreach (var x0 in initialStateIndices)
+            {
+                var reach = model.UnobservableReach[x0];
+                for (var r = 0; r < reach.Length; r++)
+                    initialReachSet.Add(reach[r]);
+            }
+
+            var initialReach = initialReachSet.ToArray();
+            Array.Sort(initialReach);
+
+            var initialWindows = new IntSequence[initialReach.Length];
+            for (var i = 0; i < initialReach.Length; i++)
             {
                 var arr = new int[windowLen];
-                Array.Fill(arr, x);
-                initialWindows[x] = new IntSequence(arr);
+                Array.Fill(arr, initialReach[i]);
+                initialWindows[i] = new IntSequence(arr);
             }
             Array.Sort(initialWindows);
 
@@ -735,9 +800,19 @@ namespace UltraDES.Opacity
         #region Initial State Opacity (ISO)
 
         /// <summary>
-        /// Checks Initial State Opacity (ISO). Internally creates an estimator with pairs of states
-        /// and then checks if, in all reachable pair-estimates, there is at least one non-secret possible initial state.
+        /// Checks Initial State Opacity (ISO) starting from the automaton's initial state
+        /// (<c>X0 = { automaton.InitialState }</c>). Internally creates an estimator with pairs of states
+        /// and verifies that, in every reachable nonempty pair-estimate, there is at least one non-secret
+        /// possible initial state.
         /// </summary>
+        /// <remarks>
+        /// Following Saboori &amp; Hadjicostis (2013, "Verification of initial-state opacity in security applications of DES"),
+        /// initial-state opacity is defined over a set <c>X0</c> of possible initial states with secret set <c>S &lt;= X0</c>.
+        /// With the default singleton <c>X0 = { automaton.InitialState }</c>, if the initial state is secret the system is
+        /// never initial-state opaque (because the only possible initial state is secret). For a meaningful ISO check,
+        /// use the overload accepting an explicit <c>initialStates</c> set <c>X0</c> containing both secret and non-secret
+        /// initial states (or pass <c>automaton.States</c> to reproduce the previous behaviour where every state may be initial).
+        /// </remarks>
         /// <param name="automaton">Deterministic finite automaton.</param>
         /// <param name="unobservableEvents">Set of non-observable events.</param>
         /// <param name="secretStates">Set of secret states.</param>
@@ -749,8 +824,46 @@ namespace UltraDES.Opacity
             HashSet<AbstractState> secretStates,
             out DeterministicFiniteAutomaton estimator)
         {
+            return InitialStateOpacity(
+                automaton,
+                unobservableEvents,
+                secretStates,
+                GetDefaultInitialStates(automaton),
+                out estimator);
+        }
+
+        /// <summary>
+        /// Checks Initial State Opacity (ISO) with respect to an explicit set <paramref name="initialStates"/>
+        /// (<c>X0</c>) of possible initial states. Internally creates an estimator with pairs of states
+        /// <c>(x0, x)</c> starting from <c>{ (x0, x) : x0 in X0, x in UR(x0) }</c>, and verifies that no
+        /// reachable nonempty pair-estimate has all of its first components contained in <paramref name="secretStates"/>.
+        /// </summary>
+        /// <remarks>
+        /// Following Saboori &amp; Hadjicostis (2013, "Verification of initial-state opacity in security applications of DES"),
+        /// initial-state opacity is defined over a set <c>X0</c> of possible initial states with secret set <c>S &lt;= X0</c>
+        /// (secret states outside <c>X0</c> do not affect the result). For a meaningful ISO check, provide an explicit
+        /// <c>X0</c> containing both secret and non-secret initial states; pass <c>automaton.States</c> to reproduce
+        /// the previous behaviour where every state may be initial.
+        /// </remarks>
+        /// <param name="automaton">Deterministic finite automaton.</param>
+        /// <param name="unobservableEvents">Set of non-observable events.</param>
+        /// <param name="secretStates">Set of secret states.</param>
+        /// <param name="initialStates">Nonempty set <c>X0</c> of possible initial states (all must belong to <paramref name="automaton"/>; duplicates are ignored). Pass <c>automaton.States</c> to treat every state as a possible initial state.</param>
+        /// <param name="estimator">Returns the generated estimator (auxiliary DFA).</param>
+        /// <returns>True if the system is opaque with respect to the initial state; false otherwise.</returns>
+        public static bool InitialStateOpacity(
+            DeterministicFiniteAutomaton automaton,
+            HashSet<AbstractEvent> unobservableEvents,
+            HashSet<AbstractState> secretStates,
+            IEnumerable<AbstractState> initialStates,
+            out DeterministicFiniteAutomaton estimator)
+        {
+            if (automaton == null)
+                throw new ArgumentNullException(nameof(automaton));
+
             var model = BuildAutomatonModel(automaton, unobservableEvents);
-            var (transitionsHistory, mappingHistory, initialState) = BfsPairMapping(model);
+            var initialStateIndices = ResolveInitialStateIndices(model, initialStates);
+            var (transitionsHistory, mappingHistory, initialState) = BfsPairMapping(model, initialStateIndices);
 
             estimator = BuildAutomatonFromTransitions(transitionsHistory, initialState, "ISOAutomaton");
 
@@ -789,9 +902,19 @@ namespace UltraDES.Opacity
         #region Initial-Final State Opacity (IFSO)
 
         /// <summary>
-        /// Checks Initial-Final State Opacity (IFSO). Creates the same estimator of pairs (x0, x),
-        /// and verifies that no reachable nonempty pair-estimate is entirely contained in the set of secret pairs.
+        /// Checks Initial-Final State Opacity (IFSO) starting from the automaton's initial state
+        /// (<c>X0 = { automaton.InitialState }</c>). Creates an estimator of pairs <c>(x0, x)</c> and verifies
+        /// that no reachable nonempty pair-estimate is entirely contained in <paramref name="secretPairs"/>.
         /// </summary>
+        /// <remarks>
+        /// As in initial-state opacity (Saboori &amp; Hadjicostis, 2013, "Verification of initial-state opacity in security
+        /// applications of DES"), initial-final state opacity is defined over a set <c>X0</c> of possible initial states.
+        /// With the default singleton <c>X0 = { automaton.InitialState }</c>, the initial component is uniquely fixed to
+        /// <c>automaton.InitialState</c> (so a secret initial state removes initial-state ambiguity). For a meaningful
+        /// IFSO check, use the overload accepting an explicit <c>initialStates</c> set <c>X0</c> containing secret and
+        /// non-secret initial states (or pass <c>automaton.States</c> to reproduce the previous behaviour where every
+        /// state may be initial).
+        /// </remarks>
         /// <param name="automaton">Deterministic finite automaton.</param>
         /// <param name="unobservableEvents">Set of non-observable events.</param>
         /// <param name="secretPairs">Set of secret (initial, final) state pairs.</param>
@@ -803,8 +926,45 @@ namespace UltraDES.Opacity
             HashSet<(AbstractState initial, AbstractState final)> secretPairs,
             out DeterministicFiniteAutomaton estimator)
         {
+            return InitialFinalStateOpacity(
+                automaton,
+                unobservableEvents,
+                secretPairs,
+                GetDefaultInitialStates(automaton),
+                out estimator);
+        }
+
+        /// <summary>
+        /// Checks Initial-Final State Opacity (IFSO) with respect to an explicit set <paramref name="initialStates"/>
+        /// (<c>X0</c>) of possible initial states. Creates an estimator of pairs <c>(x0, x)</c> starting from
+        /// <c>{ (x0, x) : x0 in X0, x in UR(x0) }</c>, and verifies that no reachable nonempty pair-estimate is
+        /// entirely contained in <paramref name="secretPairs"/>.
+        /// </summary>
+        /// <remarks>
+        /// As in initial-state opacity (Saboori &amp; Hadjicostis, 2013, "Verification of initial-state opacity in security
+        /// applications of DES"), initial-final state opacity is defined over a set <c>X0</c> of possible initial states.
+        /// For a meaningful IFSO check, provide an explicit <c>X0</c> containing both secret and non-secret initial states;
+        /// pass <c>automaton.States</c> to reproduce the previous behaviour where every state may be initial.
+        /// </remarks>
+        /// <param name="automaton">Deterministic finite automaton.</param>
+        /// <param name="unobservableEvents">Set of non-observable events.</param>
+        /// <param name="secretPairs">Set of secret (initial, final) state pairs.</param>
+        /// <param name="initialStates">Nonempty set <c>X0</c> of possible initial states (all must belong to <paramref name="automaton"/>; duplicates are ignored). Pass <c>automaton.States</c> to treat every state as a possible initial state.</param>
+        /// <param name="estimator">Returns the generated estimator.</param>
+        /// <returns>True if the system is opaque with respect to initial and final states; false otherwise.</returns>
+        public static bool InitialFinalStateOpacity(
+            DeterministicFiniteAutomaton automaton,
+            HashSet<AbstractEvent> unobservableEvents,
+            HashSet<(AbstractState initial, AbstractState final)> secretPairs,
+            IEnumerable<AbstractState> initialStates,
+            out DeterministicFiniteAutomaton estimator)
+        {
+            if (automaton == null)
+                throw new ArgumentNullException(nameof(automaton));
+
             var model = BuildAutomatonModel(automaton, unobservableEvents);
-            var (transitionsHistory, mappingHistory, initialState) = BfsPairMapping(model);
+            var initialStateIndices = ResolveInitialStateIndices(model, initialStates);
+            var (transitionsHistory, mappingHistory, initialState) = BfsPairMapping(model, initialStateIndices);
 
             estimator = BuildAutomatonFromTransitions(transitionsHistory, initialState, "IFSOAutomaton");
 
@@ -849,9 +1009,15 @@ namespace UltraDES.Opacity
         #region Current Step Opacity
 
         /// <summary>
-        /// Checks Current Step Opacity,
-        /// by building an estimator with simple state mappings.
+        /// Checks Current Step Opacity (CSO) starting from the automaton's initial state
+        /// (<c>X0 = { automaton.InitialState }</c>), by building an estimator starting from <c>UR(X0)</c>
+        /// and checking that no reachable nonempty estimate is contained in <paramref name="secretStates"/>.
         /// </summary>
+        /// <remarks>
+        /// To check opacity over an explicit set <c>X0</c> of possible initial states (or to reproduce the previous
+        /// behaviour where every state may be initial by passing <c>automaton.States</c>), use the overload accepting
+        /// <c>initialStates</c>.
+        /// </remarks>
         /// <param name="automaton">Deterministic finite automaton.</param>
         /// <param name="unobservableEvents">Set of non-observable events.</param>
         /// <param name="secretStates">Set of secret states.</param>
@@ -863,8 +1029,42 @@ namespace UltraDES.Opacity
             HashSet<AbstractState> secretStates,
             out DeterministicFiniteAutomaton estimator)
         {
+            return CurrentStepOpacity(
+                automaton,
+                unobservableEvents,
+                secretStates,
+                GetDefaultInitialStates(automaton),
+                out estimator);
+        }
+
+        /// <summary>
+        /// Checks Current Step Opacity (CSO) with respect to an explicit set <paramref name="initialStates"/>
+        /// (<c>X0</c>) of possible initial states, by building an estimator starting from <c>UR(X0)</c> and
+        /// checking that no reachable nonempty estimate is contained in <paramref name="secretStates"/>.
+        /// </summary>
+        /// <remarks>
+        /// Pass <c>automaton.States</c> as <paramref name="initialStates"/> to reproduce the previous behaviour
+        /// where every state may be initial.
+        /// </remarks>
+        /// <param name="automaton">Deterministic finite automaton.</param>
+        /// <param name="unobservableEvents">Set of non-observable events.</param>
+        /// <param name="secretStates">Set of secret states.</param>
+        /// <param name="initialStates">Nonempty set <c>X0</c> of possible initial states (all must belong to <paramref name="automaton"/>; duplicates are ignored). Pass <c>automaton.States</c> to treat every state as a possible initial state.</param>
+        /// <param name="estimator">Returns the generated estimator.</param>
+        /// <returns>True if the system is opaque in the current step; false otherwise.</returns>
+        public static bool CurrentStepOpacity(
+            DeterministicFiniteAutomaton automaton,
+            HashSet<AbstractEvent> unobservableEvents,
+            HashSet<AbstractState> secretStates,
+            IEnumerable<AbstractState> initialStates,
+            out DeterministicFiniteAutomaton estimator)
+        {
+            if (automaton == null)
+                throw new ArgumentNullException(nameof(automaton));
+
             var model = BuildAutomatonModel(automaton, unobservableEvents);
-            var (transitionsHistory, mappingHistory, initialState) = BfsSingleStateMapping(model);
+            var initialStateIndices = ResolveInitialStateIndices(model, initialStates);
+            var (transitionsHistory, mappingHistory, initialState) = BfsSingleStateMapping(model, initialStateIndices);
 
             estimator = BuildAutomatonFromTransitions(transitionsHistory, initialState, "CurrentStepAutomaton");
 
@@ -903,14 +1103,21 @@ namespace UltraDES.Opacity
         #region K-Steps Opacity
 
         /// <summary>
-        /// Checks opacity considering K steps. Builds an estimator
-        /// tracking windows of states of length <c>k+1</c> and checks that no delayed estimate
-        /// within the K-step window is entirely contained in the secret set.
+        /// Checks opacity considering K steps starting from the automaton's initial state
+        /// (<c>X0 = { automaton.InitialState }</c>). Builds an estimator tracking windows of states of length
+        /// <c>k+1</c> starting from <c>{ (x, ..., x) : x in UR(X0) }</c>, and checks that no delayed estimate
+        /// within the K-step window is entirely contained in <paramref name="secretStates"/>.
         /// </summary>
+        /// <remarks>
+        /// When <paramref name="k"/> is 0, this method delegates to <see cref="CurrentStepOpacity(DeterministicFiniteAutomaton, HashSet{AbstractEvent}, HashSet{AbstractState}, IEnumerable{AbstractState}, out DeterministicFiniteAutomaton)"/>.
+        /// To check opacity over an explicit set <c>X0</c> of possible initial states (or to reproduce the previous
+        /// behaviour where every state may be initial by passing <c>automaton.States</c>), use the overload accepting
+        /// <c>initialStates</c>.
+        /// </remarks>
         /// <param name="automaton">Deterministic finite automaton.</param>
         /// <param name="unobservableEvents">Set of non-observable events.</param>
         /// <param name="secretStates">Set of secret states.</param>
-        /// <param name="k">Number of steps to consider (K >= 0).</param>
+        /// <param name="k">Number of steps to consider (K &gt;= 0).</param>
         /// <param name="estimator">Returns the generated estimator.</param>
         /// <returns>True if the system is K-opaque; false otherwise.</returns>
         public static bool KStepsOpacity(
@@ -923,12 +1130,54 @@ namespace UltraDES.Opacity
             if (k < 0)
                 throw new ArgumentOutOfRangeException(nameof(k), "k cannot be negative.");
 
+            return KStepsOpacity(
+                automaton,
+                unobservableEvents,
+                secretStates,
+                k,
+                GetDefaultInitialStates(automaton),
+                out estimator);
+        }
+
+        /// <summary>
+        /// Checks opacity considering K steps with respect to an explicit set <paramref name="initialStates"/>
+        /// (<c>X0</c>) of possible initial states. Builds an estimator tracking windows of states of length
+        /// <c>k+1</c> starting from <c>{ (x, ..., x) : x in UR(X0) }</c>, and checks that no delayed estimate
+        /// within the K-step window is entirely contained in <paramref name="secretStates"/>.
+        /// </summary>
+        /// <remarks>
+        /// When <paramref name="k"/> is 0, this method delegates to <see cref="CurrentStepOpacity(DeterministicFiniteAutomaton, HashSet{AbstractEvent}, HashSet{AbstractState}, IEnumerable{AbstractState}, out DeterministicFiniteAutomaton)"/>
+        /// with the same <paramref name="initialStates"/>. Pass <c>automaton.States</c> as <paramref name="initialStates"/>
+        /// to reproduce the previous behaviour where every state may be initial.
+        /// </remarks>
+        /// <param name="automaton">Deterministic finite automaton.</param>
+        /// <param name="unobservableEvents">Set of non-observable events.</param>
+        /// <param name="secretStates">Set of secret states.</param>
+        /// <param name="k">Number of steps to consider (K &gt;= 0).</param>
+        /// <param name="initialStates">Nonempty set <c>X0</c> of possible initial states (all must belong to <paramref name="automaton"/>; duplicates are ignored). Pass <c>automaton.States</c> to treat every state as a possible initial state.</param>
+        /// <param name="estimator">Returns the generated estimator.</param>
+        /// <returns>True if the system is K-opaque; false otherwise.</returns>
+        public static bool KStepsOpacity(
+            DeterministicFiniteAutomaton automaton,
+            HashSet<AbstractEvent> unobservableEvents,
+            HashSet<AbstractState> secretStates,
+            int k,
+            IEnumerable<AbstractState> initialStates,
+            out DeterministicFiniteAutomaton estimator)
+        {
+            if (k < 0)
+                throw new ArgumentOutOfRangeException(nameof(k), "k cannot be negative.");
+
             // If k=0, reuse the CurrentStepOpacity logic
             if (k == 0)
-                return CurrentStepOpacity(automaton, unobservableEvents, secretStates, out estimator);
+                return CurrentStepOpacity(automaton, unobservableEvents, secretStates, initialStates, out estimator);
+
+            if (automaton == null)
+                throw new ArgumentNullException(nameof(automaton));
 
             var model = BuildAutomatonModel(automaton, unobservableEvents);
-            var (transitionsHistory, mappingHistory, initialState) = BfsKStepMapping(model, k);
+            var initialStateIndices = ResolveInitialStateIndices(model, initialStates);
+            var (transitionsHistory, mappingHistory, initialState) = BfsKStepMapping(model, k, initialStateIndices);
 
             estimator = BuildAutomatonFromTransitions(transitionsHistory, initialState, "KStepsAutomaton");
 

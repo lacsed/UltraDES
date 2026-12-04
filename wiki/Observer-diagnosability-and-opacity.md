@@ -52,4 +52,18 @@ bool currentStateOpaque = OpacityAlgorithms.CurrentStepOpacity(
     system, unobservableEvents, secretStates, out var estimator);
 ```
 
+### Initial states (X0)
+
+By default the state-based checks start from the automaton's own initial state: `X0 = { automaton.InitialState }` (closed under unobservable events). Every method also has an overload that receives the set of possible initial states explicitly, placed just before the `out estimator` parameter:
+
+```csharp
+// default: X0 = { system.InitialState }
+bool a = OpacityAlgorithms.CurrentStepOpacity(system, unobs, secretStates, out var est);
+
+// explicit X0 (use system.States to treat every state as a possible initial state)
+bool b = OpacityAlgorithms.CurrentStepOpacity(system, unobs, secretStates, possibleInitialStates, out est);
+```
+
+For `InitialStateOpacity` and `InitialFinalStateOpacity` (Saboori & Hadjicostis; Wu & Lafortune) the definition assumes a *set* of possible initial states X0 with the secret S ⊆ X0. With the default X0 = `{ x0 }`, a secret that contains `x0` is always revealed (the result is `false`), so a meaningful check needs the explicit overload with several initial states. An empty or `null` X0, or states that do not belong to the automaton, throw `ArgumentException`/`ArgumentNullException`. `LanguageBasedOpacity` works on regular expressions and has no initial state.
+
 The exact state-set and event-set parameters differ by opacity notion; use the overload appropriate to the installed version. A `true` result means the secret cannot be inferred under that definition and observation model.
