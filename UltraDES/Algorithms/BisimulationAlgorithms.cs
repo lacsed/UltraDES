@@ -1120,6 +1120,79 @@ namespace UltraDES.Bisimulation
                 }
             }
 
+            return BuildSaturatedLtsCore(
+                stateCount,
+                obsCount,
+                isMarked,
+                unobsAdj,
+                obsAdj,
+                transitions.Count);
+        }
+
+        /// <summary>
+        /// Computes the coarsest observation equivalence (weak bisimulation) partition on an integer
+        /// labelled transition system with marking encoded as an <c>omega</c> self-loop on marked states.
+        /// Visible events must be dense indices in <c>[0, visibleEventCount)</c>; silent (<c>tau</c>)
+        /// transitions use <c>EventIdx &lt; 0</c>.
+        /// </summary>
+        internal static (int[] BlockOf, int BlockCount) ComputeObservationEquivalencePartitionCore(
+            int stateCount,
+            int visibleEventCount,
+            bool[] isMarked,
+            IReadOnlyList<(int Origin, int EventIdx, int Dest)> transitions)
+        {
+            if (stateCount == 0)
+                return (Array.Empty<int>(), 0);
+
+            if (stateCount == 1)
+                return (new[] { 0 }, 1);
+
+            var unobsAdj = new List<int>[stateCount];
+            var obsAdj = new List<(int ObsEventIdx, int Dest)>[stateCount];
+
+            for (var i = 0; i < transitions.Count; i++)
+            {
+                var (o, e, d) = transitions[i];
+                if (e < 0)
+                {
+                    if (o == d)
+                        continue; // tau self-loops do not affect tau* closure
+                    unobsAdj[o] ??= new List<int>();
+                    unobsAdj[o].Add(d);
+                }
+                else
+                {
+                    obsAdj[o] ??= new List<(int ObsEventIdx, int Dest)>();
+                    obsAdj[o].Add((e, d));
+                }
+            }
+
+            var saturated = BuildSaturatedLtsCore(
+                stateCount,
+                visibleEventCount,
+                isMarked,
+                unobsAdj,
+                obsAdj,
+                transitions.Count);
+
+            return RunPaigeTarjan(
+                saturated.StateCount,
+                saturated.EventCount,
+                isMarked,
+                saturated.RevOffsets,
+                saturated.RevOrigins,
+                saturated.RevEvents,
+                splitByMarking: false);
+        }
+
+        private static SaturatedLtsCsr BuildSaturatedLtsCore(
+            int stateCount,
+            int obsCount,
+            bool[] isMarked,
+            List<int>[] unobsAdj,
+            List<(int ObsEventIdx, int Dest)>[] obsAdj,
+            int transitionHint)
+        {
             // Compute tau*(x) for every state x using iterative BFS with a reusable visited array.
             var tauClosure = new int[stateCount][];
             var visited = new bool[stateCount];
@@ -1173,7 +1246,7 @@ namespace UltraDES.Bisimulation
             var satEventCount = obsCount + 2;
 
             var satTransitions = new List<(int Origin, int EventIdx, int Dest)>(
-                Math.Max(stateCount, transitions.Count));
+                Math.Max(stateCount, transitionHint));
 
             var seenDest = new int[stateCount];
             var currentStamp = 0;

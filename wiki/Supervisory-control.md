@@ -25,6 +25,17 @@ bool conflicting = DeterministicFiniteAutomaton.IsConflicting(supervisors);
 
 `LocalModularSupervisor` builds supervisors from the plants relevant to each specification, which can avoid a single large global state space. `IsConflicting` checks whether nonblocking local supervisors become blocking when used together. Overloads can include conflict-resolution supervisors and algorithm options.
 
+### Compositional conflict check
+
+`DeterministicFiniteAutomaton.IsConflictingCompositional(supervisors)` gives the same answer as `IsConflicting` but avoids building the full product when possible (Flordal & Malik 2009): events used by only one automaton are hidden, each automaton is simplified with conflict-preserving rules (accessible part, merging of states that can no longer reach a marked state, observation-equivalence quotient with marking as an ω self-loop), and the automata are composed pairwise (the pair with the smallest product of state counts first), abstracting after every step. Automata that share no event with the others are checked separately.
+
+```csharp
+bool conflicting = DeterministicFiniteAutomaton.IsConflictingCompositional(supervisors, out int largest);
+// largest = biggest automaton handled during the run (compare with the monolithic product size)
+```
+
+The worst case is still exponential in the number of components, but for loosely coupled systems (e.g. transfer lines) the intermediate automata stay far smaller than the monolithic product.
+
 ## Controllability and disabled events
 
 ```csharp
