@@ -47,7 +47,7 @@ if mode == "scaling":
     timeout = float(sys.argv[5]) if len(sys.argv) > 5 else 120.0
     os.makedirs(outdir, exist_ok=True); out = open(os.path.join(outdir, "results.jsonl"), "a")
     configs = [("mono", dll2, "v2", "Dcsh", "v2"), ("csynth", dll2, "v2", "Dcsh", "v2"),
-               ("sym", dll2, "v2", "Dcsh", "v2"), ("sym", dll2, "v2", "Dcsh", "v2chain"), ("sym", dll2, "v2", "Natural", "v2"),
+               ("sym", dll2, "v2", "Dcsh", "v2"), ("sym", dll2, "v2", "Dcsh", "v2sat"), ("sym", dll2, "v2", "Natural", "v2"),
                ("sym", dll1, "v1", "Dcsh", "v1"), ("csym", dll2, "v2", "Dcsh", "v2"), ("csym", dll1, "v1", "Dcsh", "v1")]
     for fam in fams:
         dead = set()

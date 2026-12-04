@@ -7,8 +7,8 @@ using DFA = UltraDES.DeterministicFiniteAutomaton;
 
 // Benchmark of symbolic (BDD) synthesis against MonolithicSupervisor and CompositionalModularSupervisor.
 // Usage: SymbolicBenchmark <family> <n> <mono|csynth|sym|csym|verify> [variableOrder=Dcsh] [edgeOrder=ReverseModel] [budgetSeconds=20] [variant=v2]
-//   variant (symbolic methods): v2 = current defaults (saturation, adaptive caches, shared manager in csym);
-//            v2chain = v2 with chaining reachability; v1opts = the options of the first version (legacy breadth-first reachability, fixed
+//   variant (symbolic methods): v2 = current defaults (chaining, adaptive caches, shared manager in csym);
+//            v2sat = v2 with saturation reachability; v1opts = the options of the first version (legacy breadth-first reachability, fixed
 //            2^16-node table and 2^18-entry caches, one BDD manager per module in csym).
 //   mono / csynth / sym / csym : warm-up + up to 7 repetitions within the budget; median time, sizes, BDD metrics, peak RSS.
 //   verify : runs MonolithicSupervisor, SymbolicMonolithicSupervisor and CompositionalModularSymbolicSupervisor once and checks
@@ -34,7 +34,7 @@ var variant = args.Length > 6 ? args[6] : "v2";
 SymbolicSynthesisOptions Options() => variant switch
 {
     "v2" => new() { VariableOrder = vo, EdgeOrder = eo, RandomSeed = 1 },
-    "v2chain" => new() { VariableOrder = vo, EdgeOrder = eo, RandomSeed = 1, ReachabilityAlgorithm = SymbolicReachabilityAlgorithm.Chaining },
+    "v2sat" => new() { VariableOrder = vo, EdgeOrder = eo, RandomSeed = 1, ReachabilityAlgorithm = SymbolicReachabilityAlgorithm.Saturation },
     "v1opts" => new()
     {
         VariableOrder = vo, EdgeOrder = eo, RandomSeed = 1, ReachabilityAlgorithm = SymbolicReachabilityAlgorithm.Legacy,

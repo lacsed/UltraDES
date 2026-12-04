@@ -187,9 +187,11 @@ public sealed class SymbolicSynthesisOptions
 
     /// <summary>
     /// Gets or sets the reachability fixpoint algorithm used during synthesis and symbolic conflict checking.
-    /// Defaults to <see cref="SymbolicReachabilityAlgorithm.Saturation"/>.
+    /// Defaults to <see cref="SymbolicReachabilityAlgorithm.Chaining"/>, the fastest strategy on the benchmark families
+    /// (transfer line, cluster tool, random chains); <see cref="SymbolicReachabilityAlgorithm.Saturation"/> was up to
+    /// ~1.8x faster on dining philosophers but much slower on transfer lines.
     /// </summary>
-    public SymbolicReachabilityAlgorithm ReachabilityAlgorithm { get; set; } = SymbolicReachabilityAlgorithm.Saturation;
+    public SymbolicReachabilityAlgorithm ReachabilityAlgorithm { get; set; } = SymbolicReachabilityAlgorithm.Chaining;
 
     /// <summary>
     /// Gets or sets a value indicating whether the synthesized supervisor must be nonblocking.

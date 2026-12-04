@@ -38,11 +38,11 @@ public class SymbolicReachabilityTests
     }
 
     [Fact]
-    public void Legacy_IsListedFirst_AndSaturationIsTheDefault()
+    public void Legacy_IsListedFirst_AndChainingIsTheDefault()
     {
         Assert.Equal(SymbolicReachabilityAlgorithm.Legacy, Algorithms[0]);
         Assert.Equal(3, Algorithms.Length);
-        Assert.Equal(SymbolicReachabilityAlgorithm.Saturation, new SymbolicSynthesisOptions().ReachabilityAlgorithm);
+        Assert.Equal(SymbolicReachabilityAlgorithm.Chaining, new SymbolicSynthesisOptions().ReachabilityAlgorithm);
     }
 
     [Theory]

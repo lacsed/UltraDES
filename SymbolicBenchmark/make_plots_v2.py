@@ -10,7 +10,7 @@ os.makedirs(outdir, exist_ok=True)
 load = lambda d: pd.DataFrame([json.loads(l) for l in open(os.path.join(d, "results.jsonl"))]) if os.path.exists(os.path.join(d, "results.jsonl")) else pd.DataFrame()
 S, O = load(sdir), load(odir)
 fams = ["transfer", "phil-fixed", "cluster", "phil-deadlock", "random"]
-cfgs = ["mono-v2", "csynth-v2", "sym-v1", "sym-v2", "sym-v2-chain", "sym-v2-natural", "csym-v1", "csym-v2"]
+cfgs = ["mono-v2", "csynth-v2", "sym-v1", "sym-v2", "sym-v2-sat", "sym-v2-natural", "csym-v1", "csym-v2"]
 
 if not S.empty:
     S.to_csv(os.path.join(outdir, "results.csv"), index=False)
