@@ -202,6 +202,26 @@ public sealed class SymbolicSynthesisOptions
     public bool NonBlocking { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether <see cref="Cif.CifSynthesis.Synthesize"/> computes the states reachable
+    /// from the allowed initial states (forward reachability) as part of synthesis. Defaults to <c>true</c>
+    /// (the behavior before this option existed).
+    /// <para>
+    /// When <c>false</c>, the synthesis stops after the nonblocking and safety fixpoint, like ESCET's
+    /// <c>cifdatasynth</c> without <c>--forward-reach</c>: the forward reachability BDD can be far larger than the
+    /// supervisor itself (the CIF bridge model needs 2.8 s for the fixpoint and more than 1800 s for forward
+    /// reachability). <see cref="Cif.CifSymbolicSupervisor.ControlledBehaviorStates"/>, the guards, <c>IsAllowed</c>,
+    /// <c>IsEnabled</c>, <c>EnabledEvents</c> and <c>Successors</c> are identical in both modes. The reachable set is then
+    /// computed on demand, once, the first time <see cref="Cif.CifSymbolicSupervisor.ReachableStates"/>,
+    /// <see cref="Cif.CifSymbolicSupervisor.IsReachable"/> or
+    /// <see cref="Cif.CifSymbolicSupervisor.ToDeterministicFiniteAutomaton"/> is used. In that mode
+    /// <see cref="SymbolicSynthesisStatistics.ReachableStates"/> is <c>0</c> (not computed) and the node and operation
+    /// counters of <see cref="Cif.CifSymbolicSupervisor.Statistics"/> cover only synthesis, not the on-demand step.
+    /// </para>
+    /// <para>This option is only used by CIF synthesis; DFA synthesis always computes the reachable supervisor.</para>
+    /// </summary>
+    public bool ComputeReachableStates { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets the random seed used when <see cref="EdgeOrder"/> is <see cref="SymbolicEdgeOrder.Random"/>.
     /// Defaults to <c>0</c>.
     /// </summary>

@@ -265,5 +265,70 @@ requirement R: monitor M1.u_e; location a: initial; marked; edge M1.u_e goto b; 
     }
 
     [Fact]
+    public void ComputeReachableStates_DefaultsToTrue_AndIsFilledEagerly()
+    {
+        Assert.True(new SymbolicSynthesisOptions().ComputeReachableStates);
+        var model = CifImporter.FromFile(CifImporterTests.ModelPath("swarm/swarm_formation.cif"));
+        var s = CifSynthesis.Synthesize(model);
+        Assert.Equal(new BigInteger(138), s.Statistics.ReachableStates);
+    }
+
+    [Theory]
+    [InlineData("swarm/swarm_segregation.cif", StateExclusionApplication.Efficient)]
+    [InlineData("swarm/swarm_formation.cif", StateExclusionApplication.Naive)]
+    [InlineData("cat_mouse_tower/cat_mouse_tower_v1_n3_k2.cif", StateExclusionApplication.Efficient)]
+    [InlineData("cat_mouse_tower/cat_mouse_tower_v1_n3_k2.cif", StateExclusionApplication.Naive)]
+    public void ComputeReachableStatesFalse_GivesTheSameSupervisor_AndComputesReachabilityOnDemand(string file, StateExclusionApplication ex)
+    {
+        var model = CifImporter.FromFile(CifImporterTests.ModelPath(file));
+        var eager = CifSynthesis.Synthesize(model, new SymbolicSynthesisOptions { StateExclusionApplication = ex });
+        var lazy = CifSynthesis.Synthesize(model, new SymbolicSynthesisOptions { StateExclusionApplication = ex, ComputeReachableStates = false });
+
+        Assert.Equal(eager.ControlledBehaviorStates, lazy.ControlledBehaviorStates);
+        Assert.Equal(eager.IsEmpty, lazy.IsEmpty);
+        Assert.Equal(BigInteger.Zero, lazy.Statistics.ReachableStates);                  // not computed during synthesis
+        Assert.True(lazy.Statistics.BddOperationCount < eager.Statistics.BddOperationCount); // no forward reachability in the counters
+        Assert.Equal(eager.Statistics.SupervisorBddNodes, lazy.Statistics.SupervisorBddNodes);
+
+        // Pointwise queries that do not need reachability agree (on the all-lower-bounds valuation).
+        var init = model.Variables.Select(v => v.Lower).ToArray();
+        Assert.Equal(eager.IsAllowed(init), lazy.IsAllowed(init));
+        Assert.Equal(eager.EnabledEvents(init).Select(e => e.Name), lazy.EnabledEvents(init).Select(e => e.Name));
+
+        // On demand: the first query computes the reachable set, the result equals the eager one.
+        Assert.Equal(eager.IsReachable(init), lazy.IsReachable(init));
+        Assert.Equal(eager.ReachableStates, lazy.ReachableStates);
+        Assert.Equal(eager.ReachableStates, lazy.ReachableStates);                        // computed once, reused
+        if (eager.ReachableStates <= 20_000)
+            Assert.True(AutomataTestHelpers.AreLanguageEquivalent(eager.ToDeterministicFiniteAutomaton(), lazy.ToDeterministicFiniteAutomaton()));
+    }
+
+    [Fact]
+    public void ComputeReachableStatesFalse_EmptySupervisor_HasNoReachableStates()
+    {
+        var model = CifImporter.FromString(Machines + "requirement invariant M1.w;");
+        var sym = CifSynthesis.Synthesize(model, new SymbolicSynthesisOptions { ComputeReachableStates = false });
+        Assert.True(sym.IsEmpty);
+        Assert.Equal(BigInteger.Zero, sym.ReachableStates);
+        Assert.Throws<InvalidOperationException>(() => sym.ToDeterministicFiniteAutomaton());
+    }
+
+    // ESCET v0.9 cifdatasynth references (Colab run, -m debug, DCSH, model orders): all-ctrl-beh (default) is our Naive,
+    // per-edge is our Efficient. Reachable states are the same under both modes (and under both ComputeReachableStates values).
+    // For cmt_v1 ESCET per-edge reports 11,222 states in N against our 11,166 (unreachable states only; see KNOWN_BUGS), so that
+    // case is not asserted against ESCET.
+    [Theory]
+    [InlineData("cat_mouse_tower/cat_mouse_tower_v2_n3_k1.cif", StateExclusionApplication.Naive, 523456L, 303488L)]
+    [InlineData("cat_mouse_tower/cat_mouse_tower_v2_n3_k1.cif", StateExclusionApplication.Efficient, 2324480L, 303488L)]
+    [InlineData("cat_mouse_tower/cat_mouse_tower_v1_n3_k2.cif", StateExclusionApplication.Naive, 9373L, 8612L)]
+    public void CatAndMouseTower_MatchesEscetControlledBehaviour(string file, StateExclusionApplication ex, long controlled, long reachable)
+    {
+        var model = CifImporter.FromFile(CifImporterTests.ModelPath(file));
+        var s = CifSynthesis.Synthesize(model, new SymbolicSynthesisOptions { StateExclusionApplication = ex, ComputeReachableStates = false });
+        Assert.Equal(new BigInteger(controlled), s.ControlledBehaviorStates);
+        Assert.Equal(new BigInteger(reachable), s.ReachableStates);
+    }
+
+    [Fact]
     public void NullModel_Throws() => Assert.Throws<ArgumentNullException>(() => CifSynthesis.Synthesize(null!));
 }

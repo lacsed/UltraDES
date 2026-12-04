@@ -47,6 +47,26 @@ options (variable order heuristics over the CIF variables, edge orders, reachabi
 "Controlled system: at most N states"); with `Efficient`, unreachable states that violate a requirement state invariant
 may still be counted, as with ESCET's `per-edge`. `ReachableStates` is exact.
 
+### Forward reachability (`ComputeReachableStates`)
+
+By default (`ComputeReachableStates = true`) synthesis also computes the states reachable from the allowed initial states.
+This step is not part of the synthesis fixpoint and ESCET does not do it by default (`--forward-reach=no`), but it can
+cost far more than the fixpoint: on the bridge model the fixpoint takes about 3 s (9.6e6 BDD operations, 85,560 peak
+nodes) while the forward reachability BDD grows past 4 million nodes and the run exceeds 1800 s.
+
+```csharp
+var sup = CifSynthesis.Synthesize(model, new SymbolicSynthesisOptions { ComputeReachableStates = false });
+sup.ControlledBehaviorStates;   // same as with true
+sup.IsAllowed(v); sup.EnabledEvents(v); sup.Successors(v, e);   // same, need no reachability
+sup.ReachableStates;            // computed on first use (once), then reused
+```
+
+With `false`: `ControlledBehaviorStates`, `IsAllowed`, `IsEnabled`, `EnabledEvents` and `Successors` do not depend on
+reachability and give the same answers. `ReachableStates`, `IsReachable` and `ToDeterministicFiniteAutomaton` compute the
+reachable set on demand the first time (no exception; it can be expensive, as it is with `true`). `Statistics.ReachableStates`
+is `0` (not computed) and the node and operation counters cover synthesis only. `CifBenchmark` uses `false` by default (its
+last argument switches it on).
+
 `CifExplicit.ToPlantAndSpecification(model)` expands the model explicitly (for small models) into a plant DFA and a
 specification DFA, so that `MonolithicSupervisor` can be used as an independent check.
 

@@ -24,7 +24,10 @@ public sealed class CifSymbolicSupervisor
     private readonly List<CifInvariant> _plantStateInvariants;
 
     private readonly int _controlledBehavior;
-    private readonly int _reachable;
+    private int _reachable;
+    private BigInteger _reachableStates;
+    private Func<(int Reachable, BigInteger Count)> _lazyReachable;
+    private readonly object _reachLock = new object();
     private readonly int[] _controllableGuards;
     private readonly int[] _transitions;
     private readonly int _initialPredicate;
@@ -52,7 +55,8 @@ public sealed class CifSymbolicSupervisor
         bool isEmpty,
         BigInteger controlledBehaviorStates,
         BigInteger reachableStates,
-        SymbolicSynthesisStatistics statistics)
+        SymbolicSynthesisStatistics statistics,
+        Func<(int Reachable, BigInteger Count)> lazyReachable = null)
     {
         Model = model;
         _bdd = bdd;
@@ -74,7 +78,8 @@ public sealed class CifSymbolicSupervisor
 
         IsEmpty = isEmpty;
         ControlledBehaviorStates = controlledBehaviorStates;
-        ReachableStates = reachableStates;
+        _reachableStates = reachableStates;
+        _lazyReachable = lazyReachable;
         Statistics = statistics;
 
         var eventCount = model.Events.Count;
@@ -111,8 +116,41 @@ public sealed class CifSymbolicSupervisor
     /// <summary>
     /// Gets the exact number of states reachable from the allowed initial states (<c>X0 AND N</c>) in the
     /// controlled system, or <c>0</c> if <see cref="IsEmpty"/> is <c>true</c>.
+    /// <para>
+    /// If the supervisor was synthesized with <see cref="SymbolicSynthesisOptions.ComputeReachableStates"/> set to
+    /// <c>false</c>, the first access computes the reachable set (this can be expensive); later accesses reuse it.
+    /// </para>
     /// </summary>
-    public BigInteger ReachableStates { get; }
+    public BigInteger ReachableStates
+    {
+        get
+        {
+            EnsureReachable();
+            return _reachableStates;
+        }
+    }
+
+    private int ReachableSet
+    {
+        get
+        {
+            EnsureReachable();
+            return _reachable;
+        }
+    }
+
+    private void EnsureReachable()
+    {
+        if (_lazyReachable == null) return;
+        lock (_reachLock)
+        {
+            if (_lazyReachable == null) return;
+            var (reachable, count) = _lazyReachable();
+            _reachable = reachable;
+            _reachableStates = count;
+            _lazyReachable = null;
+        }
+    }
 
     /// <summary>
     /// Gets the synthesis statistics collected during BDD construction, fixpoint computation, and reachability.
@@ -145,6 +183,7 @@ public sealed class CifSymbolicSupervisor
     /// Variable values indexed by <see cref="CifVariable.Index"/> (for location variables, the 0-based location index).
     /// </param>
     /// <returns><c>true</c> if <paramref name="valuation"/> is reachable under supervision; otherwise, <c>false</c>.</returns>
+    /// <remarks>With <see cref="SymbolicSynthesisOptions.ComputeReachableStates"/> <c>false</c>, the first call computes the reachable set.</remarks>
     /// <exception cref="ArgumentNullException"><paramref name="valuation"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">
     /// <paramref name="valuation"/> has the wrong length or contains a value outside a variable's domain.
@@ -153,7 +192,7 @@ public sealed class CifSymbolicSupervisor
     {
         var assignment = new bool[_bdd.VariableCount];
         ValidateAndEncodeValuation(valuation, assignment, isNext: false);
-        return _bdd.Evaluate(_reachable, assignment);
+        return _bdd.Evaluate(ReachableSet, assignment);
     }
 
     /// <summary>

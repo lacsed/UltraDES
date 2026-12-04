@@ -5,7 +5,7 @@ using UltraDES.Symbolic;
 using DFA = UltraDES.DeterministicFiniteAutomaton;
 
 // Benchmark of the symbolic (BDD) synthesis of CIF models (the 17 models of Table 1 of Thuijsman, Hendriks & Reniers 2024).
-// Usage: CifBenchmark <model.cif> <name> [variableOrder=Dcsh] [edgeOrder=Model] [reachability=Chaining] [exclusions=Efficient] [budgetSeconds=20]
+// Usage: CifBenchmark <model.cif> <name> [variableOrder=Dcsh] [edgeOrder=Model] [reachability=Chaining] [exclusions=Efficient] [budgetSeconds=20] [computeReachable=false]
 //        CifBenchmark <model.cif> <name> verify      (explicit MonolithicSupervisor on CifExplicit plant/spec vs the symbolic supervisor)
 // One JSON line per run. Times: parse once; synthesis = warm-up run + repetitions while the total stays within the budget (median).
 
@@ -54,9 +54,10 @@ var eo = args.Length > 3 ? Enum.Parse<SymbolicEdgeOrder>(args[3]) : SymbolicEdge
 var ra = args.Length > 4 ? Enum.Parse<SymbolicReachabilityAlgorithm>(args[4]) : SymbolicReachabilityAlgorithm.Chaining;
 var ex = args.Length > 5 ? Enum.Parse<StateExclusionApplication>(args[5]) : StateExclusionApplication.Efficient;
 var budget = args.Length > 6 ? double.Parse(args[6], CultureInfo.InvariantCulture) : 20.0;
-info["method"] = "sym";
+var computeReach = args.Length > 7 && bool.Parse(args[7]);
+info["method"] = "sym"; info["compute_reach"] = computeReach ? "true" : "false";
 info["vorder"] = vo.ToString(); info["eorder"] = eo.ToString(); info["reach"] = ra.ToString(); info["excl"] = ex.ToString();
-SymbolicSynthesisOptions Options() => new() { VariableOrder = vo, EdgeOrder = eo, ReachabilityAlgorithm = ra, StateExclusionApplication = ex, RandomSeed = 1 };
+SymbolicSynthesisOptions Options() => new() { VariableOrder = vo, EdgeOrder = eo, ReachabilityAlgorithm = ra, StateExclusionApplication = ex, RandomSeed = 1, ComputeReachableStates = computeReach };
 
 var times = new List<double>();
 var total = Stopwatch.StartNew();
@@ -77,7 +78,7 @@ info["time_ms"] = times[times.Count / 2];
 var st = last!.Statistics;
 info["empty"] = last.IsEmpty;
 info["ctrl_states"] = (double)last.ControlledBehaviorStates;
-info["reach_states"] = (double)last.ReachableStates;
+info["reach_states"] = computeReach ? (double)last.ReachableStates : -1.0;
 info["order_used"] = st.VariableOrderUsed.ToString();
 info["wes"] = st.WeightedEventSpan;
 info["bdd_vars"] = st.BddVariables;

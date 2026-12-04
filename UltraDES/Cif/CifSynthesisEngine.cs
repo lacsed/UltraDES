@@ -617,22 +617,40 @@ internal sealed class CifSynthesisEngine
         var initAllowed = _bdd.AddRef(_bdd.And(x0, n));
         var isEmpty = initAllowed == BddManager.False;
         var reachable = BddManager.False;
-        if (!isEmpty)
+        var computeReachable = _options.ComputeReachableStates;
+        if (!isEmpty && computeReachable)
         {
             reachable = ComputeForwardReachable(initAllowed, n);
         }
 
         _bdd.DelRef(initAllowed);
 
-        var reachableCount = _bdd.SatCount(reachable, _allCurrentVars);
+        var reachableCount = computeReachable ? _bdd.SatCount(reachable, _allCurrentVars) : BigInteger.Zero;
+        Func<(int Reachable, BigInteger Count)> lazyReachable = null;
+        if (!computeReachable)
+        {
+            // Computed on demand by the supervisor (ReachableStates, IsReachable, ToDeterministicFiniteAutomaton).
+            lazyReachable = () =>
+            {
+                if (isEmpty) return (BddManager.False, BigInteger.Zero);
+                var init = _bdd.AddRef(_bdd.And(x0, n));
+                var r = ComputeForwardReachable(init, n);
+                _bdd.DelRef(init);
+                return (r, _bdd.SatCount(r, _allCurrentVars));
+            };
+        }
 
         // 7. Release temporaries; keep N, reachable, controllable guards, T(e), X0, Xm.
         _bdd.DelRef(valid);
         _bdd.DelRef(validPlant);
-        for (var e = 0; e < eventCount; e++)
+        if (computeReachable)
         {
-            _bdd.DelRef(_curCube[e]);
-            _bdd.DelRef(_nextCube[e]);
+            // Without forward reachability the cubes stay referenced for the on-demand computation.
+            for (var e = 0; e < eventCount; e++)
+            {
+                _bdd.DelRef(_curCube[e]);
+                _bdd.DelRef(_nextCube[e]);
+            }
         }
 
         _bdd.CollectGarbage();
@@ -693,7 +711,8 @@ internal sealed class CifSynthesisEngine
             isEmpty,
             controlledBehaviorCount,
             reachableCount,
-            stats);
+            stats,
+            lazyReachable);
     }
 
     private void BuildAutomatonEventRelation(

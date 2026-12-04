@@ -112,7 +112,9 @@ public sealed class SymbolicSynthesisStatistics
     public int SupervisorBddNodes { get; }
 
     /// <summary>
-    /// Gets the number of reachable closed-loop states of the synthesized supervisor.
+    /// Gets the number of reachable closed-loop states of the synthesized supervisor. For CIF synthesis with
+    /// <see cref="SymbolicSynthesisOptions.ComputeReachableStates"/> set to <c>false</c> it is <c>0</c> (not computed);
+    /// use <c>CifSymbolicSupervisor.ReachableStates</c>, which computes it on demand.
     /// </summary>
     public BigInteger ReachableStates { get; }
 

@@ -74,6 +74,7 @@ With `NonBlocking = false` only controllability is enforced.
 | `ReachabilityAlgorithm` | `Chaining` | `Chaining`, `Saturation` or `Legacy` (see above) |
 | `NonBlocking` | `true` | enforce nonblocking |
 | `StateExclusions` / `StateExclusionApplication` | empty / `Efficient` | forbidden state combinations, applied by Algorithm 6 or naively |
+| `ComputeReachableStates` | `true` | CIF synthesis only (`CifSynthesis`): `false` skips the forward reachability after the fixpoint, like ESCET without `--forward-reach`; the reachable set is then computed on demand (see [CIF models](CIF-models.md)). DFA synthesis ignores it |
 | `ExactPeakTracking` | `false` | measure the peak of live BDD nodes before every release (slower) |
 | `InitialNodeCapacity`, `CacheSize`, `MaxCacheSize` | 2^12, 2^12, 2^20 | initial node table, initial operation caches and their maximum; the table grows when needed and the caches double with it up to `MaxCacheSize` (fixed when `MaxCacheSize <= CacheSize`) |
 | `ShareBddManagerAcrossModules` | `true` | modular variant: one BDD manager for all modules, merges and conflict checks (`false` = one per module, the first version) |

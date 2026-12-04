@@ -49,7 +49,8 @@ def main():
                     eligible.add(r["model"])
             print("eligible", mode, sorted(eligible), flush=True)
     jobs = []
-    for name, f in MODELS:
+    models = list(reversed(MODELS)) if os.environ.get("CIF_REVERSE") else MODELS  # lets two drivers share a sweep from both ends
+    for name, f in models:
         if eligible is not None and name not in eligible: continue
         if mode == "main":
             jobs.append((name, f, ["Dcsh", "Model", "Chaining", "Efficient", "20"]))
