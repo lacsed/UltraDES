@@ -222,13 +222,33 @@ public sealed class SymbolicSynthesisOptions
 
     /// <summary>
     /// Gets or sets the initial node table capacity of the underlying <see cref="BddManager"/>.
-    /// Defaults to <c>65536</c> (<c>1 &lt;&lt; 16</c>).
+    /// Defaults to <c>4096</c> (<c>1 &lt;&lt; 12</c>).
     /// </summary>
-    public int InitialNodeCapacity { get; set; } = 1 << 16;
+    public int InitialNodeCapacity { get; set; } = 1 << 12;
 
     /// <summary>
-    /// Gets or sets the operation cache size of the underlying <see cref="BddManager"/>.
-    /// Defaults to <c>262144</c> (<c>1 &lt;&lt; 18</c>).
+    /// Gets or sets the initial operation cache size (entries per cache) of the underlying
+    /// <see cref="BddManager"/>. Caches grow with the node table up to <see cref="MaxCacheSize"/>.
+    /// Defaults to <c>4096</c> (<c>1 &lt;&lt; 12</c>).
     /// </summary>
-    public int CacheSize { get; set; } = 1 << 18;
+    public int CacheSize { get; set; } = 1 << 12;
+
+    /// <summary>
+    /// Gets or sets the maximum operation cache size (entries per cache) to which the underlying
+    /// <see cref="BddManager"/> caches may grow as the node table expands. Must be positive. If less than
+    /// or equal to <see cref="CacheSize"/>, the caches remain fixed at <see cref="CacheSize"/>.
+    /// Defaults to <c>1048576</c> (<c>1 &lt;&lt; 20</c>).
+    /// </summary>
+    public int MaxCacheSize { get; set; } = 1 << 20;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether
+    /// <see cref="DeterministicFiniteAutomaton.CompositionalModularSymbolicSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, SymbolicSynthesisOptions)"/>
+    /// shares a single <see cref="BddManager"/> across all modules, merges, and symbolic conflict checks.
+    /// When <c>false</c>, the previous per-module behavior (a separate <see cref="BddManager"/> for each
+    /// module, merge, and conflict check) is used instead, kept for comparison. This option only affects
+    /// <see cref="DeterministicFiniteAutomaton.CompositionalModularSymbolicSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, SymbolicSynthesisOptions)"/>.
+    /// Defaults to <c>true</c>.
+    /// </summary>
+    public bool ShareBddManagerAcrossModules { get; set; } = true;
 }

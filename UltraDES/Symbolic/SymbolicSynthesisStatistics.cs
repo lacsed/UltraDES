@@ -74,21 +74,29 @@ public sealed class SymbolicSynthesisStatistics
 
     /// <summary>
     /// Gets the total number of BDD recursive operation steps performed during synthesis.
+    /// When the <see cref="BddManager"/> is shared across modules in modular symbolic synthesis, this
+    /// reports the delta of <see cref="BddManager.OperationCount"/> performed for this module.
     /// </summary>
     public long BddOperationCount { get; }
 
     /// <summary>
     /// Gets the peak number of live (used) BDD nodes observed during synthesis.
+    /// When the <see cref="BddManager"/> is shared across modules in modular symbolic synthesis, this
+    /// reports the manager-wide peak observed up to the completion of this module.
     /// </summary>
     public int PeakUsedBddNodes { get; }
 
     /// <summary>
     /// Gets the peak number of allocated BDD nodes observed during synthesis.
+    /// When the <see cref="BddManager"/> is shared across modules in modular symbolic synthesis, this
+    /// reports the manager-wide peak observed up to the completion of this module.
     /// </summary>
     public int PeakAllocatedBddNodes { get; }
 
     /// <summary>
     /// Gets the number of BDD garbage collections performed during synthesis.
+    /// When the <see cref="BddManager"/> is shared across modules in modular symbolic synthesis, this
+    /// reports the delta of <see cref="BddManager.GarbageCollections"/> performed for this module.
     /// </summary>
     public int GarbageCollections { get; }
 

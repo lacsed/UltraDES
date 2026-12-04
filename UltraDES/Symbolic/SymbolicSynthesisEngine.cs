@@ -41,6 +41,10 @@ internal sealed partial class SymbolicSynthesisEngine
     private readonly int[] _firstVar;
     private readonly int[] _allCurrentVars;
     private readonly BddManager _bdd;
+    private readonly SymbolicSharedContext _sharedContext;
+    private readonly SymbolicSharedContext.AutomatonBlock[] _sharedBlocks;
+    private readonly long _startOperationCount;
+    private readonly int _startGarbageCollections;
 
     private readonly int[] _curCube;
     private readonly int[] _nextCube;
@@ -53,7 +57,8 @@ internal sealed partial class SymbolicSynthesisEngine
     private SymbolicSynthesisEngine(
         DeterministicFiniteAutomaton[] plants,
         DeterministicFiniteAutomaton[] specifications,
-        SymbolicSynthesisOptions options)
+        SymbolicSynthesisOptions options,
+        SymbolicSharedContext sharedContext)
     {
         if (options.StateExclusionApplication != StateExclusionApplication.Efficient &&
             options.StateExclusionApplication != StateExclusionApplication.Naive)
@@ -69,6 +74,7 @@ internal sealed partial class SymbolicSynthesisEngine
         _plants = plants;
         _specifications = specifications;
         _options = options;
+        _sharedContext = sharedContext;
 
         var plantCount = plants.Length;
         var specCount = specifications.Length;
@@ -78,16 +84,44 @@ internal sealed partial class SymbolicSynthesisEngine
         for (var i = 0; i < plantCount; i++) _automata[i] = plants[i];
         for (var i = 0; i < specCount; i++) _automata[plantCount + i] = specifications[i];
 
-        ExtractAutomata(
-            _automata,
-            out _automatonStates,
-            out _stateToCode,
-            out _bitCount,
-            out _anyEmptyAutomaton,
-            out _events,
-            out _eventToIndex,
-            out var automatonAlphabets,
-            out _transitionsByAutomaton);
+        List<int>[] automatonAlphabets;
+        if (sharedContext != null)
+        {
+            _bdd = sharedContext.Manager;
+            _startOperationCount = _bdd.OperationCount;
+            _startGarbageCollections = _bdd.GarbageCollections;
+
+            _sharedBlocks = new SymbolicSharedContext.AutomatonBlock[automatonCount];
+            for (var i = 0; i < plantCount; i++)
+                _sharedBlocks[i] = sharedContext.GetBlock(plants[i], AutomatonRole.Plant);
+            for (var i = 0; i < specCount; i++)
+                _sharedBlocks[plantCount + i] = sharedContext.GetBlock(specifications[i], AutomatonRole.Specification);
+
+            ExtractFromSharedBlocks(
+                _sharedBlocks,
+                out _automatonStates,
+                out _stateToCode,
+                out _bitCount,
+                out _firstVar,
+                out _anyEmptyAutomaton,
+                out _events,
+                out _eventToIndex,
+                out automatonAlphabets,
+                out _transitionsByAutomaton);
+        }
+        else
+        {
+            ExtractAutomata(
+                _automata,
+                out _automatonStates,
+                out _stateToCode,
+                out _bitCount,
+                out _anyEmptyAutomaton,
+                out _events,
+                out _eventToIndex,
+                out automatonAlphabets,
+                out _transitionsByAutomaton);
+        }
 
         // Validate and resolve state exclusions.
         _resolvedExclusions = new List<(int AutomatonIndex, int StateCode)[]>();
@@ -159,25 +193,49 @@ internal sealed partial class SymbolicSynthesisEngine
             _eventAutomata[e] = allArr;
         }
 
-        InitializeBddAndCubes(
-            automatonCount,
-            _bitCount,
-            _events,
-            _eventAutomata,
-            options,
-            options.ExactPeakTracking,
-            out _bddOrder,
-            out _variableOrderUsed,
-            out _weightedEventSpan,
-            out _edgeOrder,
-            out _saturationEdgeOrder,
-            out _firstVar,
-            out _allCurrentVars,
-            out _bdd,
-            out _curCube,
-            out _nextCube,
-            out _swapRenamingId,
-            out _transitions);
+        if (sharedContext != null)
+        {
+            InitializeSharedCubes(
+                sharedContext,
+                _sharedBlocks,
+                _bitCount,
+                _firstVar,
+                _events,
+                _eventAutomata,
+                options,
+                out _bddOrder,
+                out _variableOrderUsed,
+                out _weightedEventSpan,
+                out _edgeOrder,
+                out _saturationEdgeOrder,
+                out _allCurrentVars,
+                out _curCube,
+                out _nextCube,
+                out _swapRenamingId,
+                out _transitions);
+        }
+        else
+        {
+            InitializeBddAndCubes(
+                automatonCount,
+                _bitCount,
+                _events,
+                _eventAutomata,
+                options,
+                options.ExactPeakTracking,
+                out _bddOrder,
+                out _variableOrderUsed,
+                out _weightedEventSpan,
+                out _edgeOrder,
+                out _saturationEdgeOrder,
+                out _firstVar,
+                out _allCurrentVars,
+                out _bdd,
+                out _curCube,
+                out _nextCube,
+                out _swapRenamingId,
+                out _transitions);
+        }
 
         var uncCount = 0;
         for (var i = 0; i < _edgeOrder.Length; i++)
@@ -289,6 +347,147 @@ internal sealed partial class SymbolicSynthesisEngine
         events = eventList.ToArray();
     }
 
+    private static void ExtractFromSharedBlocks(
+        SymbolicSharedContext.AutomatonBlock[] blocks,
+        out AbstractState[][] automatonStates,
+        out Dictionary<AbstractState, int>[] stateToCode,
+        out int[] bitCount,
+        out int[] firstVar,
+        out bool anyEmptyAutomaton,
+        out AbstractEvent[] events,
+        out Dictionary<AbstractEvent, int> eventToIndex,
+        out List<int>[] automatonAlphabets,
+        out Dictionary<int, Dictionary<int, int>>[] transitionsByAutomaton)
+    {
+        var automatonCount = blocks.Length;
+        automatonStates = new AbstractState[automatonCount][];
+        stateToCode = new Dictionary<AbstractState, int>[automatonCount];
+        bitCount = new int[automatonCount];
+        firstVar = new int[automatonCount];
+        anyEmptyAutomaton = false;
+        transitionsByAutomaton = new Dictionary<int, Dictionary<int, int>>[automatonCount];
+
+        var eventList = new List<AbstractEvent>();
+        eventToIndex = new Dictionary<AbstractEvent, int>();
+        automatonAlphabets = new List<int>[automatonCount];
+
+        for (var a = 0; a < automatonCount; a++)
+        {
+            var block = blocks[a];
+            automatonStates[a] = block.States;
+            stateToCode[a] = block.StateToCode;
+            bitCount[a] = block.BitCount;
+            firstVar[a] = block.FirstVar;
+            if (block.IsEmpty) anyEmptyAutomaton = true;
+
+            var alphabet = block.Alphabet;
+            var alphabetList = new List<int>(alphabet.Length);
+            var transMap = new Dictionary<int, Dictionary<int, int>>(block.TransitionsByEvent.Count);
+
+            for (var i = 0; i < alphabet.Length; i++)
+            {
+                var ev = alphabet[i];
+                var evIdx = GetOrAddEvent(ev, eventList, eventToIndex);
+                alphabetList.Add(evIdx);
+
+                if (block.TransitionsByEvent.TryGetValue(ev, out var evTrans))
+                    transMap[evIdx] = evTrans;
+            }
+
+            automatonAlphabets[a] = alphabetList;
+            transitionsByAutomaton[a] = transMap;
+        }
+
+        events = eventList.ToArray();
+    }
+
+    private static void InitializeSharedCubes(
+        SymbolicSharedContext sharedContext,
+        SymbolicSharedContext.AutomatonBlock[] blocks,
+        int[] bitCount,
+        int[] firstVar,
+        AbstractEvent[] events,
+        int[][] eventAutomata,
+        SymbolicSynthesisOptions options,
+        out int[] bddOrder,
+        out SymbolicVariableOrder variableOrderUsed,
+        out double weightedEventSpan,
+        out int[] edgeOrder,
+        out int[] saturationEdgeOrder,
+        out int[] allCurrentVars,
+        out int[] curCube,
+        out int[] nextCube,
+        out int[] swapRenamingId,
+        out int[] transitions)
+    {
+        var automatonCount = blocks.Length;
+        var eventCount = events.Length;
+        var bdd = sharedContext.Manager;
+
+        bddOrder = new int[automatonCount];
+        for (var a = 0; a < automatonCount; a++) bddOrder[a] = a;
+        Array.Sort(bddOrder, (a, b) =>
+        {
+            var cmp = blocks[a].GlobalPosition.CompareTo(blocks[b].GlobalPosition);
+            return cmp != 0 ? cmp : a.CompareTo(b);
+        });
+
+        variableOrderUsed = sharedContext.VariableOrderUsed;
+        weightedEventSpan = SymbolicVariableOrdering.ComputeWeightedEventSpan(bddOrder, eventAutomata);
+
+        edgeOrder = ComputeEdgeOrder(events, options.EdgeOrder, options.RandomSeed);
+        saturationEdgeOrder = ComputeSaturationEdgeOrder(edgeOrder, eventAutomata, bitCount, firstVar, bdd.VariableCount);
+
+        var currentVarsList = new List<int>();
+        for (var pos = 0; pos < automatonCount; pos++)
+        {
+            var a = bddOrder[pos];
+            var bits = bitCount[a];
+            var baseVar = firstVar[a];
+            for (var k = 0; k < bits; k++)
+            {
+                var v = baseVar + 2 * k;
+                if (currentVarsList.Count == 0 || currentVarsList[currentVarsList.Count - 1] != v)
+                    currentVarsList.Add(v);
+            }
+        }
+
+        allCurrentVars = currentVarsList.ToArray();
+
+        curCube = new int[eventCount];
+        nextCube = new int[eventCount];
+        swapRenamingId = new int[eventCount];
+        transitions = new int[eventCount];
+
+        var curVars = new List<int>();
+        var nextVars = new List<int>();
+
+        for (var e = 0; e < eventCount; e++)
+        {
+            curVars.Clear();
+            nextVars.Clear();
+
+            var involved = eventAutomata[e];
+            for (var i = 0; i < involved.Length; i++)
+            {
+                var a = involved[i];
+                var bits = bitCount[a];
+                var baseVar = firstVar[a];
+                for (var k = 0; k < bits; k++)
+                {
+                    var x = baseVar + 2 * k;
+                    curVars.Add(x);
+                    nextVars.Add(x + 1);
+                }
+            }
+
+            curCube[e] = bdd.AddRef(bdd.Cube(curVars));
+            nextCube[e] = bdd.AddRef(bdd.Cube(nextVars));
+            swapRenamingId[e] = sharedContext.GetOrCreateSwapRenaming(curVars);
+            transitions[e] = BddManager.False;
+        }
+    }
+
     private static void InitializeBddAndCubes(
         int automatonCount,
         int[] bitCount,
@@ -332,7 +531,7 @@ internal sealed partial class SymbolicSynthesisEngine
         allCurrentVars = new int[totalVars / 2];
         for (var i = 0; i < allCurrentVars.Length; i++) allCurrentVars[i] = 2 * i;
 
-        bdd = new BddManager(totalVars, options.InitialNodeCapacity, options.CacheSize)
+        bdd = new BddManager(totalVars, options.InitialNodeCapacity, options.CacheSize, options.MaxCacheSize)
         {
             ExactPeakTracking = exactPeakTracking
         };
@@ -380,9 +579,10 @@ internal sealed partial class SymbolicSynthesisEngine
     public static SymbolicSupervisor Synthesize(
         DeterministicFiniteAutomaton[] plants,
         DeterministicFiniteAutomaton[] specifications,
-        SymbolicSynthesisOptions options)
+        SymbolicSynthesisOptions options,
+        SymbolicSharedContext sharedContext = null)
     {
-        var engine = new SymbolicSynthesisEngine(plants, specifications, options);
+        var engine = new SymbolicSynthesisEngine(plants, specifications, options, sharedContext);
         return engine.Run();
     }
 
@@ -607,10 +807,10 @@ internal sealed partial class SymbolicSynthesisEngine
             automatonOrder: Array.AsReadOnly(automatonOrderNames),
             edgeOrder: Array.AsReadOnly(edgeOrderNames),
             fixpointIterations: fixpointIterations,
-            bddOperationCount: _bdd.OperationCount,
+            bddOperationCount: _bdd.OperationCount - _startOperationCount,
             peakUsedBddNodes: _bdd.PeakUsedNodes,
             peakAllocatedBddNodes: _bdd.PeakAllocatedNodes,
-            garbageCollections: _bdd.GarbageCollections,
+            garbageCollections: _bdd.GarbageCollections - _startGarbageCollections,
             controlledBehaviorBddNodes: controlledBehaviorBddNodes,
             supervisorBddNodes: supervisorBddNodes,
             reachableStates: reachableCount,
@@ -647,7 +847,9 @@ internal sealed partial class SymbolicSynthesisEngine
             isEmpty,
             reachableCount,
             initialTuple,
-            stats);
+            stats,
+            _sharedContext,
+            _sharedBlocks);
     }
 
     private int BackwardReachability(int restr, int[] edgeIndices, int[] saturationEdgeIndices, int start)

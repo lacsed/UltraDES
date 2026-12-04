@@ -227,11 +227,12 @@ public sealed partial class DeterministicFiniteAutomaton
         out CompositionalSynthesisStatistics statistics)
     {
         var (plantArray, specificationArray, plantAlphabets) = ValidateCompositionalSynthesisInputs(plants, specifications);
+        var initialModules = BuildCompositionalInitialModules<DFA>(plantArray, specificationArray, plantAlphabets);
 
         return RunCompositionalModularSynthesis<DFA>(
             plantArray,
-            specificationArray,
             plantAlphabets,
+            initialModules,
             CompositionalSynthesisSolve,
             CompositionalSynthesisIsEmpty,
             subset =>
@@ -241,6 +242,8 @@ public sealed partial class DeterministicFiniteAutomaton
             },
             supervisor => new BigInteger(supervisor.Size),
             supervisors => (supervisors.Max(s => s.Size), supervisors.Sum(s => s.Size)),
+            releaseSupervisor: null,
+            onAfterRelease: null,
             out statistics);
     }
 
@@ -356,11 +359,21 @@ public sealed partial class DeterministicFiniteAutomaton
                 nameof(options));
         }
 
+        var initialModules = BuildCompositionalInitialModules<SymbolicSupervisor>(plantArray, specificationArray, plantAlphabets);
+        SymbolicSharedContext sharedContext = null;
+        if (effectiveOptions.ShareBddManagerAcrossModules)
+        {
+            sharedContext = new SymbolicSharedContext(
+                plantArray,
+                initialModules.SelectMany(m => m.Specifications),
+                effectiveOptions);
+        }
+
         return RunCompositionalModularSynthesis<SymbolicSupervisor>(
             plantArray,
-            specificationArray,
             plantAlphabets,
-            (allPlants, module) => CompositionalSynthesisSolveSymbolic(allPlants, module, effectiveOptions),
+            initialModules,
+            (allPlants, module) => CompositionalSynthesisSolveSymbolic(allPlants, module, effectiveOptions, sharedContext),
             supervisor => supervisor.IsEmpty,
             subset =>
             {
@@ -369,6 +382,8 @@ public sealed partial class DeterministicFiniteAutomaton
             },
             supervisor => supervisor.ReachableStateCount,
             ComputeSymbolicSizeStatistics,
+            releaseSupervisor: sharedContext != null ? supervisor => supervisor.Release() : null,
+            onAfterRelease: sharedContext != null ? () => sharedContext.Manager.CollectGarbage() : null,
             out statistics);
     }
 
@@ -406,18 +421,11 @@ public sealed partial class DeterministicFiniteAutomaton
         return (plantArray, specificationArray, plantAlphabets);
     }
 
-    private static List<TSupervisor> RunCompositionalModularSynthesis<TSupervisor>(
+    private static List<CompositionalSynthesisModule<TSupervisor>> BuildCompositionalInitialModules<TSupervisor>(
         DFA[] plantArray,
         DFA[] specificationArray,
-        HashSet<AbstractEvent>[] plantAlphabets,
-        Func<DFA[], CompositionalSynthesisModule<TSupervisor>, TSupervisor> solve,
-        Func<TSupervisor, bool> isEmpty,
-        Func<TSupervisor[], (bool Conflicting, int LargestStates)> checkConflict,
-        Func<TSupervisor, BigInteger> getOrderSize,
-        Func<List<TSupervisor>, (long Largest, long Total)> computeSizeStatistics,
-        out CompositionalSynthesisStatistics statistics)
+        HashSet<AbstractEvent>[] plantAlphabets)
     {
-        // Step 2: initial modules.
         var modules = new List<CompositionalSynthesisModule<TSupervisor>>();
         var covered = new bool[plantArray.Length];
 
@@ -437,6 +445,22 @@ public sealed partial class DeterministicFiniteAutomaton
             modules.Add(new CompositionalSynthesisModule<TSupervisor>(localPlants, new List<DFA> { plantArray[p] }));
         }
 
+        return modules;
+    }
+
+    private static List<TSupervisor> RunCompositionalModularSynthesis<TSupervisor>(
+        DFA[] plantArray,
+        HashSet<AbstractEvent>[] plantAlphabets,
+        List<CompositionalSynthesisModule<TSupervisor>> modules,
+        Func<DFA[], CompositionalSynthesisModule<TSupervisor>, TSupervisor> solve,
+        Func<TSupervisor, bool> isEmpty,
+        Func<TSupervisor[], (bool Conflicting, int LargestStates)> checkConflict,
+        Func<TSupervisor, BigInteger> getOrderSize,
+        Func<List<TSupervisor>, (long Largest, long Total)> computeSizeStatistics,
+        Action<TSupervisor> releaseSupervisor,
+        Action onAfterRelease,
+        out CompositionalSynthesisStatistics statistics)
+    {
         var initialModules = modules.Count;
         var merges = 0;
         var conflictChecks = 0;
@@ -461,11 +485,21 @@ public sealed partial class DeterministicFiniteAutomaton
         }
 
         // Step 3: local syntheses.
-        foreach (var module in modules)
+        for (var m = 0; m < modules.Count; m++)
         {
+            var module = modules[m];
             module.Supervisor = solve(plantArray, module);
             if (isEmpty(module.Supervisor))
+            {
+                if (releaseSupervisor != null)
+                {
+                    for (var prev = 0; prev < m; prev++)
+                        releaseSupervisor(modules[prev].Supervisor);
+                    onAfterRelease?.Invoke();
+                }
+
                 return EmptyResult(module.Supervisor, out statistics);
+            }
         }
 
         // Step 4: conflict-driven merging.
@@ -505,14 +539,35 @@ public sealed partial class DeterministicFiniteAutomaton
             var merged = new CompositionalSynthesisModule<TSupervisor>(
                 CompositionalSynthesisPlantClosure(plantAlphabets, seedPlants, specificationEvents),
                 mergedSpecifications);
+
+            var members = new HashSet<int>(candidate);
+            if (releaseSupervisor != null)
+            {
+                foreach (var j in candidate)
+                    releaseSupervisor(modules[j].Supervisor);
+                onAfterRelease?.Invoke();
+            }
+
             merged.Supervisor = solve(plantArray, merged);
             merges++;
 
             if (isEmpty(merged.Supervisor))
+            {
+                if (releaseSupervisor != null)
+                {
+                    for (var j = 0; j < modules.Count; j++)
+                    {
+                        if (!members.Contains(j))
+                            releaseSupervisor(modules[j].Supervisor);
+                    }
+
+                    onAfterRelease?.Invoke();
+                }
+
                 return EmptyResult(merged.Supervisor, out statistics);
+            }
 
             var position = candidate.Min();
-            var members = new HashSet<int>(candidate);
             var next = new List<CompositionalSynthesisModule<TSupervisor>>(modules.Count - candidate.Count + 1);
             for (var j = 0; j < modules.Count; j++)
             {
@@ -584,12 +639,19 @@ public sealed partial class DeterministicFiniteAutomaton
     private static DFA CompositionalSynthesisSolve(DFA[] plants, CompositionalSynthesisModule<DFA> module) =>
         MonolithicSupervisor(module.Plants.Select(i => plants[i]).ToArray(), module.Specifications.ToArray());
 
-    /// <summary>Solves the local synthesis problem of a module with <see cref="SymbolicMonolithicSupervisor"/>.</summary>
+    /// <summary>Solves the local synthesis problem of a module with <see cref="SymbolicMonolithicSupervisor"/> or the shared symbolic context.</summary>
     private static SymbolicSupervisor CompositionalSynthesisSolveSymbolic(
         DFA[] plants,
         CompositionalSynthesisModule<SymbolicSupervisor> module,
-        SymbolicSynthesisOptions options) =>
-        SymbolicMonolithicSupervisor(module.Plants.Select(i => plants[i]).ToArray(), module.Specifications.ToArray(), options);
+        SymbolicSynthesisOptions options,
+        SymbolicSharedContext sharedContext)
+    {
+        var localPlants = module.Plants.Select(i => plants[i]).ToArray();
+        var localSpecifications = module.Specifications.ToArray();
+        return sharedContext == null
+            ? SymbolicMonolithicSupervisor(localPlants, localSpecifications, options)
+            : SymbolicSynthesisEngine.Synthesize(localPlants, localSpecifications, options, sharedContext);
+    }
 
     /// <summary>Whether a synthesized explicit supervisor is empty.</summary>
     private static bool CompositionalSynthesisIsEmpty(DFA supervisor) =>

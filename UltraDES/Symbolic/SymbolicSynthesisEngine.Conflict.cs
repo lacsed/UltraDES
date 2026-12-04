@@ -75,6 +75,80 @@ internal sealed partial class SymbolicSynthesisEngine
             out _transitions);
     }
 
+    private SymbolicSynthesisEngine(
+        SymbolicSharedContext sharedContext,
+        SymbolicSharedContext.AutomatonBlock[] unionBlocks,
+        SymbolicSynthesisOptions options)
+    {
+        ValidateReachabilityAlgorithm(options.ReachabilityAlgorithm);
+
+        _plants = Array.Empty<DeterministicFiniteAutomaton>();
+        _specifications = Array.Empty<DeterministicFiniteAutomaton>();
+        _options = options;
+        _sharedContext = sharedContext;
+        _sharedBlocks = unionBlocks;
+        _bdd = sharedContext.Manager;
+
+        var automatonCount = unionBlocks.Length;
+        _automata = new DeterministicFiniteAutomaton[automatonCount];
+        for (var a = 0; a < automatonCount; a++)
+            _automata[a] = unionBlocks[a].Automaton;
+
+        ExtractFromSharedBlocks(
+            unionBlocks,
+            out _automatonStates,
+            out _stateToCode,
+            out _bitCount,
+            out _firstVar,
+            out _anyEmptyAutomaton,
+            out _events,
+            out _eventToIndex,
+            out var automatonAlphabets,
+            out _transitionsByAutomaton);
+
+        var eventCount = _events.Length;
+        var eventLists = new List<int>[eventCount];
+        for (var e = 0; e < eventCount; e++)
+            eventLists[e] = new List<int>();
+
+        for (var a = 0; a < automatonCount; a++)
+        {
+            var alpha = automatonAlphabets[a];
+            for (var i = 0; i < alpha.Count; i++)
+                eventLists[alpha[i]].Add(a);
+        }
+
+        _eventAutomata = new int[eventCount][];
+        for (var e = 0; e < eventCount; e++)
+            _eventAutomata[e] = eventLists[e].ToArray();
+
+        _plantInvolved = Array.Empty<int[]>();
+        _specInvolved = Array.Empty<int[]>();
+        _resolvedExclusions = new List<(int AutomatonIndex, int StateCode)[]>();
+        _uncontrollableEdgeOrder = Array.Empty<int>();
+        _saturationUncontrollableEdgeOrder = Array.Empty<int>();
+        _controllableGuards = Array.Empty<int>();
+
+        InitializeSharedCubes(
+            sharedContext,
+            unionBlocks,
+            _bitCount,
+            _firstVar,
+            _events,
+            _eventAutomata,
+            options,
+            out _bddOrder,
+            out _variableOrderUsed,
+            out _weightedEventSpan,
+            out _edgeOrder,
+            out _saturationEdgeOrder,
+            out _allCurrentVars,
+            out _curCube,
+            out _nextCube,
+            out _swapRenamingId,
+            out _transitions);
+    }
+
     internal static bool IsConflicting(
         IReadOnlyList<SymbolicSupervisor> supervisors,
         SymbolicSynthesisOptions options,
@@ -101,6 +175,40 @@ internal sealed partial class SymbolicSynthesisEngine
             {
                 reachableStates = BigInteger.Zero;
                 return true;
+            }
+        }
+
+        // Fast zero-copy path when all supervisors share the same SymbolicSharedContext and BddManager.
+        var sharedContext = supervisors[0].SharedContext;
+        if (sharedContext != null)
+        {
+            var allShared = ReferenceEquals(supervisors[0].Manager, sharedContext.Manager);
+            for (var i = 1; i < count && allShared; i++)
+            {
+                if (!ReferenceEquals(supervisors[i].SharedContext, sharedContext) ||
+                    !ReferenceEquals(supervisors[i].Manager, sharedContext.Manager))
+                {
+                    allShared = false;
+                }
+            }
+
+            if (allShared)
+            {
+                var unionBlocks = new List<SymbolicSharedContext.AutomatonBlock>();
+                var seenBlocks = new HashSet<int>();
+                for (var i = 0; i < count; i++)
+                {
+                    var supBlocks = supervisors[i].SharedBlocks;
+                    for (var j = 0; j < supBlocks.Length; j++)
+                    {
+                        var block = supBlocks[j];
+                        if (seenBlocks.Add(block.GlobalIndex))
+                            unionBlocks.Add(block);
+                    }
+                }
+
+                var sharedEngine = new SymbolicSynthesisEngine(sharedContext, unionBlocks.ToArray(), options);
+                return sharedEngine.RunConflictCheck(supervisors, autToUnionIndex: null, out reachableStates);
             }
         }
 
@@ -155,36 +263,13 @@ internal sealed partial class SymbolicSynthesisEngine
             for (var e = 0; e < eventCount; e++)
                 globalGuards[e] = _bdd.AddRef(BddManager.True);
 
-            // Copy every supervisor's allowed-state predicate N and controllable event guards
-            // into the union manager via memoized structural translation.
-            for (var i = 0; i < supervisors.Count; i++)
+            if (autToUnionIndex == null)
             {
-                var sup = supervisors[i];
-                var srcMgr = sup.Manager;
-                var varMap = new int[srcMgr.VariableCount];
-                Array.Fill(varMap, -1);
-
-                var supAutomata = sup.Automata;
-                var supBitCount = sup.BitCount;
-                var supFirstVar = sup.FirstVar;
-                for (var a = 0; a < supAutomata.Count; a++)
+                // Shared-manager path: conjoin every supervisor's N and controllable event guards directly.
+                for (var i = 0; i < supervisors.Count; i++)
                 {
-                    var u = autToUnionIndex[supAutomata[a]];
-                    var bits = supBitCount[a];
-                    var srcBase = supFirstVar[a];
-                    var dstBase = _firstVar[u];
-                    for (var k = 0; k < bits; k++)
-                    {
-                        varMap[srcBase + 2 * k] = dstBase + 2 * k;
-                        varMap[srcBase + 2 * k + 1] = dstBase + 2 * k + 1;
-                    }
-                }
-
-                var memo = new Dictionary<int, int>();
-                try
-                {
-                    var translatedN = TranslateBdd(srcMgr, sup.ControlledBehavior, varMap, memo);
-                    ReplaceRef(ref allN, _bdd.And(allN, translatedN));
+                    var sup = supervisors[i];
+                    ReplaceRef(ref allN, _bdd.And(allN, sup.ControlledBehavior));
 
                     var supEvents = sup.Events;
                     var supGuards = sup.ControllableGuards;
@@ -193,14 +278,59 @@ internal sealed partial class SymbolicSynthesisEngine
                         var ev = supEvents[localEv];
                         if (!ev.IsControllable) continue;
                         var globalEv = _eventToIndex[ev];
-                        var translatedGuard = TranslateBdd(srcMgr, supGuards[localEv], varMap, memo);
-                        ReplaceRef(ref globalGuards[globalEv], _bdd.And(globalGuards[globalEv], translatedGuard));
+                        ReplaceRef(ref globalGuards[globalEv], _bdd.And(globalGuards[globalEv], supGuards[localEv]));
                     }
                 }
-                finally
+            }
+            else
+            {
+                // Separate-managers path: copy every supervisor's allowed-state predicate N and controllable
+                // event guards into the union manager via memoized structural translation.
+                for (var i = 0; i < supervisors.Count; i++)
                 {
-                    foreach (var node in memo.Values)
-                        _bdd.DelRef(node);
+                    var sup = supervisors[i];
+                    var srcMgr = sup.Manager;
+                    var varMap = new int[srcMgr.VariableCount];
+                    Array.Fill(varMap, -1);
+
+                    var supAutomata = sup.Automata;
+                    var supBitCount = sup.BitCount;
+                    var supFirstVar = sup.FirstVar;
+                    for (var a = 0; a < supAutomata.Count; a++)
+                    {
+                        var u = autToUnionIndex[supAutomata[a]];
+                        var bits = supBitCount[a];
+                        var srcBase = supFirstVar[a];
+                        var dstBase = _firstVar[u];
+                        for (var k = 0; k < bits; k++)
+                        {
+                            varMap[srcBase + 2 * k] = dstBase + 2 * k;
+                            varMap[srcBase + 2 * k + 1] = dstBase + 2 * k + 1;
+                        }
+                    }
+
+                    var memo = new Dictionary<int, int>();
+                    try
+                    {
+                        var translatedN = TranslateBdd(srcMgr, sup.ControlledBehavior, varMap, memo);
+                        ReplaceRef(ref allN, _bdd.And(allN, translatedN));
+
+                        var supEvents = sup.Events;
+                        var supGuards = sup.ControllableGuards;
+                        for (var localEv = 0; localEv < supEvents.Count; localEv++)
+                        {
+                            var ev = supEvents[localEv];
+                            if (!ev.IsControllable) continue;
+                            var globalEv = _eventToIndex[ev];
+                            var translatedGuard = TranslateBdd(srcMgr, supGuards[localEv], varMap, memo);
+                            ReplaceRef(ref globalGuards[globalEv], _bdd.And(globalGuards[globalEv], translatedGuard));
+                        }
+                    }
+                    finally
+                    {
+                        foreach (var node in memo.Values)
+                            _bdd.DelRef(node);
+                    }
                 }
             }
 

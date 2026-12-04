@@ -76,10 +76,11 @@ public sealed class BddManager
 
     private const int MinCapacity = 4;
     private const int MaxCapacity = 1 << 30;
-    private const int MaxCacheSize = 1 << 26;
+    private const int MaxCacheSizeLimit = 1 << 26;
     private const int FreeLevel = -1;
 
     private readonly int _variableCount;
+    private readonly int _maxCacheSize;
 
     // Node table (struct of arrays). Slots 0 and 1 are the terminals. A slot with level == FreeLevel is free.
     private int[] _level;
@@ -123,7 +124,7 @@ public sealed class BddManager
     private int _garbageCollections;
 
     /// <summary>
-    /// Creates a new BDD manager.
+    /// Creates a new BDD manager with fixed-size operation caches.
     /// </summary>
     /// <param name="variableCount">Number of Boolean variables (levels); must be non-negative.</param>
     /// <param name="initialNodeCapacity">
@@ -131,7 +132,7 @@ public sealed class BddManager
     /// are raised to 4. The table grows automatically when needed.
     /// </param>
     /// <param name="cacheSize">
-    /// Number of entries of each operation cache (computed table); must be positive. It is rounded up to a power of two.
+    /// Fixed number of entries of each operation cache (computed table); must be positive. It is rounded up to a power of two.
     /// </param>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <paramref name="variableCount"/> is negative, or <paramref name="initialNodeCapacity"/> or
@@ -146,7 +147,62 @@ public sealed class BddManager
         if (cacheSize <= 0)
             throw new ArgumentOutOfRangeException(nameof(cacheSize), cacheSize, "The cache size must be positive.");
 
+        var fixedCache = RoundUpToPowerOfTwo(cacheSize, MaxCacheSizeLimit);
         _variableCount = variableCount;
+        _maxCacheSize = fixedCache;
+        Initialize(variableCount, initialNodeCapacity, fixedCache, out _applyCache, out _iteCache, out _quantCache, out _andExistsCache, out _miscCache);
+    }
+
+    /// <summary>
+    /// Creates a new BDD manager with adaptive operation caches that start at <paramref name="initialCacheSize"/>
+    /// and double whenever the node table grows, up to <paramref name="maxCacheSize"/>.
+    /// </summary>
+    /// <param name="variableCount">Number of Boolean variables (levels); must be non-negative.</param>
+    /// <param name="initialNodeCapacity">
+    /// Initial number of slots of the node table (including the two terminal slots); must be positive. Values below 4
+    /// are raised to 4. The table grows automatically when needed.
+    /// </param>
+    /// <param name="initialCacheSize">
+    /// Initial number of entries of each operation cache (computed table); must be positive. It is rounded up to a power of two.
+    /// </param>
+    /// <param name="maxCacheSize">
+    /// Maximum number of entries of each operation cache; must be positive. It is rounded up to a power of two. If
+    /// less than or equal to <paramref name="initialCacheSize"/>, the caches remain fixed at the initial size.
+    /// </param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="variableCount"/> is negative, or <paramref name="initialNodeCapacity"/>,
+    /// <paramref name="initialCacheSize"/>, or <paramref name="maxCacheSize"/> is not positive.
+    /// </exception>
+    public BddManager(int variableCount, int initialNodeCapacity, int initialCacheSize, int maxCacheSize)
+    {
+        if (variableCount < 0 || variableCount >= int.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(variableCount), variableCount, "The number of variables must be non-negative.");
+        if (initialNodeCapacity <= 0)
+            throw new ArgumentOutOfRangeException(nameof(initialNodeCapacity), initialNodeCapacity, "The initial node capacity must be positive.");
+        if (initialCacheSize <= 0)
+            throw new ArgumentOutOfRangeException(nameof(initialCacheSize), initialCacheSize, "The initial cache size must be positive.");
+        if (maxCacheSize <= 0)
+            throw new ArgumentOutOfRangeException(nameof(maxCacheSize), maxCacheSize, "The maximum cache size must be positive.");
+
+        var initialCache = RoundUpToPowerOfTwo(initialCacheSize, MaxCacheSizeLimit);
+        var maxCache = RoundUpToPowerOfTwo(maxCacheSize, MaxCacheSizeLimit);
+        if (maxCache < initialCache) maxCache = initialCache;
+
+        _variableCount = variableCount;
+        _maxCacheSize = maxCache;
+        Initialize(variableCount, initialNodeCapacity, initialCache, out _applyCache, out _iteCache, out _quantCache, out _andExistsCache, out _miscCache);
+    }
+
+    private void Initialize(
+        int variableCount,
+        int initialNodeCapacity,
+        int initialCache,
+        out OperationCache applyCache,
+        out OperationCache iteCache,
+        out OperationCache quantCache,
+        out OperationCache andExistsCache,
+        out OperationCache miscCache)
+    {
         _capacity = Math.Min(Math.Max(initialNodeCapacity, MinCapacity), MaxCapacity);
 
         _level = new int[_capacity];
@@ -181,12 +237,11 @@ public sealed class BddManager
         _markStack = new int[256];
         _visit = new int[256];
 
-        var cache = RoundUpToPowerOfTwo(cacheSize, MaxCacheSize);
-        _applyCache = new OperationCache(cache);
-        _iteCache = new OperationCache(cache);
-        _quantCache = new OperationCache(cache);
-        _andExistsCache = new OperationCache(cache);
-        _miscCache = new OperationCache(cache);
+        applyCache = new OperationCache(initialCache);
+        iteCache = new OperationCache(initialCache);
+        quantCache = new OperationCache(initialCache);
+        andExistsCache = new OperationCache(initialCache);
+        miscCache = new OperationCache(initialCache);
     }
 
     #region Properties and statistics
@@ -239,6 +294,12 @@ public sealed class BddManager
 
     /// <summary>Gets the current number of slots of the node table, including the two terminal slots.</summary>
     public int Capacity => _capacity;
+
+    /// <summary>Gets the current number of entries of each operation cache.</summary>
+    public int CacheSize => _applyCache.Size;
+
+    /// <summary>Gets the maximum number of entries to which each operation cache may grow.</summary>
+    public int MaxCacheSize => _maxCacheSize;
 
     /// <summary>
     /// Resets the statistics: <see cref="OperationCount"/> and <see cref="GarbageCollections"/> become zero,
@@ -400,6 +461,19 @@ public sealed class BddManager
                 _buckets[b] = n;
             }
         }
+
+        var cacheTarget = Math.Min(_maxCacheSize, newCap);
+        GrowCacheIfBelow(_applyCache, cacheTarget);
+        GrowCacheIfBelow(_iteCache, cacheTarget);
+        GrowCacheIfBelow(_quantCache, cacheTarget);
+        GrowCacheIfBelow(_andExistsCache, cacheTarget);
+        GrowCacheIfBelow(_miscCache, cacheTarget);
+    }
+
+    private static void GrowCacheIfBelow(OperationCache cache, int target)
+    {
+        if (cache.Size < target)
+            cache.Resize(cache.Size << 1);
     }
 
     private void ClearCaches()
@@ -1464,13 +1538,21 @@ public sealed class BddManager
             public int Result;
         }
 
-        private readonly Entry[] _entries;
-        private readonly uint _mask;
+        private Entry[] _entries;
+        private uint _mask;
 
         public OperationCache(int size)
         {
             _entries = new Entry[size];
             _mask = (uint)size - 1;
+        }
+
+        public int Size => _entries.Length;
+
+        public void Resize(int newSize)
+        {
+            _entries = new Entry[newSize];
+            _mask = (uint)newSize - 1;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

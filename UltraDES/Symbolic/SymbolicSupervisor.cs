@@ -21,6 +21,8 @@ public sealed class SymbolicSupervisor
     private readonly Dictionary<int, Dictionary<int, int>>[] _transitionsByAutomaton;
 
     private readonly BddManager _manager;
+    private readonly SymbolicSharedContext _sharedContext;
+    private readonly SymbolicSharedContext.AutomatonBlock[] _sharedBlocks;
     private readonly int _controlledBehavior;
     private readonly int _reachable;
     private readonly int[] _controllableGuards;
@@ -28,6 +30,7 @@ public sealed class SymbolicSupervisor
     private readonly int _initialPredicate;
     private readonly int _markedPredicate;
     private readonly AbstractState[] _initialState;
+    private bool _released;
 
     internal SymbolicSupervisor(
         DeterministicFiniteAutomaton[] plants,
@@ -51,7 +54,9 @@ public sealed class SymbolicSupervisor
         bool isEmpty,
         BigInteger reachableStateCount,
         AbstractState[] initialState,
-        SymbolicSynthesisStatistics statistics)
+        SymbolicSynthesisStatistics statistics,
+        SymbolicSharedContext sharedContext = null,
+        SymbolicSharedContext.AutomatonBlock[] sharedBlocks = null)
     {
         Plants = Array.AsReadOnly(plants);
         Specifications = Array.AsReadOnly(specifications);
@@ -68,6 +73,8 @@ public sealed class SymbolicSupervisor
         _transitionsByAutomaton = transitionsByAutomaton;
 
         _manager = manager;
+        _sharedContext = sharedContext;
+        _sharedBlocks = sharedBlocks;
         _controlledBehavior = controlledBehavior;
         _reachable = reachable;
         _controllableGuards = controllableGuards;
@@ -140,6 +147,33 @@ public sealed class SymbolicSupervisor
     internal int ControlledBehavior => _controlledBehavior;
 
     internal int[] ControllableGuards => _controllableGuards;
+
+    internal SymbolicSharedContext SharedContext => _sharedContext;
+
+    internal SymbolicSharedContext.AutomatonBlock[] SharedBlocks => _sharedBlocks;
+
+    internal bool IsReleased => _released;
+
+    /// <summary>
+    /// Releases all BDD root references held by this supervisor in its <see cref="BddManager"/>
+    /// exactly once and marks it released. A released supervisor must never be returned to callers.
+    /// </summary>
+    internal void Release()
+    {
+        if (_released) return;
+        _released = true;
+
+        _manager.DelRef(_controlledBehavior);
+        _manager.DelRef(_reachable);
+        _manager.DelRef(_initialPredicate);
+        _manager.DelRef(_markedPredicate);
+
+        for (var i = 0; i < _controllableGuards.Length; i++)
+            _manager.DelRef(_controllableGuards[i]);
+
+        for (var i = 0; i < _transitions.Length; i++)
+            _manager.DelRef(_transitions[i]);
+    }
 
     /// <summary>
     /// Determines whether the specified composite state tuple is reachable in the closed-loop system.
