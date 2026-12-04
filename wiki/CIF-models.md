@@ -39,7 +39,7 @@ not block (they monitor their alphabet); requirement automata and requirement st
 their events (guards for controllable events; for uncontrollable events, the states where the plant enables the event but
 the condition fails are bad); integer updates that leave the variable range are an implicit requirement; plant
 invariants restrict the uncontrolled system; requirement state invariants are applied with `StateExclusionApplication`
-(`Efficient` = Algorithm 6 of Thuijsman et al. 2024, like ESCET's `per-edge`; `Naive` = into the controlled behaviour,
+(`Efficient` = Algorithm 6 of Thuijsman et al. 2024, applied per edge combination (one edge of each automaton involved in the event) like ESCET's `per-edge`; `Naive` = into the controlled behaviour,
 like ESCET's default `all-ctrl-beh`). Then the fixpoint is the one of `SymbolicMonolithicSupervisor`, with the same
 options (variable order heuristics over the CIF variables, edge orders, reachability algorithms, BDD table and caches).
 
@@ -82,30 +82,31 @@ option combination.
 
 All 17 models are synthesized; no unsupported CIF feature was found. UltraDES counts agree with ESCET v0.9 `cifdatasynth`
 (`-m debug`, DCSH, model orders) on every model: `Efficient` against `--state-req-invs=per-edge`, `Naive` against the default
-`all-ctrl-beh`. The only difference is cat_mouse_tower_v1_n3_k2 under `per-edge` (11,166 against 11,222 states in the
-controlled-behaviour predicate, unreachable states only; the cause is in KNOWN_BUGS). Peak nodes and operations are not
+`all-ctrl-beh`, on all 17 models (build 25077db). Since that build `Efficient` applies the requirement state invariants per
+edge combination, as ESCET's `per-edge` does; before it, cat_mouse_tower_v1_n3_k2 had 11,166 states in the controlled-behaviour
+predicate against 11,222 (unreachable states only; see KNOWN_BUGS). Peak nodes and operations are not
 counted in exactly the same way by the two tools (UltraDES counts live nodes), so compare orders of magnitude; the paper
 columns are Table 4 of Thuijsman, Hendriks and Reniers (2024), model edge order.
 
 | Model | Controlled states | = ESCET v0.9 | UltraDES time | peak nodes (UltraDES / ESCET / paper) | BDD operations (UltraDES / ESCET / paper) |
 |---|---|---|---|---|---|
-| swarm_aggregation | 16 | yes | 1.0 ms | 31 / 159 / 169 | 73 / 2016 / 460 |
+| swarm_aggregation | 16 | yes | 0.9 ms | 31 / 159 / 169 | 73 / 2016 / 460 |
 | swarm_clustering | 64 | yes | 1.1 ms | 52 / 555 / 598 | 122 / 7808 / 2090 |
-| swarm_segregation | 224 | yes | 3.2 ms | 172 / 863 / 889 | 5301 / 39862 / 14200 |
-| swarm_formation | 43380 | yes | 6.1 ms | 585 / 4170 / 3410 | 9782 / 103750 / 25500 |
-| multi_agent_formation | 150014 | yes | 1.4 s | 21938 / 20821 / 22500 | 8.86e06 / 1.58e06 / 865000 |
-| agv | 28790 | yes | 207.3 ms | 2263 / 5201 / 5210 | 1.58e06 / 2.59e06 / 1.02e06 |
-| ball_sorting | 1.22e11 | yes | 7.8 s | 11967 / 25682 / 25900 | 7.76e07 / 2.88e07 / 8.47e06 |
-| themepark | 6.02e07 | yes | 18.7 ms | 874 / 11786 / 12600 | 71535 / 552334 / 194000 |
-| cluster_tool | 1.87e07 | yes | 509.8 ms | 5924 / 11819 / 11800 | 5.89e06 / 5.98e06 / 2.41e06 |
-| production_cell | 5.24e08 | yes | 10.8 s | 26681 / 55640 / 70300 | 9.44e07 / 4.79e08 / 2.7e08 |
-| cmt_v2_n3_k1 | 2.32e06 | yes | 424.0 ms | 4476 / 492398 / 493000 | 4.69e06 / 8.87e08 / 3.65e08 |
-| adas | 2.72e10 | yes | 18.1 ms | 845 / 6585 / 6170 | 66105 / 449779 / 184000 |
-| cmt_v1_n3_k2 | 11166 | N differs by 56 unreachable states under `per-edge` | 141.3 ms | 9594 / 1.82e06 / 1.82e06 | 1.56e06 / 4.24e07 / 1.81e07 |
-| lithography_init | 7.21e09 | yes | 3.6 s | 36536 / - / 46300 | 3.7e07 / - / 2.51e07 |
-| bridge | 5.92e33 | yes | 1.5 s | 85560 / 309650 / 72000 | 9.58e06 / 2.61e07 / 5.55e06 |
-| festo | 1.06e28 | yes | 137.3 ms | 4343 / 34946 / 34900 | 1.58e06 / 6.65e06 / 2.96e06 |
-| waterway_lock | 5.96e32 | yes | 86.9 s | 229174 / - / 76600 | 3.04e08 / - / 1.58e07 |
+| swarm_segregation | 224 | yes | 8.0 ms | 172 / 863 / 889 | 5301 / 39862 / 14200 |
+| swarm_formation | 43380 | yes | 5.3 ms | 585 / 4170 / 3410 | 9782 / 103750 / 25500 |
+| multi_agent_formation | 150014 | yes | 1.0 s | 21938 / 20821 / 22500 | 8.86e06 / 1.58e06 / 865000 |
+| agv | 28790 | yes | 133.0 ms | 2263 / 5201 / 5210 | 1.58e06 / 2.59e06 / 1.02e06 |
+| ball_sorting | 1.22e11 | yes | 6.5 s | 11967 / 25682 / 25900 | 7.76e07 / 2.88e07 / 8.47e06 |
+| themepark | 6.02e07 | yes | 28.2 ms | 874 / 11786 / 12600 | 71535 / 552334 / 194000 |
+| cluster_tool | 1.87e07 | yes | 504.1 ms | 5924 / 11819 / 11800 | 5.89e06 / 5.98e06 / 2.41e06 |
+| production_cell | 5.24e08 | yes | 9.1 s | 26681 / 55640 / 70300 | 9.44e07 / 4.79e08 / 2.7e08 |
+| cmt_v2_n3_k1 | 2.32e06 | yes | 433.9 ms | 4476 / 492398 / 493000 | 4.69e06 / 8.87e08 / 3.65e08 |
+| adas | 2.72e10 | yes | 26.4 ms | 845 / 6585 / 6170 | 66105 / 449779 / 184000 |
+| cmt_v1_n3_k2 | 11222 | yes | 216.0 ms | 10073 / 1.82e06 / 1.82e06 | 1.76e06 / 4.24e07 / 1.81e07 |
+| lithography_init | 7.21e09 | yes | 3.0 s | 36536 / - / 46300 | 3.69e07 / - / 2.51e07 |
+| bridge | 5.92e33 | yes | 1.4 s | 85560 / 309650 / 72000 | 9.58e06 / 2.61e07 / 5.55e06 |
+| festo | 1.06e28 | yes | 136.2 ms | 4343 / 34946 / 34900 | 1.58e06 / 6.65e06 / 2.96e06 |
+| waterway_lock | 5.96e32 | yes | 74.3 s | 229174 / - / 76600 | 3.04e08 / - / 1.58e07 |
 
 Notes:
 
@@ -118,10 +119,11 @@ Notes:
 * Variable orders (Model edge order, geometric mean over 13 models of BDD operations relative to Dcsh): WCM 1.11, Sloan 1.12,
   reverse Sloan 1.10, reverse WCM 1.25, Natural 2.18, reverse Natural 2.79. Dcsh is within 1.1x of the best order on 10 of 15 models (worst case 1.73x, swarm_segregation), and the worst
   order costs up to 51x more operations (cluster_tool); lithography_init times out (300 s) with Natural and reverse Natural.
-* `Efficient` against `Naive` (BDD operations, Chaining): cmt_v2 5.1e6 against 1.4e7, cmt_v1 2.1e6 against 3.1e6, lithography_init 3.8e7
-  against 4.5e7; the other models have no requirement state invariants and are identical.
+* `Efficient` against `Naive` (BDD operations, Chaining): cmt_v2 4.7e6 against 1.3e7, cmt_v1 1.8e6 against 2.5e6, lithography_init 3.7e7
+  against 4.5e7 (going per edge combination cost cmt_v1 +13% operations and +13% time, and changed cmt_v2 and lithography_init by less than 0.5%; the
+  other models and all `Naive` runs are bit-for-bit identical in operation counts); the other models have no requirement state invariants and are identical.
 * Forward reachability: with `ComputeReachableStates = true` the bridge model needs more than 1800 s and waterway_lock 302 s
   (against 1.5 s and 87 s without it).
-* For cat_mouse_tower_v1/v2 UltraDES reaches far fewer peak nodes (9.6e3 and 4.5e3) than ESCET and the paper (1.8e6 and 4.9e5),
+* For cat_mouse_tower_v1/v2 UltraDES reaches far fewer peak nodes (1.0e4 and 4.5e3) than ESCET and the paper (1.8e6 and 4.9e5),
   where its Dcsh picks Sloan (probably a different variable graph than ESCET's; not investigated); the paper reports 2.2e4 nodes for the best FORCE+SW order on the first.
 
