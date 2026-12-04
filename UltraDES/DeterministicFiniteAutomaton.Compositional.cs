@@ -859,8 +859,15 @@ partial class DeterministicFiniteAutomaton
             }
         }
 
-        var (blockOf, blockCount) = UltraDES.Bisimulation.BisimulationAlgorithms
-            .ComputeObservationEquivalencePartitionCore(n, globalToLocal.Count, lts.IsMarked, localTransitions);
+        // Saturation for observation equivalence is quadratic when tau-closures are large (many hidden events);
+        // above the budget use the strong-bisimulation quotient instead: it is finer, hence still conflict
+        // preserving, and needs no saturation. Only the amount of reduction changes, never the verdict.
+        var (blockOf, blockCount) = UltraDES.Bisimulation.BisimulationAlgorithms.ObservationEquivalenceSaturationExceeds(
+                n, localTransitions, UltraDES.Bisimulation.BisimulationAlgorithms.ObservationEquivalenceSaturationBudget)
+            ? UltraDES.Bisimulation.BisimulationAlgorithms
+                .ComputeStrongBisimulationPartitionCore(n, globalToLocal.Count, lts.IsMarked, localTransitions)
+            : UltraDES.Bisimulation.BisimulationAlgorithms
+                .ComputeObservationEquivalencePartitionCore(n, globalToLocal.Count, lts.IsMarked, localTransitions);
 
         // Canonicalize block IDs deterministically by smallest member index (initial state 0 gets block 0).
         var rawToCanonical = new int[blockCount];

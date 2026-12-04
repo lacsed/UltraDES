@@ -1044,6 +1044,138 @@ namespace UltraDES.Bisimulation
                 revEvents);
         }
 
+        /// <summary>
+        /// Upper bound, in saturated transitions, above which the compositional conflict check replaces the
+        /// observation-equivalence quotient by the strong-bisimulation quotient (see
+        /// <see cref="ObservationEquivalenceSaturationExceeds"/>).
+        /// </summary>
+        internal const long ObservationEquivalenceSaturationBudget = 2_000_000;
+
+        /// <summary>
+        /// Estimates, with work bounded by <paramref name="budget"/>, whether the saturated LTS built for observation
+        /// equivalence would exceed <paramref name="budget"/> transitions. The estimate counts the eps moves
+        /// (sum of |tau*(x)|) plus, for every state x, the weak observable moves sum over y in tau*(x) and every
+        /// observable transition (y, e, z) of |tau*(z)|; this is an upper bound of the deduplicated saturation and
+        /// grows quadratically when tau-closures are large.
+        /// </summary>
+        internal static bool ObservationEquivalenceSaturationExceeds(
+            int stateCount,
+            IReadOnlyList<(int Origin, int EventIdx, int Dest)> transitions,
+            long budget)
+        {
+            if (stateCount <= 1)
+                return false;
+
+            var tau = new List<int>[stateCount];
+            var obsDests = new List<int>[stateCount];
+            for (var i = 0; i < transitions.Count; i++)
+            {
+                var (o, e, d) = transitions[i];
+                if (e < 0)
+                {
+                    if (o != d)
+                        (tau[o] ??= new List<int>()).Add(d);
+                }
+                else
+                {
+                    (obsDests[o] ??= new List<int>()).Add(d);
+                }
+            }
+
+            var visited = new int[stateCount];
+            var stamp = 0;
+            var stack = new Stack<int>();
+            long total = 0;
+
+            // Visits tau*(x), calling visit for every member; stops early once the running total exceeds the budget.
+            bool Walk(int x, Func<int, long> weight)
+            {
+                stamp++;
+                visited[x] = stamp;
+                stack.Push(x);
+                while (stack.Count > 0)
+                {
+                    var y = stack.Pop();
+                    total += weight(y);
+                    if (total > budget)
+                    {
+                        stack.Clear();
+                        return true;
+                    }
+
+                    var next = tau[y];
+                    if (next == null)
+                        continue;
+                    for (var k = 0; k < next.Count; k++)
+                    {
+                        var z = next[k];
+                        if (visited[z] == stamp)
+                            continue;
+                        visited[z] = stamp;
+                        stack.Push(z);
+                    }
+                }
+
+                return false;
+            }
+
+            var closureSize = new long[stateCount];
+            for (var x = 0; x < stateCount; x++)
+            {
+                var before = total;
+                if (Walk(x, _ => 1))
+                    return true;
+                closureSize[x] = total - before;
+            }
+
+            var weakOut = new long[stateCount];
+            for (var y = 0; y < stateCount; y++)
+            {
+                var dests = obsDests[y];
+                if (dests == null)
+                    continue;
+                for (var k = 0; k < dests.Count; k++)
+                    weakOut[y] += closureSize[dests[k]];
+            }
+
+            for (var x = 0; x < stateCount; x++)
+            {
+                if (Walk(x, y => weakOut[y]))
+                    return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Coarsest strong bisimulation that respects marking on an integer LTS whose silent transitions
+        /// (<c>EventIdx &lt; 0</c>) are treated as an ordinary label. It refines observation equivalence, so its
+        /// quotient also preserves conflicts, and it costs O(m log n) with no saturation.
+        /// </summary>
+        internal static (int[] BlockOf, int BlockCount) ComputeStrongBisimulationPartitionCore(
+            int stateCount,
+            int visibleEventCount,
+            bool[] isMarked,
+            IReadOnlyList<(int Origin, int EventIdx, int Dest)> transitions)
+        {
+            if (stateCount == 0)
+                return (Array.Empty<int>(), 0);
+
+            if (stateCount == 1)
+                return (new[] { 0 }, 1);
+
+            var tauLabel = visibleEventCount;
+            var labelled = new List<(int Origin, int EventIdx, int Dest)>(transitions.Count);
+            for (var i = 0; i < transitions.Count; i++)
+            {
+                var (o, e, d) = transitions[i];
+                labelled.Add((o, e < 0 ? tauLabel : e, d));
+            }
+
+            var (revOffsets, revOrigins, revEvents) = BuildReverseCsr(stateCount, labelled);
+            return RunPaigeTarjan(stateCount, visibleEventCount + 1, isMarked, revOffsets, revOrigins, revEvents, splitByMarking: true);
+        }
+
         private static (int[] RevOffsets, int[] RevOrigins, int[] RevEvents) BuildReverseCsr(
             int stateCount,
             List<(int Origin, int EventIdx, int Dest)> transitions)
