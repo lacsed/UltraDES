@@ -316,7 +316,14 @@ internal sealed class CifSynthesisEngine
         SymbolicSynthesisOptions options = null)
     {
         var engine = new CifSynthesisEngine(model, options ?? new SymbolicSynthesisOptions());
-        engine.BuildEncoding(out var valid, out var validPlant, out var x0, out var xm, out var badUnc);
+        engine.BuildEncoding(
+            storeEventCommonFactors: false,
+            out var valid,
+            out var validPlant,
+            out var x0,
+            out var xm,
+            out var badUnc,
+            out _);
         engine._bdd.DelRef(valid);
         engine._bdd.DelRef(validPlant);
         engine._bdd.DelRef(x0);
@@ -327,13 +334,16 @@ internal sealed class CifSynthesisEngine
     }
 
     private void BuildEncoding(
+        bool storeEventCommonFactors,
         out int valid,
         out int validPlant,
         out int x0,
         out int xm,
-        out int badUnc)
+        out int badUnc,
+        out int[] eventCommonFactors)
     {
         var eventCount = _model.Events.Count;
+        eventCommonFactors = storeEventCommonFactors ? new int[eventCount] : null;
 
         // 1. Valid predicate V, plant state invariants, X0, Xm.
         valid = BuildValidPredicate();
@@ -374,6 +384,9 @@ internal sealed class CifSynthesisEngine
             _bdd.AddRef(enPlantRaw);
             var rangeViol = BddManager.False;
             _bdd.AddRef(rangeViol);
+            var commonFactor = BddManager.True;
+            if (storeEventCommonFactors)
+                _bdd.AddRef(commonFactor);
 
             // Plant automata participating in event e.
             for (var i = 0; i < plantAuts.Length; i++)
@@ -436,6 +449,8 @@ internal sealed class CifSynthesisEngine
                 var pBdd = _compiler.CompileBool(pEvInvs[i].Predicate);
                 ReplaceRef(ref tPlant, _bdd.And(tPlant, pBdd));
                 ReplaceRef(ref enPlantRaw, _bdd.And(enPlantRaw, pBdd));
+                if (storeEventCommonFactors)
+                    ReplaceRef(ref commonFactor, _bdd.And(commonFactor, pBdd));
                 _bdd.DelRef(pBdd);
             }
 
@@ -444,6 +459,8 @@ internal sealed class CifSynthesisEngine
             {
                 var plantStateInvNext = _bdd.AddRef(_bdd.Rename(plantStateInv, _swapRenamingId[e]));
                 ReplaceRef(ref tPlant, _bdd.And(tPlant, plantStateInvNext));
+                if (storeEventCommonFactors)
+                    ReplaceRef(ref commonFactor, _bdd.And(commonFactor, plantStateInvNext));
                 _bdd.DelRef(plantStateInvNext);
             }
 
@@ -461,6 +478,20 @@ internal sealed class CifSynthesisEngine
                 ReplaceRef(ref reqCond, _bdd.Diff(reqCond, rangeViol));
 
             _transitions[e] = _bdd.AddRef(_bdd.And(tPlant, reqCond));
+
+            if (storeEventCommonFactors)
+            {
+                if (_transitions[e] != BddManager.False)
+                {
+                    ReplaceRef(ref commonFactor, _bdd.And(commonFactor, reqCond));
+                    eventCommonFactors[e] = commonFactor;
+                }
+                else
+                {
+                    _bdd.DelRef(commonFactor);
+                    eventCommonFactors[e] = BddManager.False;
+                }
+            }
 
             // Uncontrollable event enabled by the plant but disabled by a requirement -> bad state.
             if (!_model.Events[e].IsControllable)
@@ -493,7 +524,18 @@ internal sealed class CifSynthesisEngine
     {
         var eventCount = _model.Events.Count;
 
-        BuildEncoding(out var valid, out var validPlant, out var x0, out var xm, out var badUnc);
+        var usePerEdgeStateReqInvs =
+            _reqStateInvariants.Count > 0 &&
+            _options.StateExclusionApplication == StateExclusionApplication.Efficient;
+
+        BuildEncoding(
+            storeEventCommonFactors: usePerEdgeStateReqInvs,
+            out var valid,
+            out var validPlant,
+            out var x0,
+            out var xm,
+            out var badUnc,
+            out var eventCommonFactors);
 
         // 3. Initial controlled behavior P = V AND plantStateInv AND NOT BAD_unc, then apply requirement state invariants.
         var p = _bdd.AddRef(_bdd.Diff(validPlant, badUnc));
@@ -514,45 +556,9 @@ internal sealed class CifSynthesisEngine
             }
             else
             {
-                // Algorithm 6 of Thuijsman, Hendriks and Reniers (2024).
-                for (var i = 0; i < _reqStateInvariants.Count; i++)
-                {
-                    var excl = _compiler.CompileBool(_reqStateInvariants[i].Predicate);
-                    for (var idx = 0; idx < _edgeOrder.Length; idx++)
-                    {
-                        var e = _edgeOrder[idx];
-                        var te = _transitions[e];
-                        if (te == BddManager.False) continue;
-
-                        var ge = _bdd.AddRef(_bdd.Exists(te, _nextCube[e]));
-                        var jPred = PreImage(e, te, excl);
-                        var lhs = _bdd.AddRef(_bdd.And(ge, excl));
-                        var holds = _bdd.Implies(lhs, jPred) == BddManager.True;
-                        _bdd.DelRef(lhs);
-
-                        if (!holds)
-                        {
-                            if (_model.Events[e].IsControllable)
-                            {
-                                ReplaceRef(ref _transitions[e], _bdd.And(_transitions[e], jPred));
-                            }
-                            else
-                            {
-                                var gImpJ = _bdd.AddRef(_bdd.Implies(ge, jPred));
-                                ReplaceRef(ref p, _bdd.And(p, gImpJ));
-                                _bdd.DelRef(gImpJ);
-                            }
-                        }
-
-                        _bdd.DelRef(ge);
-                        _bdd.DelRef(jPred);
-                    }
-
-                    ReplaceRef(ref x0, _bdd.And(x0, excl));
-                    _bdd.DelRef(excl);
-                }
-
-                ReplaceRef(ref x0, _bdd.And(x0, p));
+                // Algorithm 6 of Thuijsman, Hendriks and Reniers (2024), applied per edge combination
+                // matching ESCET cifdatasynth `--state-req-invs=per-edge`.
+                ApplyRequirementStateInvariantsPerEdge(eventCommonFactors, ref p, ref x0);
             }
         }
         else
@@ -715,11 +721,213 @@ internal sealed class CifSynthesisEngine
             lazyReachable);
     }
 
+    private void ApplyRequirementStateInvariantsPerEdge(int[] eventCommonFactors, ref int p, ref int x0)
+    {
+        var reqInvCount = _reqStateInvariants.Count;
+        var exclList = new int[reqInvCount];
+        for (var i = 0; i < reqInvCount; i++)
+            exclList[i] = _compiler.CompileBool(_reqStateInvariants[i].Predicate);
+
+        for (var idx = 0; idx < _edgeOrder.Length; idx++)
+        {
+            var e = _edgeOrder[idx];
+            var commonFactor = eventCommonFactors[e];
+            if (_transitions[e] == BddManager.False)
+            {
+                _bdd.DelRef(commonFactor);
+                eventCommonFactors[e] = BddManager.False;
+                continue;
+            }
+
+            var plantAuts = _plantInvolved[e];
+            var reqAuts = _reqInvolved[e];
+            var totalAuts = plantAuts.Length + reqAuts.Length;
+            if (totalAuts == 0 || commonFactor == BddManager.False)
+            {
+                _bdd.DelRef(_transitions[e]);
+                _transitions[e] = BddManager.False;
+                _bdd.DelRef(commonFactor);
+                eventCommonFactors[e] = BddManager.False;
+                continue;
+            }
+
+            var autChoices = new List<int>[totalAuts];
+            var anyEmpty = false;
+            for (var k = 0; k < totalAuts; k++)
+            {
+                var a = k < plantAuts.Length ? plantAuts[k] : reqAuts[k - plantAuts.Length];
+                var monitored = _isMonitored[a].Contains(e);
+                var choices = BuildAutomatonEventEdgeRelations(
+                    a,
+                    e,
+                    includeMonitorFallback: monitored,
+                    out var rawGuard,
+                    out var rangeViol);
+                _bdd.DelRef(rawGuard);
+                _bdd.DelRef(rangeViol);
+                autChoices[k] = choices;
+                if (choices.Count == 0)
+                {
+                    anyEmpty = true;
+                    break;
+                }
+            }
+
+            var newT = BddManager.False;
+            if (!anyEmpty)
+            {
+                var isControllable = _model.Events[e].IsControllable;
+                EnumerateEdgeCombinationsAndApply(
+                    e,
+                    isControllable,
+                    autChoices,
+                    depth: 0,
+                    partial: commonFactor,
+                    exclList,
+                    ref p,
+                    ref newT);
+            }
+
+            for (var k = 0; k < totalAuts; k++)
+            {
+                var choices = autChoices[k];
+                if (choices == null) continue;
+                for (var j = 0; j < choices.Count; j++)
+                    _bdd.DelRef(choices[j]);
+            }
+
+            _bdd.DelRef(commonFactor);
+            eventCommonFactors[e] = BddManager.False;
+
+            _bdd.DelRef(_transitions[e]);
+            _transitions[e] = newT;
+        }
+
+        for (var i = 0; i < reqInvCount; i++)
+        {
+            ReplaceRef(ref x0, _bdd.And(x0, exclList[i]));
+            _bdd.DelRef(exclList[i]);
+        }
+
+        ReplaceRef(ref x0, _bdd.And(x0, p));
+    }
+
+    private void EnumerateEdgeCombinationsAndApply(
+        int eventIndex,
+        bool isControllable,
+        List<int>[] autChoices,
+        int depth,
+        int partial,
+        int[] exclList,
+        ref int p,
+        ref int newT)
+    {
+        if (depth == autChoices.Length)
+        {
+            var tc = _bdd.AddRef(partial);
+            var ge = _bdd.AddRef(_bdd.Exists(tc, _nextCube[eventIndex]));
+
+            for (var i = 0; i < exclList.Length; i++)
+            {
+                var excl = exclList[i];
+                if (excl == BddManager.True) continue;
+
+                var jPred = PreImage(eventIndex, tc, excl);
+                var lhs = _bdd.AddRef(_bdd.And(ge, excl));
+                var holds = _bdd.Implies(lhs, jPred) == BddManager.True;
+                _bdd.DelRef(lhs);
+
+                if (!holds)
+                {
+                    if (isControllable)
+                    {
+                        ReplaceRef(ref tc, _bdd.And(tc, jPred));
+                        if (tc == BddManager.False)
+                        {
+                            _bdd.DelRef(jPred);
+                            break;
+                        }
+
+                        ReplaceRef(ref ge, _bdd.Exists(tc, _nextCube[eventIndex]));
+                    }
+                    else
+                    {
+                        var gImpJ = _bdd.AddRef(_bdd.Implies(ge, jPred));
+                        ReplaceRef(ref p, _bdd.And(p, gImpJ));
+                        _bdd.DelRef(gImpJ);
+                    }
+                }
+
+                _bdd.DelRef(jPred);
+            }
+
+            _bdd.DelRef(ge);
+
+            if (tc != BddManager.False)
+                ReplaceRef(ref newT, _bdd.Or(newT, tc));
+
+            _bdd.DelRef(tc);
+            return;
+        }
+
+        var choices = autChoices[depth];
+        for (var j = 0; j < choices.Count; j++)
+        {
+            var next = _bdd.AddRef(_bdd.And(partial, choices[j]));
+            if (next == BddManager.False) continue;
+
+            EnumerateEdgeCombinationsAndApply(
+                eventIndex,
+                isControllable,
+                autChoices,
+                depth + 1,
+                next,
+                exclList,
+                ref p,
+                ref newT);
+
+            _bdd.DelRef(next);
+        }
+    }
+
     private void BuildAutomatonEventRelation(
         int autIndex,
         int eventIndex,
         bool includeMonitorFallback,
         out int relation,
+        out int rawGuard,
+        out int rangeViolation)
+    {
+        var edgeRels = BuildAutomatonEventEdgeRelations(
+            autIndex,
+            eventIndex,
+            includeMonitorFallback: false,
+            out rawGuard,
+            out rangeViolation);
+
+        var blockingRel = BalancedOrConsume(edgeRels);
+        if (!includeMonitorFallback || rawGuard == BddManager.True)
+        {
+            relation = blockingRel;
+            return;
+        }
+
+        var fallback = BuildMonitorFallbackRelation(autIndex, eventIndex, rawGuard);
+        if (blockingRel == BddManager.False)
+        {
+            relation = fallback;
+            return;
+        }
+
+        relation = _bdd.AddRef(_bdd.Or(blockingRel, fallback));
+        _bdd.DelRef(blockingRel);
+        _bdd.DelRef(fallback);
+    }
+
+    private List<int> BuildAutomatonEventEdgeRelations(
+        int autIndex,
+        int eventIndex,
+        bool includeMonitorFallback,
         out int rawGuard,
         out int rangeViolation)
     {
@@ -732,13 +940,18 @@ internal sealed class CifSynthesisEngine
         {
             rawGuard = BddManager.False;
             rangeViolation = BddManager.False;
-            relation = includeMonitorFallback
-                ? EncodeAutomatonIdentity(aut, modSet)
-                : BddManager.False;
-            return;
+            var emptyRels = new List<int>(includeMonitorFallback ? 1 : 0);
+            if (includeMonitorFallback)
+            {
+                var identity = EncodeAutomatonIdentity(aut, modSet);
+                if (identity != BddManager.False)
+                    emptyRels.Add(identity);
+            }
+
+            return emptyRels;
         }
 
-        var edgeRels = new List<int>(edges.Count);
+        var edgeRels = new List<int>(edges.Count + (includeMonitorFallback ? 1 : 0));
         var edgeGuards = new List<int>(edges.Count);
         var violAcc = BddManager.False;
         _bdd.AddRef(violAcc);
@@ -811,24 +1024,31 @@ internal sealed class CifSynthesisEngine
         }
 
         rawGuard = BalancedOrConsume(edgeGuards);
-        var blockingRel = BalancedOrConsume(edgeRels);
         rangeViolation = violAcc;
 
-        if (!includeMonitorFallback || rawGuard == BddManager.True)
+        if (includeMonitorFallback && rawGuard != BddManager.True)
         {
-            relation = blockingRel;
-            return;
+            var fallback = BuildMonitorFallbackRelation(autIndex, eventIndex, rawGuard);
+            if (fallback != BddManager.False)
+                edgeRels.Add(fallback);
         }
+
+        return edgeRels;
+    }
+
+    private int BuildMonitorFallbackRelation(int autIndex, int eventIndex, int rawGuard)
+    {
+        var aut = _model.Automata[autIndex];
+        var modSet = _modifiedVarSets[eventIndex];
+        if (rawGuard == BddManager.False)
+            return EncodeAutomatonIdentity(aut, modSet);
 
         var notGuard = _bdd.AddRef(_bdd.Not(rawGuard));
         var identity = EncodeAutomatonIdentity(aut, modSet);
         var fallback = _bdd.AddRef(_bdd.And(notGuard, identity));
         _bdd.DelRef(notGuard);
         _bdd.DelRef(identity);
-
-        relation = _bdd.AddRef(_bdd.Or(blockingRel, fallback));
-        _bdd.DelRef(blockingRel);
-        _bdd.DelRef(fallback);
+        return fallback;
     }
 
     private int EncodeAutomatonIdentity(CifAutomaton aut, HashSet<int> modSet)

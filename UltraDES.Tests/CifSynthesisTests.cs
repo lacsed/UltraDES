@@ -315,12 +315,12 @@ requirement R: monitor M1.u_e; location a: initial; marked; edge M1.u_e goto b; 
 
     // ESCET v0.9 cifdatasynth references (Colab run, -m debug, DCSH, model orders): all-ctrl-beh (default) is our Naive,
     // per-edge is our Efficient. Reachable states are the same under both modes (and under both ComputeReachableStates values).
-    // For cmt_v1 ESCET per-edge reports 11,222 states in N against our 11,166 (unreachable states only; see KNOWN_BUGS), so that
-    // case is not asserted against ESCET.
+    // Efficient applies the requirement state invariants per edge combination, as ESCET does (cmt_v1: 11,222 states in N).
     [Theory]
     [InlineData("cat_mouse_tower/cat_mouse_tower_v2_n3_k1.cif", StateExclusionApplication.Naive, 523456L, 303488L)]
     [InlineData("cat_mouse_tower/cat_mouse_tower_v2_n3_k1.cif", StateExclusionApplication.Efficient, 2324480L, 303488L)]
     [InlineData("cat_mouse_tower/cat_mouse_tower_v1_n3_k2.cif", StateExclusionApplication.Naive, 9373L, 8612L)]
+    [InlineData("cat_mouse_tower/cat_mouse_tower_v1_n3_k2.cif", StateExclusionApplication.Efficient, 11222L, 8612L)]
     public void CatAndMouseTower_MatchesEscetControlledBehaviour(string file, StateExclusionApplication ex, long controlled, long reachable)
     {
         var model = CifImporter.FromFile(CifImporterTests.ModelPath(file));
