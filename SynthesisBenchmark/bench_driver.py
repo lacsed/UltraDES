@@ -26,7 +26,7 @@ def run(fam, n, method, budget="30"):
         else:
             err = (p.stderr or p.stdout).strip().splitlines()
             rec["status"] = "oom" if any("OutOfMemory" in l or "Out of memory" in l for l in err) else "error"
-            rec["error"] = " | ".join(err[-3:])[:400]
+            rec["error"] = " | ".join(err[:2] + ["..."] + err[-2:] if len(err) > 4 else err)[:600]  # exception type + innermost frames
     except subprocess.TimeoutExpired:
         rec["status"] = "timeout"
     rec["wall_s"] = round(time.time() - t0, 2)

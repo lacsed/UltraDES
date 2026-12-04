@@ -19,9 +19,9 @@ for (fam, n), g in df.groupby(["family", "n"]):
         if x.status != "ok":
             r[f"{m}_status"] = x.status; continue
         if m == "verify":
-            r["equal"] = bool(x.equal); r["conjunction_states"] = int(x.conjunction_states)
+            r["equal"] = bool(x["equal"]); r["conjunction_states"] = int(x.conjunction_states)
             continue
-        r[f"{m}_ms"] = x.median_ms; r[f"{m}_peak_mb"] = round(x.peak_mb, 1); r[f"{m}_empty"] = bool(x.empty)
+        r[f"{m}_ms"] = x.median_ms; r[f"{m}_peak_mb"] = round(x.peak_mb, 1); r[f"{m}_empty"] = bool(x["empty"])
         r[f"{m}_sup_states"] = int(x.supervisor_states)
         if m == "csynth":
             for k in ("initial_modules", "final_modules", "merges", "conflict_checks", "largest_supervisor_states", "largest_conflict_check_states"):
