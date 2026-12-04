@@ -51,6 +51,8 @@ var supervisors = DeterministicFiniteAutomaton.CompositionalModularSupervisor(pl
 
 Why it is exact: the closure of the local plants under uncontrollable events makes the projection of the monolithic supremal language controllable for every local plant (so nothing maximal is lost), and nonconflicting local supervisors compose to a nonblocking controllable sublanguage of the specification (de Queiroz & Cury 2000). It pays off for loosely coupled systems (transfer lines, systems with fixed resource ordering), where no merge is needed; with cyclic conflicts (e.g. dining philosophers with deadlock) the conflicting modules are merged and the cost approaches the monolithic synthesis. The abstraction-based compositional synthesis of Flordal, Malik & Åkesson (supervision equivalence, halfway synthesis) and Mohajerani, Malik & Fabian (synthesis abstractions) is not implemented; here the compositional abstractions are used in the conflict checks.
 
+For large state spaces see [Symbolic (BDD) synthesis](Symbolic-synthesis.md): `SymbolicMonolithicSupervisor` and `CompositionalModularSymbolicSupervisor` compute the same supervisors with BDDs.
+
 ## Controllability and disabled events
 
 ```csharp
