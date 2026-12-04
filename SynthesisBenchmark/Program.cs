@@ -4,10 +4,11 @@ using UltraDES;
 using DFA = UltraDES.DeterministicFiniteAutomaton;
 
 // Benchmark of DFA.CompositionalModularSupervisor vs DFA.MonolithicSupervisor.
-// Usage: SynthesisBenchmark <family> <n> <mono|csynth|verify> [budgetSeconds]
+// Usage: SynthesisBenchmark <family> <n> <mono|csynth|verify|diag> [budgetSeconds]
 //   mono / csynth : timing (warm-up + up to 7 repetitions within the budget), sizes, peak RSS; one JSON line.
 //   verify        : runs both once and checks that the conjunction of the modular supervisors has the same
 //                   generated and marked languages as the monolithic supervisor (BFS over pairs of states).
+//   diag          : cluster family only; times and measures each phase (local syntheses, conflict checks, merge).
 
 var family = args[0];
 var n = int.Parse(args[1], CultureInfo.InvariantCulture);
@@ -30,6 +31,28 @@ var baseInfo = new Dictionary<string, object>
     ["family"] = family, ["n"] = n, ["method"] = method, ["plants"] = p0.Count, ["specs"] = s0.Count,
     ["component_states"] = p0.Concat(s0).Sum(g => g.States.Count())
 };
+
+if (method == "diag")
+{
+    // Phase-by-phase replay of the cluster-tool run (public API only): local syntheses, conflict checks, merge.
+    var (pl, sp) = Build();
+    var sw = Stopwatch.StartNew();
+    var robot = pl[0];
+    var locals = sp.Select((s, i) => DFA.MonolithicSupervisor(new[] { robot, pl[i + 1] }, new[] { s })).ToList();
+    Console.Error.WriteLine($"local: {sw.Elapsed.TotalMilliseconds:F0} ms sizes={string.Join(",", locals.Select(l => l.Size))} peak={PeakMb():F0} MB gc={GC.GetTotalMemory(false) >> 20} MB");
+    sw.Restart();
+    var conf = DFA.IsConflictingCompositional(locals, out var largest);
+    Console.Error.WriteLine($"check(all): {conf} {sw.Elapsed.TotalMilliseconds:F0} ms largest={largest} peak={PeakMb():F0} MB gc={GC.GetTotalMemory(false) >> 20} MB");
+    sw.Restart();
+    var c1 = DFA.IsConflictingCompositional(locals.Skip(1), out var largest1);
+    Console.Error.WriteLine($"check(n-1): {c1} {sw.Elapsed.TotalMilliseconds:F0} ms largest={largest1} peak={PeakMb():F0} MB gc={GC.GetTotalMemory(false) >> 20} MB");
+    sw.Restart();
+    var merged = DFA.MonolithicSupervisor(pl, sp);
+    Console.Error.WriteLine($"merge(mono): {sw.Elapsed.TotalMilliseconds:F0} ms size={merged.Size} peak={PeakMb():F0} MB gc={GC.GetTotalMemory(false) >> 20} MB");
+    GC.Collect();
+    Console.Error.WriteLine($"after GC: gc={GC.GetTotalMemory(true) >> 20} MB");
+    return;
+}
 
 if (method == "verify")
 {
