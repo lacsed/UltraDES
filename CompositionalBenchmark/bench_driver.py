@@ -33,9 +33,11 @@ for fam, ns in families.items():
                 if p.returncode == 0 and p.stdout.strip():
                     rec = json.loads(p.stdout.strip().splitlines()[-1])
                     rec["status"] = "ok"
+                    if rec.get("capped"):
+                        dead.add(method)  # the product counter hit its cap; larger n would only cap again
                 else:
                     err = (p.stderr or p.stdout).strip().splitlines()
-                    rec["status"] = "oom" if any("OutOfMemory" in l for l in err) else "error"
+                    rec["status"] = "oom" if any("OutOfMemory" in l or "Out of memory" in l for l in err) else "error"
                     rec["error"] = " | ".join(err[-3:])[:400]
                     dead.add(method)
             except subprocess.TimeoutExpired:
