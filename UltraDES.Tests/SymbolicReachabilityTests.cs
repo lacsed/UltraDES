@@ -45,6 +45,14 @@ public class SymbolicReachabilityTests
         Assert.Equal(SymbolicReachabilityAlgorithm.Chaining, new SymbolicSynthesisOptions().ReachabilityAlgorithm);
     }
 
+    [Fact]
+    public void DefaultOrders_AreDcshAndModel()
+    {
+        var o = new SymbolicSynthesisOptions();
+        Assert.Equal(SymbolicVariableOrder.Dcsh, o.VariableOrder);
+        Assert.Equal(SymbolicEdgeOrder.Model, o.EdgeOrder);
+    }
+
     [Theory]
     [InlineData(3)]
     [InlineData(6)]

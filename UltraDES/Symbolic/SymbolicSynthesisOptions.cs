@@ -181,9 +181,11 @@ public sealed class SymbolicSynthesisOptions
 
     /// <summary>
     /// Gets or sets the edge traversal order for symbolic reachability. Defaults to
-    /// <see cref="SymbolicEdgeOrder.ReverseModel"/>.
+    /// <see cref="SymbolicEdgeOrder.Model"/>, which combined with <see cref="SymbolicVariableOrder.Dcsh"/> had the
+    /// lowest geometric-mean slowdown in the ordering study of the symbolic benchmark (1.27 versus 3.88 for
+    /// <see cref="SymbolicEdgeOrder.ReverseModel"/>).
     /// </summary>
-    public SymbolicEdgeOrder EdgeOrder { get; set; } = SymbolicEdgeOrder.ReverseModel;
+    public SymbolicEdgeOrder EdgeOrder { get; set; } = SymbolicEdgeOrder.Model;
 
     /// <summary>
     /// Gets or sets the reachability fixpoint algorithm used during synthesis and symbolic conflict checking.

@@ -70,7 +70,7 @@ With `NonBlocking = false` only controllability is enforced.
 | Option | Default | Meaning |
 |---|---|---|
 | `VariableOrder` | `Dcsh` | `Natural`, `ReverseNatural`, `WeightedCuthillMcKee`, `Sloan` (and reverses), or `Dcsh` = the one of WCM, Sloan and their reverses with the smallest Weighted Event Span |
-| `EdgeOrder` | `ReverseModel` | order in which the event relations are applied: `Model`, `ReverseModel`, `Sorted`, `ReverseSorted`, `Random` (`RandomSeed`) |
+| `EdgeOrder` | `Model` | order in which the event relations are applied: `Model`, `ReverseModel`, `Sorted`, `ReverseSorted`, `Random` (`RandomSeed`) |
 | `ReachabilityAlgorithm` | `Chaining` | `Chaining`, `Saturation` or `Legacy` (see above) |
 | `NonBlocking` | `true` | enforce nonblocking |
 | `StateExclusions` / `StateExclusionApplication` | empty / `Efficient` | forbidden state combinations, applied by Algorithm 6 or naively |
