@@ -54,7 +54,7 @@ def main():
         if eligible is not None and name not in eligible: continue
         if mode == "main":
             jobs.append((name, f, ["Dcsh", "Model", "Chaining", "Efficient", "20"]))
-            if name in SMALL: jobs.append((name, f, ["verify"]))
+            if name in SMALL and not os.environ.get("CIF_SKIP_VERIFY"): jobs.append((name, f, ["verify"]))
         elif mode == "options":
             for ra in ["Chaining", "Saturation", "Legacy"]:
                 for ex in ["Efficient", "Naive"]:
