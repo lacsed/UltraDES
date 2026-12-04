@@ -1,0 +1,57 @@
+//////////////////////////////////////////////////////////////////////////////
+// Copyright (c) 2018, 2023 Contributors to the Eclipse Foundation
+//
+// See the NOTICE file(s) distributed with this work for additional
+// information regarding copyright ownership.
+//
+// This program and the accompanying materials are made available
+// under the terms of the MIT License which is available at
+// https://opensource.org/licenses/MIT
+//
+// SPDX-License-Identifier: MIT
+//////////////////////////////////////////////////////////////////////////////
+
+plant def TwoStateSensor(alg bool InitialOn):
+  uncontrollable u_on, u_off;
+  location On:
+    initial InitialOn;
+    marked  InitialOn;
+    edge u_off goto Off;
+  location Off:
+    initial not InitialOn;
+    marked  not InitialOn;
+    edge u_on  goto On;
+end
+
+plant def TwoStateActuator(alg bool InitialOn):
+  controllable c_on, c_off;
+  location On:
+    initial InitialOn;
+    marked  InitialOn;
+    edge c_off goto Off;
+  location Off:
+    initial not InitialOn;
+    marked  not InitialOn;
+    edge c_on  goto On;
+end
+
+plant def TwoStateActuator2(alg bool InitialOn):
+  controllable c_on, c_off;
+  location On:
+    initial InitialOn;
+    marked;
+    edge c_off goto Off;
+  location Off:
+    initial not InitialOn;
+    marked;
+    edge c_on  goto On;
+end
+
+plant def Button():
+  uncontrollable u_push, u_release;
+  location Released:
+    initial; marked;
+    edge u_push goto Pushed;
+  location Pushed:
+    edge u_release goto Released;
+end
