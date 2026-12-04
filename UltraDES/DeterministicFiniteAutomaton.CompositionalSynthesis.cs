@@ -257,16 +257,17 @@ public sealed partial class DeterministicFiniteAutomaton
     /// <remarks>
     /// See
     /// <see cref="CompositionalModularSymbolicSupervisor(IEnumerable{DFA}, IEnumerable{DFA}, SymbolicSynthesisOptions, out CompositionalSynthesisStatistics)"/>
-    /// for details. State exclusions (<see cref="SymbolicSynthesisOptions.StateExclusions"/>) are not
-    /// supported in the modular variant.
+    /// for details, including how <see cref="SymbolicSynthesisOptions.StateExclusions"/> are converted
+    /// into equivalent specification automata.
     /// </remarks>
     /// <param name="plants">The plant automata (their synchronous composition is the plant <c>G</c>).</param>
     /// <param name="specifications">The specification automata.</param>
     /// <param name="options">
     /// Optional symbolic synthesis configuration applied to every module synthesis and symbolic conflict
-    /// check. When <c>null</c>, default <see cref="SymbolicSynthesisOptions"/> are used.
-    /// <see cref="SymbolicSynthesisOptions.StateExclusions"/> must be empty or <c>null</c> (not supported
-    /// in the modular variant).
+    /// check. When <c>null</c>, default <see cref="SymbolicSynthesisOptions"/> are used. Any
+    /// <see cref="SymbolicSynthesisOptions.StateExclusions"/> are enforced with the same semantics as
+    /// <see cref="SymbolicMonolithicSupervisor(IEnumerable{DFA}, IEnumerable{DFA}, SymbolicSynthesisOptions)"/>
+    /// without mutating <paramref name="options"/>.
     /// </param>
     /// <returns>
     /// The final modular <see cref="SymbolicSupervisor"/> instances in deterministic order. If the supremal
@@ -274,12 +275,14 @@ public sealed partial class DeterministicFiniteAutomaton
     /// </returns>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="plants"/> or <paramref name="specifications"/> is <c>null</c> or contains a
+    /// <c>null</c> element, or <see cref="SymbolicSynthesisOptions.StateExclusions"/> contains a
     /// <c>null</c> element.
     /// </exception>
     /// <exception cref="InvalidOperationException"><paramref name="plants"/> contains no elements.</exception>
     /// <exception cref="ArgumentException">
-    /// A specification shares no event with any plant, or <paramref name="options"/> specifies non-empty
-    /// <see cref="SymbolicSynthesisOptions.StateExclusions"/>.
+    /// A specification shares no event with any plant, or a state exclusion references an automaton not
+    /// present in <paramref name="plants"/> or <paramref name="specifications"/>, or a state not belonging
+    /// to that automaton.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// An option value in <paramref name="options"/> is out of range.
@@ -307,8 +310,17 @@ public sealed partial class DeterministicFiniteAutomaton
     /// any module.
     /// </para>
     /// <para>
-    /// <see cref="SymbolicSynthesisOptions.StateExclusions"/> is not supported in the modular variant and
-    /// causes an <see cref="ArgumentException"/> to be thrown when non-empty.
+    /// State exclusions (<see cref="SymbolicSynthesisOptions.StateExclusions"/>) are supported with the
+    /// exact same semantics as
+    /// <see cref="SymbolicMonolithicSupervisor(IEnumerable{DFA}, IEnumerable{DFA}, SymbolicSynthesisOptions)"/>.
+    /// Each exclusion is validated against <paramref name="plants"/> and <paramref name="specifications"/>.
+    /// If any exclusion forbids the initial state combination, a single empty supervisor is returned
+    /// immediately. Otherwise, each realizable exclusion is converted into an all-marked specification
+    /// automaton equal to the reachable synchronous product of the distinct automata listed in the
+    /// exclusion with the forbidden combination omitted (preserving the union of their alphabets), appended
+    /// to the specifications, and synthesized modularly with a copy of <paramref name="options"/> whose
+    /// <see cref="SymbolicSynthesisOptions.StateExclusions"/> list is empty (without mutating
+    /// <paramref name="options"/>).
     /// </para>
     /// <para>
     /// In <paramref name="statistics"/>, <see cref="CompositionalSynthesisStatistics.LargestSupervisorStates"/>
@@ -322,9 +334,9 @@ public sealed partial class DeterministicFiniteAutomaton
     /// <param name="specifications">The specification automata.</param>
     /// <param name="options">
     /// Optional symbolic synthesis configuration applied to every module synthesis and symbolic conflict
-    /// check. When <c>null</c>, default <see cref="SymbolicSynthesisOptions"/> are used.
-    /// <see cref="SymbolicSynthesisOptions.StateExclusions"/> must be empty or <c>null</c> (not supported
-    /// in the modular variant).
+    /// check. When <c>null</c>, default <see cref="SymbolicSynthesisOptions"/> are used. Any
+    /// <see cref="SymbolicSynthesisOptions.StateExclusions"/> are converted into equivalent specification
+    /// automata without mutating <paramref name="options"/>.
     /// </param>
     /// <param name="statistics">Receives statistics about the run (modules, merges, conflict checks, sizes).</param>
     /// <returns>
@@ -333,12 +345,14 @@ public sealed partial class DeterministicFiniteAutomaton
     /// </returns>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="plants"/> or <paramref name="specifications"/> is <c>null</c> or contains a
+    /// <c>null</c> element, or <see cref="SymbolicSynthesisOptions.StateExclusions"/> contains a
     /// <c>null</c> element.
     /// </exception>
     /// <exception cref="InvalidOperationException"><paramref name="plants"/> contains no elements.</exception>
     /// <exception cref="ArgumentException">
-    /// A specification shares no event with any plant, or <paramref name="options"/> specifies non-empty
-    /// <see cref="SymbolicSynthesisOptions.StateExclusions"/>.
+    /// A specification shares no event with any plant, or a state exclusion references an automaton not
+    /// present in <paramref name="plants"/> or <paramref name="specifications"/>, or a state not belonging
+    /// to that automaton.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// An option value in <paramref name="options"/> is out of range.
@@ -352,14 +366,40 @@ public sealed partial class DeterministicFiniteAutomaton
         var (plantArray, specificationArray, plantAlphabets) = ValidateCompositionalSynthesisInputs(plants, specifications);
 
         var effectiveOptions = options ?? new SymbolicSynthesisOptions();
+        var effectiveSpecifications = specificationArray;
         if (effectiveOptions.StateExclusions != null && effectiveOptions.StateExclusions.Count > 0)
         {
-            throw new ArgumentException(
-                "StateExclusions are not supported in CompositionalModularSymbolicSupervisor.",
-                nameof(options));
+            var (forbidsInitial, exclusionSpecifications) = ResolveCompositionalStateExclusions(
+                plantArray,
+                specificationArray,
+                effectiveOptions);
+
+            if (forbidsInitial)
+            {
+                var emptySupervisor = SymbolicMonolithicSupervisor(plantArray, specificationArray, effectiveOptions);
+                statistics = new CompositionalSynthesisStatistics(
+                    initialModules: 1,
+                    finalModules: 1,
+                    merges: 0,
+                    conflictChecks: 0,
+                    largestSupervisorStates: 0,
+                    totalSupervisorStates: 0,
+                    largestConflictCheckStates: 0);
+                return new List<SymbolicSupervisor> { emptySupervisor };
+            }
+
+            if (exclusionSpecifications.Count > 0)
+            {
+                effectiveSpecifications = new DFA[specificationArray.Length + exclusionSpecifications.Count];
+                Array.Copy(specificationArray, 0, effectiveSpecifications, 0, specificationArray.Length);
+                for (var i = 0; i < exclusionSpecifications.Count; i++)
+                    effectiveSpecifications[specificationArray.Length + i] = exclusionSpecifications[i];
+            }
+
+            effectiveOptions = CloneSymbolicSynthesisOptionsWithoutExclusions(effectiveOptions);
         }
 
-        var initialModules = BuildCompositionalInitialModules<SymbolicSupervisor>(plantArray, specificationArray, plantAlphabets);
+        var initialModules = BuildCompositionalInitialModules<SymbolicSupervisor>(plantArray, effectiveSpecifications, plantAlphabets);
         SymbolicSharedContext sharedContext = null;
         if (effectiveOptions.ShareBddManagerAcrossModules)
         {
@@ -676,4 +716,357 @@ public sealed partial class DeterministicFiniteAutomaton
 
     private static int SaturateToInt32(BigInteger value) =>
         value >= int.MaxValue ? int.MaxValue : (int)value;
+
+    private sealed class ExclusionAutomatonData
+    {
+        public readonly Dictionary<AbstractState, int> StateToCode;
+        public readonly AbstractEvent[] Alphabet;
+        public readonly Dictionary<AbstractEvent, Dictionary<int, int>> Transitions;
+
+        public ExclusionAutomatonData(
+            Dictionary<AbstractState, int> stateToCode,
+            AbstractEvent[] alphabet,
+            Dictionary<AbstractEvent, Dictionary<int, int>> transitions)
+        {
+            StateToCode = stateToCode;
+            Alphabet = alphabet;
+            Transitions = transitions;
+        }
+    }
+
+    private sealed class StateTupleEqualityComparer : IEqualityComparer<int[]>
+    {
+        public static readonly StateTupleEqualityComparer Instance = new StateTupleEqualityComparer();
+
+        public bool Equals(int[] x, int[] y)
+        {
+            if (ReferenceEquals(x, y)) return true;
+            if (x == null || y == null || x.Length != y.Length) return false;
+            for (var i = 0; i < x.Length; i++)
+                if (x[i] != y[i]) return false;
+            return true;
+        }
+
+        public int GetHashCode(int[] obj)
+        {
+            unchecked
+            {
+                var hash = 17;
+                for (var i = 0; i < obj.Length; i++)
+                    hash = hash * 31 + obj[i];
+                return hash;
+            }
+        }
+    }
+
+    private static (bool ForbidsInitial, List<DFA> ExclusionSpecifications) ResolveCompositionalStateExclusions(
+        DFA[] plantArray,
+        DFA[] specificationArray,
+        SymbolicSynthesisOptions options)
+    {
+        if (options.StateExclusionApplication != StateExclusionApplication.Efficient &&
+            options.StateExclusionApplication != StateExclusionApplication.Naive)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(options),
+                options.StateExclusionApplication,
+                "Unsupported state exclusion application mode.");
+        }
+
+        if (options.ReachabilityAlgorithm != SymbolicReachabilityAlgorithm.Legacy &&
+            options.ReachabilityAlgorithm != SymbolicReachabilityAlgorithm.Chaining &&
+            options.ReachabilityAlgorithm != SymbolicReachabilityAlgorithm.Saturation)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(options),
+                options.ReachabilityAlgorithm,
+                "Unsupported reachability algorithm.");
+        }
+
+        var allAutomata = new DFA[plantArray.Length + specificationArray.Length];
+        Array.Copy(plantArray, 0, allAutomata, 0, plantArray.Length);
+        Array.Copy(specificationArray, 0, allAutomata, plantArray.Length, specificationArray.Length);
+
+        var extracted = new ExclusionAutomatonData[allAutomata.Length];
+
+        ExclusionAutomatonData GetData(int autIndex) =>
+            extracted[autIndex] ??= ExtractExclusionAutomatonData(allAutomata[autIndex]);
+
+        var resolvedExclusions = new List<(int[] AutomatonIndices, int[] ForbiddenCodes)>();
+        var forbidsInitial = false;
+        var exclusions = options.StateExclusions;
+
+        for (var i = 0; i < exclusions.Count; i++)
+        {
+            var exclusion = exclusions[i];
+            if (exclusion == null)
+                throw new ArgumentNullException(nameof(options), "StateExclusions cannot contain null elements.");
+
+            var combo = exclusion.ForbiddenCombination;
+            var autIndices = new List<int>(combo.Count);
+            var forbiddenCodes = new List<int>(combo.Count);
+            var seenAutomata = new Dictionary<int, int>(combo.Count);
+            var impossible = false;
+
+            for (var j = 0; j < combo.Count; j++)
+            {
+                var (aut, state) = combo[j];
+                var autIndex = FindAutomatonByReference(allAutomata, aut);
+                if (autIndex < 0)
+                    throw new ArgumentException(
+                        $"Automaton '{aut.Name}' in state exclusion is not among the synthesis plants or specifications.",
+                        nameof(options));
+
+                var data = GetData(autIndex);
+                if (!data.StateToCode.TryGetValue(state, out var stateCode))
+                    throw new ArgumentException(
+                        $"State '{state}' in state exclusion does not belong to automaton '{aut.Name}'.",
+                        nameof(options));
+
+                if (seenAutomata.TryGetValue(autIndex, out var existingCode))
+                {
+                    if (existingCode != stateCode)
+                        impossible = true;
+                }
+                else
+                {
+                    seenAutomata[autIndex] = stateCode;
+                    autIndices.Add(autIndex);
+                    forbiddenCodes.Add(stateCode);
+                }
+            }
+
+            if (impossible)
+                continue;
+
+            var allInitial = true;
+            for (var j = 0; j < forbiddenCodes.Count; j++)
+            {
+                if (forbiddenCodes[j] != 0)
+                {
+                    allInitial = false;
+                    break;
+                }
+            }
+
+            if (allInitial)
+            {
+                forbidsInitial = true;
+                continue;
+            }
+
+            resolvedExclusions.Add((autIndices.ToArray(), forbiddenCodes.ToArray()));
+        }
+
+        if (forbidsInitial)
+            return (true, new List<DFA>());
+
+        var exclusionSpecifications = new List<DFA>(resolvedExclusions.Count);
+        for (var k = 0; k < resolvedExclusions.Count; k++)
+        {
+            var (autIndices, forbiddenCodes) = resolvedExclusions[k];
+            var components = new ExclusionAutomatonData[autIndices.Length];
+            for (var r = 0; r < autIndices.Length; r++)
+                components[r] = extracted[autIndices[r]];
+
+            var spec = BuildExclusionSpecification(components, forbiddenCodes, exclusionSpecifications.Count);
+            if (spec != null)
+                exclusionSpecifications.Add(spec);
+        }
+
+        return (false, exclusionSpecifications);
+    }
+
+    private static int FindAutomatonByReference(DFA[] automata, DFA target)
+    {
+        for (var i = 0; i < automata.Length; i++)
+            if (ReferenceEquals(automata[i], target)) return i;
+        return -1;
+    }
+
+    private static ExclusionAutomatonData ExtractExclusionAutomatonData(DFA automaton)
+    {
+        var stateToCode = new Dictionary<AbstractState, int>();
+        var init = automaton.InitialState;
+        if (init != null)
+        {
+            stateToCode[init] = 0;
+            var nextCode = 1;
+            foreach (var s in automaton.States)
+            {
+                if (!stateToCode.ContainsKey(s))
+                    stateToCode[s] = nextCode++;
+            }
+        }
+
+        var alphabetSet = new HashSet<AbstractEvent>();
+        var alphabetList = new List<AbstractEvent>();
+        foreach (var ev in automaton.Events)
+        {
+            if (alphabetSet.Add(ev))
+                alphabetList.Add(ev);
+        }
+
+        var transitions = new Dictionary<AbstractEvent, Dictionary<int, int>>();
+        foreach (var t in automaton.Transitions)
+        {
+            if (alphabetSet.Add(t.Trigger))
+                alphabetList.Add(t.Trigger);
+
+            if (stateToCode.TryGetValue(t.Origin, out var origCode) &&
+                stateToCode.TryGetValue(t.Destination, out var destCode))
+            {
+                if (!transitions.TryGetValue(t.Trigger, out var evTrans))
+                {
+                    evTrans = new Dictionary<int, int>();
+                    transitions[t.Trigger] = evTrans;
+                }
+
+                evTrans[origCode] = destCode;
+            }
+        }
+
+        return new ExclusionAutomatonData(stateToCode, alphabetList.ToArray(), transitions);
+    }
+
+    private static DFA BuildExclusionSpecification(
+        ExclusionAutomatonData[] components,
+        int[] forbiddenCodes,
+        int exclusionIndex)
+    {
+        var componentCount = components.Length;
+        var eventList = new List<AbstractEvent>();
+        var eventToIndex = new Dictionary<AbstractEvent, int>();
+        var eventComponentLists = new List<List<int>>();
+
+        for (var r = 0; r < componentCount; r++)
+        {
+            var alpha = components[r].Alphabet;
+            for (var i = 0; i < alpha.Length; i++)
+            {
+                var ev = alpha[i];
+                if (!eventToIndex.TryGetValue(ev, out var evIdx))
+                {
+                    evIdx = eventList.Count;
+                    eventList.Add(ev);
+                    eventToIndex[ev] = evIdx;
+                    eventComponentLists.Add(new List<int>());
+                }
+
+                eventComponentLists[evIdx].Add(r);
+            }
+        }
+
+        var eventCount = eventList.Count;
+        if (eventCount == 0)
+            return null;
+
+        var eventComponents = new int[eventCount][];
+        var eventTransitions = new Dictionary<int, int>[eventCount][];
+        var eventAlwaysDisabled = new bool[eventCount];
+
+        for (var e = 0; e < eventCount; e++)
+        {
+            var involved = eventComponentLists[e].ToArray();
+            eventComponents[e] = involved;
+            var transArr = new Dictionary<int, int>[involved.Length];
+            for (var i = 0; i < involved.Length; i++)
+            {
+                if (!components[involved[i]].Transitions.TryGetValue(eventList[e], out var trans) || trans.Count == 0)
+                {
+                    eventAlwaysDisabled[e] = true;
+                    break;
+                }
+
+                transArr[i] = trans;
+            }
+
+            eventTransitions[e] = transArr;
+        }
+
+        var initCodes = new int[componentCount];
+        var initState = new State("s0", Marking.Marked);
+
+        var visited = new Dictionary<int[], State>(StateTupleEqualityComparer.Instance)
+        {
+            [initCodes] = initState
+        };
+
+        var queue = new Queue<(int[] Codes, State State)>();
+        queue.Enqueue((initCodes, initState));
+
+        var transitions = new List<Transition>();
+        var nextStateId = 1;
+
+        while (queue.Count > 0)
+        {
+            var (currentCodes, currentState) = queue.Dequeue();
+
+            for (var e = 0; e < eventCount; e++)
+            {
+                if (eventAlwaysDisabled[e]) continue;
+
+                var involved = eventComponents[e];
+                var transArr = eventTransitions[e];
+
+                var enabled = true;
+                for (var i = 0; i < involved.Length; i++)
+                {
+                    if (!transArr[i].ContainsKey(currentCodes[involved[i]]))
+                    {
+                        enabled = false;
+                        break;
+                    }
+                }
+
+                if (!enabled) continue;
+
+                var nextCodes = (int[])currentCodes.Clone();
+                for (var i = 0; i < involved.Length; i++)
+                {
+                    var r = involved[i];
+                    nextCodes[r] = transArr[i][currentCodes[r]];
+                }
+
+                if (StateCodesEqual(nextCodes, forbiddenCodes))
+                    continue;
+
+                if (!visited.TryGetValue(nextCodes, out var nextState))
+                {
+                    nextState = new State($"s{nextStateId++}", Marking.Marked);
+                    visited[nextCodes] = nextState;
+                    queue.Enqueue((nextCodes, nextState));
+                }
+
+                transitions.Add(new Transition(currentState, eventList[e], nextState));
+            }
+        }
+
+        return new DFA(transitions, initState, $"Exclusion{exclusionIndex}", eventList);
+    }
+
+    private static bool StateCodesEqual(int[] left, int[] right)
+    {
+        for (var i = 0; i < left.Length; i++)
+            if (left[i] != right[i]) return false;
+        return true;
+    }
+
+    private static SymbolicSynthesisOptions CloneSymbolicSynthesisOptionsWithoutExclusions(
+        SymbolicSynthesisOptions source) =>
+        new SymbolicSynthesisOptions
+        {
+            VariableOrder = source.VariableOrder,
+            EdgeOrder = source.EdgeOrder,
+            ReachabilityAlgorithm = source.ReachabilityAlgorithm,
+            NonBlocking = source.NonBlocking,
+            RandomSeed = source.RandomSeed,
+            StateExclusions = new List<SymbolicStateExclusion>(),
+            StateExclusionApplication = source.StateExclusionApplication,
+            ExactPeakTracking = source.ExactPeakTracking,
+            InitialNodeCapacity = source.InitialNodeCapacity,
+            CacheSize = source.CacheSize,
+            MaxCacheSize = source.MaxCacheSize,
+            ShareBddManagerAcrossModules = source.ShareBddManagerAcrossModules
+        };
 }

@@ -274,7 +274,7 @@ public class SymbolicSynthesisTests
     // ------------------------------------------------------------ state-exclusion requirements
 
     /// <summary>Explicit specification equivalent to forbidding (a in qa and b in qb): product of a and b without that pair.</summary>
-    private static DFA ExclusionAsSpecification(DFA a, DFA b, AbstractState qa, AbstractState qb)
+    internal static DFA ExclusionAsSpecification(DFA a, DFA b, AbstractState qa, AbstractState qb)
     {
         var ma = a.Transitions.GroupBy(t => t.Origin).ToDictionary(g => g.Key, g => g.ToDictionary(t => t.Trigger, t => t.Destination));
         var mb = b.Transitions.GroupBy(t => t.Origin).ToDictionary(g => g.Key, g => g.ToDictionary(t => t.Trigger, t => t.Destination));

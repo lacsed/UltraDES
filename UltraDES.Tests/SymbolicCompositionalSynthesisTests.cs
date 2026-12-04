@@ -129,12 +129,81 @@ public class SymbolicCompositionalSynthesisTests
         Assert.False(SymbolicSupervisor.IsConflicting(new[] { s1 }));
     }
 
+    // ------------------------------------------------------------ state exclusions in the modular variant
+
+    private static void AssertModularExclusionEqualsMonolithic(List<DFA> p, List<DFA> s, DFA a, AbstractState qa, DFA b, AbstractState qb)
+    {
+        var options = new SymbolicSynthesisOptions();
+        if (qa == a.InitialState && qb == b.InitialState)
+        {
+            // the initial combination itself is forbidden: nothing is allowed
+            options.StateExclusions.Add(new SymbolicStateExclusion((a, qa), (b, qb)));
+            var empty = DFA.CompositionalModularSymbolicSupervisor(p, s, options);
+            Assert.True(empty.Count == 1 && empty[0].IsEmpty);
+            return;
+        }
+        var mono = DFA.MonolithicSupervisor(p, s.Append(SymbolicSynthesisTests.ExclusionAsSpecification(a, b, qa, qb)).ToList());
+        options.StateExclusions.Add(new SymbolicStateExclusion((a, qa), (b, qb)));
+        var mods = DFA.CompositionalModularSymbolicSupervisor(p, s, options, out var st);
+        Assert.Single(options.StateExclusions); // the caller's options are not changed
+        Assert.Equal(mods.Count, st.FinalModules);
+        var monoEmpty = IsEmptyDfa(mono);
+        Assert.Equal(monoEmpty, mods.Count == 1 && mods[0].IsEmpty);
+        if (monoEmpty) return;
+        var dfas = mods.Select(m => m.ToDeterministicFiniteAutomaton()).ToList();
+        var conj = dfas.Count == 1 ? dfas[0] : DFA.ParallelComposition(dfas);
+        Assert.True(AreLanguageEquivalent(mono, conj), "closed loop differs from MonolithicSupervisor with the exclusion as a specification");
+        var single = DFA.SymbolicMonolithicSupervisor(p, s, options);
+        Assert.Equal(single.ReachableStateCount, (System.Numerics.BigInteger)mono.States.Count());
+    }
+
     [Fact]
-    public void StateExclusions_AreRejected_InTheModularVariant()
+    public void StateExclusion_TwoMachinesOfATransferLine_NotWorkingTogether()
+    {
+        var (p, s) = CompositionalSynthesisTests.TransferLine(4, 1);
+        var w0 = p[0].States.First(q => q != p[0].InitialState);
+        var w2 = p[2].States.First(q => q != p[2].InitialState);
+        AssertModularExclusionEqualsMonolithic(p, s, p[0], w0, p[2], w2);
+    }
+
+    public static IEnumerable<object[]> ExclusionSeeds() => Enumerable.Range(0, 60).Select(i => new object[] { 20261800 + 7 * i });
+
+    [Theory, MemberData(nameof(ExclusionSeeds))]
+    public void RandomStateExclusions_EqualMonolithicWithTheEquivalentSpecification(int seed)
+    {
+        var (p, s) = CompositionalSynthesisTests.RandomProblem(seed);
+        var r = new Random(seed);
+        var all = p.Concat(s).ToList();
+        var a = all[r.Next(all.Count)];
+        var b = all[r.Next(all.Count)];
+        if (a == b) return;
+        var qa = a.States.ElementAt(r.Next(a.States.Count()));
+        var qb = b.States.ElementAt(r.Next(b.States.Count()));
+        AssertModularExclusionEqualsMonolithic(p, s, a, qa, b, qb);
+    }
+
+    [Fact]
+    public void StateExclusion_OfTheInitialCombination_GivesAnEmptySupervisor()
+    {
+        var (p, s) = CompositionalSynthesisTests.TransferLine(3, 1);
+        var options = new SymbolicSynthesisOptions();
+        options.StateExclusions.Add(new SymbolicStateExclusion((p[0], p[0].InitialState), (p[1], p[1].InitialState)));
+        var mods = DFA.CompositionalModularSymbolicSupervisor(p, s, options, out var st);
+        Assert.Single(mods);
+        Assert.True(mods[0].IsEmpty);
+        Assert.Equal(1, st.FinalModules);
+    }
+
+    [Fact]
+    public void StateExclusion_InvalidArguments_InTheModularVariant()
     {
         var (p, s) = CompositionalSynthesisTests.TransferLine(2, 1);
-        var options = new SymbolicSynthesisOptions();
-        options.StateExclusions.Add(new SymbolicStateExclusion((p[0], p[0].InitialState)));
-        Assert.Throws<ArgumentException>(() => DFA.CompositionalModularSymbolicSupervisor(p, s, options));
+        var (q, _) = CompositionalSynthesisTests.TransferLine(2, 1);
+        var foreign = new SymbolicSynthesisOptions();
+        foreign.StateExclusions.Add(new SymbolicStateExclusion((q[0], q[0].InitialState)));
+        Assert.ThrowsAny<ArgumentException>(() => DFA.CompositionalModularSymbolicSupervisor(p, s, foreign));
+        var badState = new SymbolicSynthesisOptions();
+        badState.StateExclusions.Add(new SymbolicStateExclusion((p[0], new State("nowhere", Marking.Unmarked))));
+        Assert.ThrowsAny<ArgumentException>(() => DFA.CompositionalModularSymbolicSupervisor(p, s, badState));
     }
 }
