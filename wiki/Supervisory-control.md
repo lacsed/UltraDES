@@ -36,6 +36,21 @@ bool conflicting = DeterministicFiniteAutomaton.IsConflictingCompositional(super
 
 The worst case is still exponential in the number of components, but for loosely coupled systems (e.g. transfer lines) the intermediate automata stay far smaller than the monolithic product.
 
+### Compositional modular synthesis
+
+`DeterministicFiniteAutomaton.CompositionalModularSupervisor(plants, specifications)` returns a list of modular supervisors whose synchronous composition has **exactly** the closed-loop behaviour (generated and marked languages) of `MonolithicSupervisor(plants, specifications)`:
+
+1. one module per specification, with a local plant made of the plants that share events with it, closed under shared **uncontrollable** events (plants not touched by any specification get their own module with K = Lm(plant));
+2. each module is solved with `MonolithicSupervisor` on its local plant;
+3. the local supervisors are checked with `IsConflictingCompositional`; while they conflict, a minimal conflicting subset is found by deletion and merged into one module, which is solved again.
+
+```csharp
+var supervisors = DeterministicFiniteAutomaton.CompositionalModularSupervisor(plants, specs, out var stats);
+// stats.Merges, stats.FinalModules, stats.LargestSupervisorStates, stats.ConflictChecks ...
+```
+
+Why it is exact: the closure of the local plants under uncontrollable events makes the projection of the monolithic supremal language controllable for every local plant (so nothing maximal is lost), and nonconflicting local supervisors compose to a nonblocking controllable sublanguage of the specification (de Queiroz & Cury 2000). It pays off for loosely coupled systems (transfer lines, systems with fixed resource ordering), where no merge is needed; with cyclic conflicts (e.g. dining philosophers with deadlock) the conflicting modules are merged and the cost approaches the monolithic synthesis. The abstraction-based compositional synthesis of Flordal, Malik & Åkesson (supervision equivalence, halfway synthesis) and Mohajerani, Malik & Fabian (synthesis abstractions) is not implemented; here the compositional abstractions are used in the conflict checks.
+
 ## Controllability and disabled events
 
 ```csharp
