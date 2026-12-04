@@ -50,14 +50,15 @@ def main():
         key = name + "|" + "|".join(a[:4])
         if key in done: continue
         t0 = time.time()
-        cmd = ["timeout", "-s", "KILL", str(int(tmo)), "dotnet", dll, os.path.join(mdir, f), name] + a
+        limit = min(tmo, 300) if a[0] == "verify" else tmo  # explicit expansion: cap at 5 min
+        cmd = ["timeout", "-s", "KILL", str(int(limit)), "dotnet", dll, os.path.join(mdir, f), name] + a
         p = subprocess.run(cmd, capture_output=True, text=True)
         wall = time.time() - t0
         line = next((l for l in p.stdout.splitlines() if l.startswith("{")), None)
         if line:
             r = json.loads(line); r["status"] = "ok"
         else:
-            r = {"model": name, "args": a, "status": "timeout" if p.returncode in (-9, 137) or wall >= tmo - 1 else "error",
+            r = {"model": name, "args": a, "status": "timeout" if p.returncode in (-9, 137) or wall >= limit - 1 else "error",
                  "stderr": p.stderr[-2000:]}
         r["key"] = key; r["wall_s"] = wall; r["mode"] = mode
         with open(res, "a") as fh: fh.write(json.dumps(r) + "\n")
