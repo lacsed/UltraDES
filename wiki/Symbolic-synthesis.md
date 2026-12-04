@@ -47,8 +47,16 @@ With `NonBlocking = false` only controllability is enforced.
   * B := states that reach a bad state through uncontrollable events;
   * N := N ∧ ¬B.
 
-  Guards: G_e = N ∧ pre_e(N) for each controllable e. Reachability applies the event relations in the
-  configured edge order.
+  Guards: G_e = N ∧ pre_e(N) for each controllable e.
+* **Reachability** (`ReachabilityAlgorithm`). All strategies compute the same fixpoints:
+  * `Chaining` (default): sweeps over the event relations in the configured edge order. Each relation is applied to the
+    whole current set and its result is used at once by the next relation. Sweeps repeat until nothing is added.
+  * `Saturation`: the CIF/Ciardo-style variant. Relations are sorted by the deepest BDD level they touch. Each one is
+    applied until a local fixpoint, and the sweep restarts from the first relation after any change.
+  * `Legacy`: the first version (breadth-first forward search by frontier), kept for comparison.
+
+  Chaining was the fastest on transfer lines, cluster tools and random chains. Saturation was up to ~1.8× faster on
+  dining philosophers but much slower on transfer lines. Legacy is orders of magnitude slower on long lines.
 * **State exclusion** (`SymbolicStateExclusion`). The requirement "never be in this combination of states" is
   applied as in Algorithm 6:
   * a controllable event's relation is restricted to the pre-image of the allowed states;
@@ -63,15 +71,18 @@ With `NonBlocking = false` only controllability is enforced.
 |---|---|---|
 | `VariableOrder` | `Dcsh` | `Natural`, `ReverseNatural`, `WeightedCuthillMcKee`, `Sloan` (and reverses), or `Dcsh` = the one of WCM, Sloan and their reverses with the smallest Weighted Event Span |
 | `EdgeOrder` | `ReverseModel` | order in which the event relations are applied: `Model`, `ReverseModel`, `Sorted`, `ReverseSorted`, `Random` (`RandomSeed`) |
+| `ReachabilityAlgorithm` | `Chaining` | `Chaining`, `Saturation` or `Legacy` (see above) |
 | `NonBlocking` | `true` | enforce nonblocking |
 | `StateExclusions` / `StateExclusionApplication` | empty / `Efficient` | forbidden state combinations, applied by Algorithm 6 or naively |
 | `ExactPeakTracking` | `false` | measure the peak of live BDD nodes before every release (slower) |
-| `InitialNodeCapacity`, `CacheSize` | 2^16, 2^18 | BDD table sizes (the table grows when needed) |
+| `InitialNodeCapacity`, `CacheSize`, `MaxCacheSize` | 2^12, 2^12, 2^20 | initial node table, initial operation caches and their maximum; the table grows when needed and the caches double with it up to `MaxCacheSize` (fixed when `MaxCacheSize <= CacheSize`) |
+| `ShareBddManagerAcrossModules` | `true` | modular variant: one BDD manager for all modules, merges and conflict checks (`false` = one per module, the first version) |
 
 `sup.Statistics` reports the following:
 
 * the variable order used, its WES and the automaton order;
-* the edge order and the fixpoint iterations;
+* the edge order, the reachability algorithm and the fixpoint iterations;
+* the number of image and pre-image operations (`ImageOperations`);
 * the BDD operation count (cache misses);
 * the peak used and allocated nodes and the garbage collections;
 * the controlled-behaviour and supervisor nodes;
@@ -81,9 +92,16 @@ With `NonBlocking = false` only controllability is enforced.
 
 `CompositionalModularSymbolicSupervisor(plants, specs[, out CompositionalSynthesisStatistics])` uses the same
 modules, deletion order and merge decisions as `CompositionalModularSupervisor`, but synthesises every module,
-and every merged module, symbolically. It returns one `SymbolicSupervisor` per final module. The
-nonconflict of the modules is checked with `SymbolicSupervisor.IsConflicting(supervisors[, out reachable])`
-in one shared BDD manager. State exclusions are not accepted here; give them as specifications.
+and every merged module, symbolically. It returns one `SymbolicSupervisor` per final module.
+
+* **Shared manager** (default). All modules, merges and conflict checks use one BDD manager, with one global DCSH order
+  over all automata (one variable block per automaton and role).
+* **Conflict checks.** These use the module predicates directly. `SymbolicSupervisor.IsConflicting(supervisors[, out reachable])`
+  also accepts supervisors from different managers (it copies their predicates).
+* **Releasing memory.** Supervisors of merged modules are released and garbage collected.
+* **BDD sizes.** Because of the global order, a module's BDD size can differ from a separate synthesis of that module.
+* **State exclusions.** These are accepted. Each one becomes a specification: the product of the automata it lists, without
+  the forbidden combination. A forbidden initial combination gives the empty supervisor.
 
 ## BDD package (`BddManager`)
 
