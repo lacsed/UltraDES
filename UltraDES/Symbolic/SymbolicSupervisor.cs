@@ -133,6 +133,14 @@ public sealed class SymbolicSupervisor
     /// </summary>
     public AbstractState[] InitialState => _initialState == null ? null : (AbstractState[])_initialState.Clone();
 
+    internal int[] BitCount => _bitCount;
+
+    internal int[] FirstVar => _firstVar;
+
+    internal int ControlledBehavior => _controlledBehavior;
+
+    internal int[] ControllableGuards => _controllableGuards;
+
     /// <summary>
     /// Determines whether the specified composite state tuple is reachable in the closed-loop system.
     /// </summary>
@@ -320,8 +328,73 @@ public sealed class SymbolicSupervisor
             }
         }
 
-        return new DeterministicFiniteAutomaton(transitions, initState, BuildSupervisorName());
+        // Keep the whole alphabet (also events disabled everywhere): it matters in parallel compositions.
+        return new DeterministicFiniteAutomaton(transitions, initState, BuildSupervisorName(), _events);
     }
+
+    /// <summary>
+    /// Determines symbolically whether the collection of <see cref="SymbolicSupervisor"/> instances is
+    /// conflicting, i.e. whether the synchronous composition of their closed-loop behaviors is blocking
+    /// (some reachable state cannot reach a state that is marked in every supervisor).
+    /// </summary>
+    /// <remarks>
+    /// Semantics are identical to
+    /// <see cref="DeterministicFiniteAutomaton.IsConflicting(IEnumerable{DeterministicFiniteAutomaton})"/>
+    /// applied to the explicit conversions of <paramref name="supervisors"/>, without materializing any
+    /// explicit automaton. If any supervisor in <paramref name="supervisors"/> is empty
+    /// (<see cref="IsEmpty"/> is <c>true</c>), this method returns <c>true</c>.
+    /// </remarks>
+    /// <param name="supervisors">The symbolic supervisors to check for conflict.</param>
+    /// <returns>
+    /// <c>true</c> if the composed closed-loop system is blocking (or any supervisor is empty);
+    /// otherwise, <c>false</c>.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="supervisors"/> is <c>null</c> or contains a <c>null</c> element.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="supervisors"/> contains no elements.
+    /// </exception>
+    public static bool IsConflicting(IReadOnlyList<SymbolicSupervisor> supervisors) =>
+        IsConflicting(supervisors, out _);
+
+    /// <summary>
+    /// Determines symbolically whether the collection of <see cref="SymbolicSupervisor"/> instances is
+    /// conflicting, i.e. whether the synchronous composition of their closed-loop behaviors is blocking
+    /// (some reachable state cannot reach a state that is marked in every supervisor), and reports the
+    /// number of reachable states in the composed closed-loop system.
+    /// </summary>
+    /// <remarks>
+    /// Semantics are identical to
+    /// <see cref="DeterministicFiniteAutomaton.IsConflicting(IEnumerable{DeterministicFiniteAutomaton})"/>
+    /// applied to the explicit conversions of <paramref name="supervisors"/>, without materializing any
+    /// explicit automaton. If any supervisor in <paramref name="supervisors"/> is empty
+    /// (<see cref="IsEmpty"/> is <c>true</c>), this method returns <c>true</c> and sets
+    /// <paramref name="reachableStates"/> to <see cref="BigInteger.Zero"/>.
+    /// </remarks>
+    /// <param name="supervisors">The symbolic supervisors to check for conflict.</param>
+    /// <param name="reachableStates">
+    /// Receives the exact number of reachable states of the composed closed-loop system (or <c>0</c> if
+    /// any supervisor is empty or the initial state is disallowed).
+    /// </param>
+    /// <returns>
+    /// <c>true</c> if the composed closed-loop system is blocking (or any supervisor is empty);
+    /// otherwise, <c>false</c>.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="supervisors"/> is <c>null</c> or contains a <c>null</c> element.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="supervisors"/> contains no elements.
+    /// </exception>
+    public static bool IsConflicting(IReadOnlyList<SymbolicSupervisor> supervisors, out BigInteger reachableStates) =>
+        SymbolicSynthesisEngine.IsConflicting(supervisors, options: null, out reachableStates);
+
+    internal static bool IsConflicting(
+        IReadOnlyList<SymbolicSupervisor> supervisors,
+        SymbolicSynthesisOptions options,
+        out BigInteger reachableStates) =>
+        SymbolicSynthesisEngine.IsConflicting(supervisors, options, out reachableStates);
 
     /// <summary>
     /// Returns a human-readable summary of this symbolic supervisor.

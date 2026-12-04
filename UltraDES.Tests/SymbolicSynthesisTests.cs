@@ -27,6 +27,8 @@ public class SymbolicSynthesisTests
         if (!sym.IsEmpty && !monoEmpty)
         {
             var dfa = sym.ToDeterministicFiniteAutomaton();
+            // the conversion keeps the whole alphabet (disabled events still synchronise in compositions)
+            Assert.True(new HashSet<AbstractEvent>(plants.Concat(specs).SelectMany(g => g.Events)).SetEquals(dfa.Events));
             Assert.True(AreLanguageEquivalent(mono, dfa), "closed loop differs from MonolithicSupervisor");
             Assert.Equal(mono.States.Count(), (int)sym.ReachableStateCount);
             Assert.Equal(dfa.States.Count(), (int)sym.ReachableStateCount);

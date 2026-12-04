@@ -118,6 +118,17 @@ public sealed partial class DeterministicFiniteAutomaton
     /// <param name="initial">The initial state of the automaton.</param>
     /// <param name="name">The name of the automaton.</param>
     public DeterministicFiniteAutomaton(IEnumerable<Transition> transitions, AbstractState initial, string name) :
+        this(transitions, initial, name, null)
+    {
+    }
+
+    /// <summary>
+    /// Builds a single-component DFA whose alphabet is the events of <paramref name="transitions"/> plus
+    /// <paramref name="alphabet"/> (events with no transition are disabled everywhere but still synchronise in a
+    /// parallel composition).
+    /// </summary>
+    internal DeterministicFiniteAutomaton(IEnumerable<Transition> transitions, AbstractState initial, string name,
+        IEnumerable<AbstractEvent> alphabet) :
         this(1)
     {
         Name = name;
@@ -128,7 +139,9 @@ public sealed partial class DeterministicFiniteAutomaton
         _statesList.Add(transitionsLocal.SelectMany(t => new[] { t.Origin, t.Destination }).Union(new[] { initial })
             .Distinct().ToArray());
         // Build the union of events, ordering them by controllability.
-        _eventsUnion = transitionsLocal.Select(t => t.Trigger).Distinct().OrderBy(i => i.Controllability).ToArray();
+        var triggers = transitionsLocal.Select(t => t.Trigger);
+        if (alphabet != null) triggers = triggers.Concat(alphabet);
+        _eventsUnion = triggers.Distinct().OrderBy(i => i.Controllability).ToArray();
         // Create an adjacency matrix for the single automaton component.
         _adjacencyList.Add(new AdjacencyMatrix(_statesList[0].Length, _eventsUnion.Length));
 

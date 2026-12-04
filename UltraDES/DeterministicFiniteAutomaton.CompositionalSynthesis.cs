@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
+using UltraDES.Symbolic;
 
 namespace UltraDES;
 
@@ -86,11 +88,11 @@ public sealed partial class DeterministicFiniteAutomaton
     /// A synthesis module: a closed set of plant indices, the specifications assigned to it and its
     /// local supervisor.
     /// </summary>
-    private sealed class CompositionalSynthesisModule
+    private sealed class CompositionalSynthesisModule<TSupervisor>
     {
         public readonly int[] Plants;
         public readonly List<DFA> Specifications;
-        public DFA Supervisor;
+        public TSupervisor Supervisor;
 
         public CompositionalSynthesisModule(int[] plants, List<DFA> specifications)
         {
@@ -224,6 +226,155 @@ public sealed partial class DeterministicFiniteAutomaton
         IEnumerable<DFA> specifications,
         out CompositionalSynthesisStatistics statistics)
     {
+        var (plantArray, specificationArray, plantAlphabets) = ValidateCompositionalSynthesisInputs(plants, specifications);
+
+        return RunCompositionalModularSynthesis<DFA>(
+            plantArray,
+            specificationArray,
+            plantAlphabets,
+            CompositionalSynthesisSolve,
+            CompositionalSynthesisIsEmpty,
+            subset =>
+            {
+                var result = IsConflictingCompositional(subset, out var largest);
+                return (result, largest);
+            },
+            supervisor => new BigInteger(supervisor.Size),
+            supervisors => (supervisors.Max(s => s.Size), supervisors.Sum(s => s.Size)),
+            out statistics);
+    }
+
+    /// <summary>
+    /// Synthesizes a set of modular symbolic supervisors whose synchronous composition has the exact same
+    /// closed-loop generated and marked languages as
+    /// <see cref="SymbolicMonolithicSupervisor(IEnumerable{DFA}, IEnumerable{DFA}, SymbolicSynthesisOptions)"/>,
+    /// using local modular synthesis with symbolic conflict-driven merging (no explicit module automaton
+    /// is ever constructed).
+    /// </summary>
+    /// <remarks>
+    /// See
+    /// <see cref="CompositionalModularSymbolicSupervisor(IEnumerable{DFA}, IEnumerable{DFA}, SymbolicSynthesisOptions, out CompositionalSynthesisStatistics)"/>
+    /// for details. State exclusions (<see cref="SymbolicSynthesisOptions.StateExclusions"/>) are not
+    /// supported in the modular variant.
+    /// </remarks>
+    /// <param name="plants">The plant automata (their synchronous composition is the plant <c>G</c>).</param>
+    /// <param name="specifications">The specification automata.</param>
+    /// <param name="options">
+    /// Optional symbolic synthesis configuration applied to every module synthesis and symbolic conflict
+    /// check. When <c>null</c>, default <see cref="SymbolicSynthesisOptions"/> are used.
+    /// <see cref="SymbolicSynthesisOptions.StateExclusions"/> must be empty or <c>null</c> (not supported
+    /// in the modular variant).
+    /// </param>
+    /// <returns>
+    /// The final modular <see cref="SymbolicSupervisor"/> instances in deterministic order. If the supremal
+    /// controllable sublanguage is empty, the list contains a single empty <see cref="SymbolicSupervisor"/>.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="plants"/> or <paramref name="specifications"/> is <c>null</c> or contains a
+    /// <c>null</c> element.
+    /// </exception>
+    /// <exception cref="InvalidOperationException"><paramref name="plants"/> contains no elements.</exception>
+    /// <exception cref="ArgumentException">
+    /// A specification shares no event with any plant, or <paramref name="options"/> specifies non-empty
+    /// <see cref="SymbolicSynthesisOptions.StateExclusions"/>.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// An option value in <paramref name="options"/> is out of range.
+    /// </exception>
+    public static IReadOnlyList<SymbolicSupervisor> CompositionalModularSymbolicSupervisor(
+        IEnumerable<DFA> plants,
+        IEnumerable<DFA> specifications,
+        SymbolicSynthesisOptions options = null) =>
+        CompositionalModularSymbolicSupervisor(plants, specifications, options, out _);
+
+    /// <summary>
+    /// Synthesizes a set of modular symbolic supervisors whose synchronous composition has the exact same
+    /// closed-loop generated and marked languages as
+    /// <see cref="SymbolicMonolithicSupervisor(IEnumerable{DFA}, IEnumerable{DFA}, SymbolicSynthesisOptions)"/>,
+    /// using local modular synthesis with symbolic conflict-driven merging, and reports run statistics.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Follows the same module construction, uncontrollable-event plant closure, and deletion-based
+    /// conflict-driven merging algorithm as
+    /// <see cref="CompositionalModularSupervisor(IEnumerable{DFA}, IEnumerable{DFA}, out CompositionalSynthesisStatistics)"/>,
+    /// except that every local and merged module is synthesized symbolically via
+    /// <see cref="SymbolicMonolithicSupervisor(IEnumerable{DFA}, IEnumerable{DFA}, SymbolicSynthesisOptions)"/>
+    /// and every conflict check is performed symbolically without ever building an explicit automaton for
+    /// any module.
+    /// </para>
+    /// <para>
+    /// <see cref="SymbolicSynthesisOptions.StateExclusions"/> is not supported in the modular variant and
+    /// causes an <see cref="ArgumentException"/> to be thrown when non-empty.
+    /// </para>
+    /// <para>
+    /// In <paramref name="statistics"/>, <see cref="CompositionalSynthesisStatistics.LargestSupervisorStates"/>
+    /// and <see cref="CompositionalSynthesisStatistics.TotalSupervisorStates"/> are computed from
+    /// <see cref="SymbolicSupervisor.ReachableStateCount"/> (saturating at <see cref="long.MaxValue"/>),
+    /// and <see cref="CompositionalSynthesisStatistics.LargestConflictCheckStates"/> is the reachable state
+    /// count of the largest symbolic conflict check (saturating at <see cref="int.MaxValue"/>).
+    /// </para>
+    /// </remarks>
+    /// <param name="plants">The plant automata (their synchronous composition is the plant <c>G</c>).</param>
+    /// <param name="specifications">The specification automata.</param>
+    /// <param name="options">
+    /// Optional symbolic synthesis configuration applied to every module synthesis and symbolic conflict
+    /// check. When <c>null</c>, default <see cref="SymbolicSynthesisOptions"/> are used.
+    /// <see cref="SymbolicSynthesisOptions.StateExclusions"/> must be empty or <c>null</c> (not supported
+    /// in the modular variant).
+    /// </param>
+    /// <param name="statistics">Receives statistics about the run (modules, merges, conflict checks, sizes).</param>
+    /// <returns>
+    /// The final modular <see cref="SymbolicSupervisor"/> instances in deterministic order. If the supremal
+    /// controllable sublanguage is empty, the list contains a single empty <see cref="SymbolicSupervisor"/>.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="plants"/> or <paramref name="specifications"/> is <c>null</c> or contains a
+    /// <c>null</c> element.
+    /// </exception>
+    /// <exception cref="InvalidOperationException"><paramref name="plants"/> contains no elements.</exception>
+    /// <exception cref="ArgumentException">
+    /// A specification shares no event with any plant, or <paramref name="options"/> specifies non-empty
+    /// <see cref="SymbolicSynthesisOptions.StateExclusions"/>.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// An option value in <paramref name="options"/> is out of range.
+    /// </exception>
+    public static IReadOnlyList<SymbolicSupervisor> CompositionalModularSymbolicSupervisor(
+        IEnumerable<DFA> plants,
+        IEnumerable<DFA> specifications,
+        SymbolicSynthesisOptions options,
+        out CompositionalSynthesisStatistics statistics)
+    {
+        var (plantArray, specificationArray, plantAlphabets) = ValidateCompositionalSynthesisInputs(plants, specifications);
+
+        var effectiveOptions = options ?? new SymbolicSynthesisOptions();
+        if (effectiveOptions.StateExclusions != null && effectiveOptions.StateExclusions.Count > 0)
+        {
+            throw new ArgumentException(
+                "StateExclusions are not supported in CompositionalModularSymbolicSupervisor.",
+                nameof(options));
+        }
+
+        return RunCompositionalModularSynthesis<SymbolicSupervisor>(
+            plantArray,
+            specificationArray,
+            plantAlphabets,
+            (allPlants, module) => CompositionalSynthesisSolveSymbolic(allPlants, module, effectiveOptions),
+            supervisor => supervisor.IsEmpty,
+            subset =>
+            {
+                var result = SymbolicSupervisor.IsConflicting(subset, effectiveOptions, out var reachable);
+                return (result, SaturateToInt32(reachable));
+            },
+            supervisor => supervisor.ReachableStateCount,
+            ComputeSymbolicSizeStatistics,
+            out statistics);
+    }
+
+    private static (DFA[] PlantArray, DFA[] SpecificationArray, HashSet<AbstractEvent>[] PlantAlphabets)
+        ValidateCompositionalSynthesisInputs(IEnumerable<DFA> plants, IEnumerable<DFA> specifications)
+    {
         if (plants == null)
             throw new ArgumentNullException(nameof(plants));
         if (specifications == null)
@@ -252,15 +403,29 @@ public sealed partial class DeterministicFiniteAutomaton
                     nameof(specifications));
         }
 
+        return (plantArray, specificationArray, plantAlphabets);
+    }
+
+    private static List<TSupervisor> RunCompositionalModularSynthesis<TSupervisor>(
+        DFA[] plantArray,
+        DFA[] specificationArray,
+        HashSet<AbstractEvent>[] plantAlphabets,
+        Func<DFA[], CompositionalSynthesisModule<TSupervisor>, TSupervisor> solve,
+        Func<TSupervisor, bool> isEmpty,
+        Func<TSupervisor[], (bool Conflicting, int LargestStates)> checkConflict,
+        Func<TSupervisor, BigInteger> getOrderSize,
+        Func<List<TSupervisor>, (long Largest, long Total)> computeSizeStatistics,
+        out CompositionalSynthesisStatistics statistics)
+    {
         // Step 2: initial modules.
-        var modules = new List<CompositionalSynthesisModule>();
+        var modules = new List<CompositionalSynthesisModule<TSupervisor>>();
         var covered = new bool[plantArray.Length];
 
         foreach (var specification in specificationArray)
         {
             var localPlants = CompositionalSynthesisPlantClosure(plantAlphabets, Array.Empty<int>(), specification._eventsUnion);
             foreach (var i in localPlants) covered[i] = true;
-            modules.Add(new CompositionalSynthesisModule(localPlants, new List<DFA> { specification }));
+            modules.Add(new CompositionalSynthesisModule<TSupervisor>(localPlants, new List<DFA> { specification }));
         }
 
         for (var p = 0; p < plantArray.Length; p++)
@@ -268,7 +433,7 @@ public sealed partial class DeterministicFiniteAutomaton
             if (covered[p]) continue;
             var localPlants = CompositionalSynthesisPlantClosure(plantAlphabets, Array.Empty<int>(), plantArray[p]._eventsUnion);
             foreach (var i in localPlants) covered[i] = true;
-            modules.Add(new CompositionalSynthesisModule(localPlants, new List<DFA> { plantArray[p] }));
+            modules.Add(new CompositionalSynthesisModule<TSupervisor>(localPlants, new List<DFA> { plantArray[p] }));
         }
 
         var initialModules = modules.Count;
@@ -276,27 +441,29 @@ public sealed partial class DeterministicFiniteAutomaton
         var conflictChecks = 0;
         var largestConflictCheckStates = 0;
 
-        bool IsConflictingCounted(IEnumerable<CompositionalSynthesisModule> subset)
+        bool IsConflictingCounted(IEnumerable<CompositionalSynthesisModule<TSupervisor>> subset)
         {
             conflictChecks++;
-            var result = IsConflictingCompositional(subset.Select(m => m.Supervisor).ToArray(), out var largest);
+            var (result, largest) = checkConflict(subset.Select(m => m.Supervisor).ToArray());
             if (largest > largestConflictCheckStates) largestConflictCheckStates = largest;
             return result;
         }
 
-        List<DFA> EmptyResult(DFA emptySupervisor, out CompositionalSynthesisStatistics stats)
+        List<TSupervisor> EmptyResult(TSupervisor emptySupervisor, out CompositionalSynthesisStatistics stats)
         {
+            var single = new List<TSupervisor> { emptySupervisor };
+            var (largest, total) = computeSizeStatistics(single);
             stats = new CompositionalSynthesisStatistics(
                 initialModules, 1, merges, conflictChecks,
-                emptySupervisor.Size, emptySupervisor.Size, largestConflictCheckStates);
-            return new List<DFA> { emptySupervisor };
+                largest, total, largestConflictCheckStates);
+            return single;
         }
 
         // Step 3: local syntheses.
         foreach (var module in modules)
         {
-            module.Supervisor = CompositionalSynthesisSolve(plantArray, module);
-            if (CompositionalSynthesisIsEmpty(module.Supervisor))
+            module.Supervisor = solve(plantArray, module);
+            if (isEmpty(module.Supervisor))
                 return EmptyResult(module.Supervisor, out statistics);
         }
 
@@ -306,7 +473,7 @@ public sealed partial class DeterministicFiniteAutomaton
             // Minimal conflicting subset by deletion.
             var candidate = Enumerable.Range(0, modules.Count).ToList();
             var order = candidate
-                .OrderByDescending(i => modules[i].Supervisor.Size)
+                .OrderByDescending(i => getOrderSize(modules[i].Supervisor))
                 .ThenBy(i => i)
                 .ToList();
 
@@ -334,18 +501,18 @@ public sealed partial class DeterministicFiniteAutomaton
             }
 
             var specificationEvents = mergedSpecifications.SelectMany(s => s._eventsUnion);
-            var merged = new CompositionalSynthesisModule(
+            var merged = new CompositionalSynthesisModule<TSupervisor>(
                 CompositionalSynthesisPlantClosure(plantAlphabets, seedPlants, specificationEvents),
                 mergedSpecifications);
-            merged.Supervisor = CompositionalSynthesisSolve(plantArray, merged);
+            merged.Supervisor = solve(plantArray, merged);
             merges++;
 
-            if (CompositionalSynthesisIsEmpty(merged.Supervisor))
+            if (isEmpty(merged.Supervisor))
                 return EmptyResult(merged.Supervisor, out statistics);
 
             var position = candidate.Min();
             var members = new HashSet<int>(candidate);
-            var next = new List<CompositionalSynthesisModule>(modules.Count - candidate.Count + 1);
+            var next = new List<CompositionalSynthesisModule<TSupervisor>>(modules.Count - candidate.Count + 1);
             for (var j = 0; j < modules.Count; j++)
             {
                 if (j == position) next.Add(merged);
@@ -356,13 +523,14 @@ public sealed partial class DeterministicFiniteAutomaton
         }
 
         var supervisors = modules.Select(m => m.Supervisor).ToList();
+        var (largestSupervisorStates, totalSupervisorStates) = computeSizeStatistics(supervisors);
         statistics = new CompositionalSynthesisStatistics(
             initialModules,
             supervisors.Count,
             merges,
             conflictChecks,
-            supervisors.Max(s => s.Size),
-            supervisors.Sum(s => s.Size),
+            largestSupervisorStates,
+            totalSupervisorStates,
             largestConflictCheckStates);
 
         return supervisors;
@@ -412,10 +580,37 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>Solves the local synthesis problem of a module with <see cref="MonolithicSupervisor"/>.</summary>
-    private static DFA CompositionalSynthesisSolve(DFA[] plants, CompositionalSynthesisModule module) =>
+    private static DFA CompositionalSynthesisSolve(DFA[] plants, CompositionalSynthesisModule<DFA> module) =>
         MonolithicSupervisor(module.Plants.Select(i => plants[i]).ToArray(), module.Specifications.ToArray());
 
-    /// <summary>Whether a synthesized supervisor is empty.</summary>
+    /// <summary>Solves the local synthesis problem of a module with <see cref="SymbolicMonolithicSupervisor"/>.</summary>
+    private static SymbolicSupervisor CompositionalSynthesisSolveSymbolic(
+        DFA[] plants,
+        CompositionalSynthesisModule<SymbolicSupervisor> module,
+        SymbolicSynthesisOptions options) =>
+        SymbolicMonolithicSupervisor(module.Plants.Select(i => plants[i]).ToArray(), module.Specifications.ToArray(), options);
+
+    /// <summary>Whether a synthesized explicit supervisor is empty.</summary>
     private static bool CompositionalSynthesisIsEmpty(DFA supervisor) =>
         supervisor.Size == 0 || supervisor.InitialState == null;
+
+    private static (long Largest, long Total) ComputeSymbolicSizeStatistics(List<SymbolicSupervisor> supervisors)
+    {
+        var largest = BigInteger.Zero;
+        var total = BigInteger.Zero;
+        for (var i = 0; i < supervisors.Count; i++)
+        {
+            var count = supervisors[i].ReachableStateCount;
+            if (count > largest) largest = count;
+            total += count;
+        }
+
+        return (SaturateToInt64(largest), SaturateToInt64(total));
+    }
+
+    private static long SaturateToInt64(BigInteger value) =>
+        value >= long.MaxValue ? long.MaxValue : (long)value;
+
+    private static int SaturateToInt32(BigInteger value) =>
+        value >= int.MaxValue ? int.MaxValue : (int)value;
 }

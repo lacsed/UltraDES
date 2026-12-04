@@ -9,7 +9,7 @@ namespace UltraDES.Symbolic;
 /// DCSH variable ordering (Section 4.2), edge ordering (Section 5), and efficient state-exclusion
 /// application (Algorithm 6, Section 6.2) of Thuijsman, Hendriks and Reniers (2024), DEDS 34:689-732.
 /// </summary>
-internal sealed class SymbolicSynthesisEngine
+internal sealed partial class SymbolicSynthesisEngine
 {
     private readonly DeterministicFiniteAutomaton[] _plants;
     private readonly DeterministicFiniteAutomaton[] _specifications;
@@ -72,74 +72,16 @@ internal sealed class SymbolicSynthesisEngine
         for (var i = 0; i < plantCount; i++) _automata[i] = plants[i];
         for (var i = 0; i < specCount; i++) _automata[plantCount + i] = specifications[i];
 
-        _automatonStates = new AbstractState[automatonCount][];
-        _stateToCode = new Dictionary<AbstractState, int>[automatonCount];
-        _bitCount = new int[automatonCount];
-        _transitionsByAutomaton = new Dictionary<int, Dictionary<int, int>>[automatonCount];
-
-        var eventList = new List<AbstractEvent>();
-        _eventToIndex = new Dictionary<AbstractEvent, int>();
-        var automatonAlphabets = new List<int>[automatonCount];
-
-        // Extract states, alphabets (in Model order), and transitions via the public DFA API.
-        for (var a = 0; a < automatonCount; a++)
-        {
-            var aut = _automata[a];
-            var init = aut.InitialState;
-            var map = new Dictionary<AbstractState, int>();
-            var list = new List<AbstractState>();
-
-            if (init != null)
-            {
-                map[init] = 0;
-                list.Add(init);
-                foreach (var s in aut.States)
-                {
-                    if (!map.ContainsKey(s))
-                    {
-                        map[s] = list.Count;
-                        list.Add(s);
-                    }
-                }
-            }
-            else
-            {
-                _anyEmptyAutomaton = true;
-            }
-
-            _automatonStates[a] = list.ToArray();
-            _stateToCode[a] = map;
-            _bitCount[a] = ComputeBitCount(list.Count);
-
-            var alphabetSet = new HashSet<int>();
-            var alphabetList = new List<int>();
-            foreach (var ev in aut.Events)
-            {
-                var evIdx = GetOrAddEvent(ev, eventList);
-                if (alphabetSet.Add(evIdx)) alphabetList.Add(evIdx);
-            }
-
-            var transMap = new Dictionary<int, Dictionary<int, int>>();
-            foreach (var t in aut.Transitions)
-            {
-                var evIdx = GetOrAddEvent(t.Trigger, eventList);
-                if (alphabetSet.Add(evIdx)) alphabetList.Add(evIdx);
-
-                if (map.TryGetValue(t.Origin, out var origCode) && map.TryGetValue(t.Destination, out var destCode))
-                {
-                    if (!transMap.TryGetValue(evIdx, out var evTrans))
-                    {
-                        evTrans = new Dictionary<int, int>();
-                        transMap[evIdx] = evTrans;
-                    }
-
-                    evTrans[origCode] = destCode;
-                }
-            }
-
-            automatonAlphabets[a] = alphabetList;
-            _transitionsByAutomaton[a] = transMap;
-        }
+        ExtractAutomata(
+            _automata,
+            out _automatonStates,
+            out _stateToCode,
+            out _bitCount,
+            out _anyEmptyAutomaton,
+            out _events,
+            out _eventToIndex,
+            out var automatonAlphabets,
+            out _transitionsByAutomaton);
 
         // Validate and resolve state exclusions.
         _resolvedExclusions = new List<(int AutomatonIndex, int StateCode)[]>();
@@ -174,7 +116,6 @@ internal sealed class SymbolicSynthesisEngine
             }
         }
 
-        _events = eventList.ToArray();
         var eventCount = _events.Length;
 
         // Build per-event plant/specification/all automaton participation lists.
@@ -212,11 +153,24 @@ internal sealed class SymbolicSynthesisEngine
             _eventAutomata[e] = allArr;
         }
 
-        // Compute variable ordering (DSM / DCSH) and edge ordering.
-        (_bddOrder, _variableOrderUsed, _weightedEventSpan) =
-            SymbolicVariableOrdering.ComputeOrder(automatonCount, _eventAutomata, options.VariableOrder);
-
-        _edgeOrder = ComputeEdgeOrder(_events, options.EdgeOrder, options.RandomSeed);
+        InitializeBddAndCubes(
+            automatonCount,
+            _bitCount,
+            _events,
+            _eventAutomata,
+            options,
+            options.ExactPeakTracking,
+            out _bddOrder,
+            out _variableOrderUsed,
+            out _weightedEventSpan,
+            out _edgeOrder,
+            out _firstVar,
+            out _allCurrentVars,
+            out _bdd,
+            out _curCube,
+            out _nextCube,
+            out _swapRenamingId,
+            out _transitions);
 
         var uncCount = 0;
         for (var i = 0; i < _edgeOrder.Length; i++)
@@ -229,30 +183,147 @@ internal sealed class SymbolicSynthesisEngine
             if (!_events[e].IsControllable) _uncontrollableEdgeOrder[uPos++] = e;
         }
 
+        _controllableGuards = new int[eventCount];
+        for (var e = 0; e < eventCount; e++)
+            _controllableGuards[e] = BddManager.False;
+    }
+
+    private static void ExtractAutomata(
+        DeterministicFiniteAutomaton[] automata,
+        out AbstractState[][] automatonStates,
+        out Dictionary<AbstractState, int>[] stateToCode,
+        out int[] bitCount,
+        out bool anyEmptyAutomaton,
+        out AbstractEvent[] events,
+        out Dictionary<AbstractEvent, int> eventToIndex,
+        out List<int>[] automatonAlphabets,
+        out Dictionary<int, Dictionary<int, int>>[] transitionsByAutomaton)
+    {
+        var automatonCount = automata.Length;
+        automatonStates = new AbstractState[automatonCount][];
+        stateToCode = new Dictionary<AbstractState, int>[automatonCount];
+        bitCount = new int[automatonCount];
+        anyEmptyAutomaton = false;
+        transitionsByAutomaton = new Dictionary<int, Dictionary<int, int>>[automatonCount];
+
+        var eventList = new List<AbstractEvent>();
+        eventToIndex = new Dictionary<AbstractEvent, int>();
+        automatonAlphabets = new List<int>[automatonCount];
+
+        // Extract states (deterministic: initial state code 0, then States order),
+        // alphabets (in Model order), and transitions via the public DFA API.
+        for (var a = 0; a < automatonCount; a++)
+        {
+            var aut = automata[a];
+            var init = aut.InitialState;
+            var map = new Dictionary<AbstractState, int>();
+            var list = new List<AbstractState>();
+
+            if (init != null)
+            {
+                map[init] = 0;
+                list.Add(init);
+                foreach (var s in aut.States)
+                {
+                    if (!map.ContainsKey(s))
+                    {
+                        map[s] = list.Count;
+                        list.Add(s);
+                    }
+                }
+            }
+            else
+            {
+                anyEmptyAutomaton = true;
+            }
+
+            automatonStates[a] = list.ToArray();
+            stateToCode[a] = map;
+            bitCount[a] = ComputeBitCount(list.Count);
+
+            var alphabetSet = new HashSet<int>();
+            var alphabetList = new List<int>();
+            foreach (var ev in aut.Events)
+            {
+                var evIdx = GetOrAddEvent(ev, eventList, eventToIndex);
+                if (alphabetSet.Add(evIdx)) alphabetList.Add(evIdx);
+            }
+
+            var transMap = new Dictionary<int, Dictionary<int, int>>();
+            foreach (var t in aut.Transitions)
+            {
+                var evIdx = GetOrAddEvent(t.Trigger, eventList, eventToIndex);
+                if (alphabetSet.Add(evIdx)) alphabetList.Add(evIdx);
+
+                if (map.TryGetValue(t.Origin, out var origCode) && map.TryGetValue(t.Destination, out var destCode))
+                {
+                    if (!transMap.TryGetValue(evIdx, out var evTrans))
+                    {
+                        evTrans = new Dictionary<int, int>();
+                        transMap[evIdx] = evTrans;
+                    }
+
+                    evTrans[origCode] = destCode;
+                }
+            }
+
+            automatonAlphabets[a] = alphabetList;
+            transitionsByAutomaton[a] = transMap;
+        }
+
+        events = eventList.ToArray();
+    }
+
+    private static void InitializeBddAndCubes(
+        int automatonCount,
+        int[] bitCount,
+        AbstractEvent[] events,
+        int[][] eventAutomata,
+        SymbolicSynthesisOptions options,
+        bool exactPeakTracking,
+        out int[] bddOrder,
+        out SymbolicVariableOrder variableOrderUsed,
+        out double weightedEventSpan,
+        out int[] edgeOrder,
+        out int[] firstVar,
+        out int[] allCurrentVars,
+        out BddManager bdd,
+        out int[] curCube,
+        out int[] nextCube,
+        out int[] swapRenamingId,
+        out int[] transitions)
+    {
+        var eventCount = events.Length;
+
+        // Compute variable ordering (DSM / DCSH) and edge ordering.
+        (bddOrder, variableOrderUsed, weightedEventSpan) =
+            SymbolicVariableOrdering.ComputeOrder(automatonCount, eventAutomata, options.VariableOrder);
+
+        edgeOrder = ComputeEdgeOrder(events, options.EdgeOrder, options.RandomSeed);
+
         // Allocate interleaved current/next BDD variables in the chosen automaton order (MSB first).
-        _firstVar = new int[automatonCount];
+        firstVar = new int[automatonCount];
         var totalVars = 0;
         for (var pos = 0; pos < automatonCount; pos++)
         {
-            var a = _bddOrder[pos];
-            _firstVar[a] = totalVars;
-            totalVars += 2 * _bitCount[a];
+            var a = bddOrder[pos];
+            firstVar[a] = totalVars;
+            totalVars += 2 * bitCount[a];
         }
 
-        _allCurrentVars = new int[totalVars / 2];
-        for (var i = 0; i < _allCurrentVars.Length; i++) _allCurrentVars[i] = 2 * i;
+        allCurrentVars = new int[totalVars / 2];
+        for (var i = 0; i < allCurrentVars.Length; i++) allCurrentVars[i] = 2 * i;
 
-        _bdd = new BddManager(totalVars, options.InitialNodeCapacity, options.CacheSize)
+        bdd = new BddManager(totalVars, options.InitialNodeCapacity, options.CacheSize)
         {
-            ExactPeakTracking = options.ExactPeakTracking
+            ExactPeakTracking = exactPeakTracking
         };
 
         // Allocate per-event cubes and variable swap renamings.
-        _curCube = new int[eventCount];
-        _nextCube = new int[eventCount];
-        _swapRenamingId = new int[eventCount];
-        _transitions = new int[eventCount];
-        _controllableGuards = new int[eventCount];
+        curCube = new int[eventCount];
+        nextCube = new int[eventCount];
+        swapRenamingId = new int[eventCount];
+        transitions = new int[eventCount];
 
         var curVars = new List<int>();
         var nextVars = new List<int>();
@@ -264,12 +335,12 @@ internal sealed class SymbolicSynthesisEngine
             nextVars.Clear();
             swapMap.Clear();
 
-            var involved = _eventAutomata[e];
+            var involved = eventAutomata[e];
             for (var i = 0; i < involved.Length; i++)
             {
                 var a = involved[i];
-                var bits = _bitCount[a];
-                var baseVar = _firstVar[a];
+                var bits = bitCount[a];
+                var baseVar = firstVar[a];
                 for (var k = 0; k < bits; k++)
                 {
                     var x = baseVar + 2 * k;
@@ -281,11 +352,10 @@ internal sealed class SymbolicSynthesisEngine
                 }
             }
 
-            _curCube[e] = _bdd.AddRef(_bdd.Cube(curVars));
-            _nextCube[e] = _bdd.AddRef(_bdd.Cube(nextVars));
-            _swapRenamingId[e] = _bdd.CreateRenaming(swapMap);
-            _transitions[e] = BddManager.False;
-            _controllableGuards[e] = BddManager.False;
+            curCube[e] = bdd.AddRef(bdd.Cube(curVars));
+            nextCube[e] = bdd.AddRef(bdd.Cube(nextVars));
+            swapRenamingId[e] = bdd.CreateRenaming(swapMap);
+            transitions[e] = BddManager.False;
         }
     }
 
@@ -598,7 +668,7 @@ internal sealed class SymbolicSynthesisEngine
         return r;
     }
 
-    private int ComputeForwardReachable(int initAllowed, int n)
+    private int ComputeForwardReachable(int initAllowed, int n, bool applyControllableGuards = true)
     {
         var reachable = _bdd.AddRef(initAllowed);
         var frontier = _bdd.AddRef(initAllowed);
@@ -613,7 +683,7 @@ internal sealed class SymbolicSynthesisEngine
                 if (te == BddManager.False) continue;
 
                 int src;
-                if (_events[e].IsControllable)
+                if (applyControllableGuards && _events[e].IsControllable)
                 {
                     var guard = _controllableGuards[e];
                     if (guard == BddManager.False) continue;
@@ -633,9 +703,17 @@ internal sealed class SymbolicSynthesisEngine
                 _bdd.DelRef(img);
                 if (novel == BddManager.False) continue;
 
-                var novelInN = _bdd.AddRef(_bdd.And(novel, n));
-                _bdd.DelRef(novel);
-                if (novelInN == BddManager.False) continue;
+                int novelInN;
+                if (n == BddManager.True)
+                {
+                    novelInN = novel;
+                }
+                else
+                {
+                    novelInN = _bdd.AddRef(_bdd.And(novel, n));
+                    _bdd.DelRef(novel);
+                    if (novelInN == BddManager.False) continue;
+                }
 
                 ReplaceRef(ref reachable, _bdd.Or(reachable, novelInN));
                 ReplaceRef(ref nextFrontier, _bdd.Or(nextFrontier, novelInN));
@@ -896,12 +974,15 @@ internal sealed class SymbolicSynthesisEngine
         target = newNode;
     }
 
-    private int GetOrAddEvent(AbstractEvent ev, List<AbstractEvent> eventList)
+    private static int GetOrAddEvent(
+        AbstractEvent ev,
+        List<AbstractEvent> eventList,
+        Dictionary<AbstractEvent, int> eventToIndex)
     {
-        if (_eventToIndex.TryGetValue(ev, out var idx)) return idx;
+        if (eventToIndex.TryGetValue(ev, out var idx)) return idx;
         idx = eventList.Count;
         eventList.Add(ev);
-        _eventToIndex[ev] = idx;
+        eventToIndex[ev] = idx;
         return idx;
     }
 
