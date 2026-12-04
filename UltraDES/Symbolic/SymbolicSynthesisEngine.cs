@@ -35,6 +35,8 @@ internal sealed partial class SymbolicSynthesisEngine
     private readonly double _weightedEventSpan;
     private readonly int[] _edgeOrder;
     private readonly int[] _uncontrollableEdgeOrder;
+    private readonly int[] _saturationEdgeOrder;
+    private readonly int[] _saturationUncontrollableEdgeOrder;
 
     private readonly int[] _firstVar;
     private readonly int[] _allCurrentVars;
@@ -45,6 +47,8 @@ internal sealed partial class SymbolicSynthesisEngine
     private readonly int[] _swapRenamingId;
     private readonly int[] _transitions;
     private readonly int[] _controllableGuards;
+
+    private long _imageOperations;
 
     private SymbolicSynthesisEngine(
         DeterministicFiniteAutomaton[] plants,
@@ -59,6 +63,8 @@ internal sealed partial class SymbolicSynthesisEngine
                 options.StateExclusionApplication,
                 "Unsupported state exclusion application mode.");
         }
+
+        ValidateReachabilityAlgorithm(options.ReachabilityAlgorithm);
 
         _plants = plants;
         _specifications = specifications;
@@ -164,6 +170,7 @@ internal sealed partial class SymbolicSynthesisEngine
             out _variableOrderUsed,
             out _weightedEventSpan,
             out _edgeOrder,
+            out _saturationEdgeOrder,
             out _firstVar,
             out _allCurrentVars,
             out _bdd,
@@ -181,6 +188,14 @@ internal sealed partial class SymbolicSynthesisEngine
         {
             var e = _edgeOrder[i];
             if (!_events[e].IsControllable) _uncontrollableEdgeOrder[uPos++] = e;
+        }
+
+        _saturationUncontrollableEdgeOrder = new int[uncCount];
+        var suPos = 0;
+        for (var i = 0; i < _saturationEdgeOrder.Length; i++)
+        {
+            var e = _saturationEdgeOrder[i];
+            if (!_events[e].IsControllable) _saturationUncontrollableEdgeOrder[suPos++] = e;
         }
 
         _controllableGuards = new int[eventCount];
@@ -285,6 +300,7 @@ internal sealed partial class SymbolicSynthesisEngine
         out SymbolicVariableOrder variableOrderUsed,
         out double weightedEventSpan,
         out int[] edgeOrder,
+        out int[] saturationEdgeOrder,
         out int[] firstVar,
         out int[] allCurrentVars,
         out BddManager bdd,
@@ -310,6 +326,8 @@ internal sealed partial class SymbolicSynthesisEngine
             firstVar[a] = totalVars;
             totalVars += 2 * bitCount[a];
         }
+
+        saturationEdgeOrder = ComputeSaturationEdgeOrder(edgeOrder, eventAutomata, bitCount, firstVar, totalVars);
 
         allCurrentVars = new int[totalVars / 2];
         for (var i = 0; i < allCurrentVars.Length; i++) allCurrentVars[i] = 2 * i;
@@ -507,14 +525,14 @@ internal sealed partial class SymbolicSynthesisEngine
 
                 // Nonblocking backward reachability: N := BRS(N, edges, Xm AND N).
                 var startNb = _bdd.AddRef(_bdd.And(xm, n));
-                var nextN = BackwardReachability(n, _edgeOrder, startNb);
+                var nextN = BackwardReachability(n, _edgeOrder, _saturationEdgeOrder, startNb);
                 _bdd.DelRef(startNb);
                 ReplaceRef(ref n, nextN);
                 _bdd.DelRef(nextN);
 
                 // Bad states backward reachability: B := BRS(V, uncontrollable edges, V AND NOT N).
                 var startBad = _bdd.AddRef(_bdd.Diff(valid, n));
-                var bad = BackwardReachability(valid, _uncontrollableEdgeOrder, startBad);
+                var bad = BackwardReachability(valid, _uncontrollableEdgeOrder, _saturationUncontrollableEdgeOrder, startBad);
                 _bdd.DelRef(startBad);
                 ReplaceRef(ref n, _bdd.Diff(n, bad));
                 _bdd.DelRef(bad);
@@ -528,7 +546,7 @@ internal sealed partial class SymbolicSynthesisEngine
         {
             fixpointIterations = 1;
             var startBad = _bdd.AddRef(_bdd.Diff(valid, n));
-            var bad = BackwardReachability(valid, _uncontrollableEdgeOrder, startBad);
+            var bad = BackwardReachability(valid, _uncontrollableEdgeOrder, _saturationUncontrollableEdgeOrder, startBad);
             _bdd.DelRef(startBad);
             ReplaceRef(ref n, _bdd.Diff(n, bad));
             _bdd.DelRef(bad);
@@ -595,7 +613,9 @@ internal sealed partial class SymbolicSynthesisEngine
             garbageCollections: _bdd.GarbageCollections,
             controlledBehaviorBddNodes: controlledBehaviorBddNodes,
             supervisorBddNodes: supervisorBddNodes,
-            reachableStates: reachableCount);
+            reachableStates: reachableCount,
+            reachabilityAlgorithm: _options.ReachabilityAlgorithm,
+            imageOperations: _imageOperations);
 
         AbstractState[] initialTuple = null;
         if (!isEmpty)
@@ -630,11 +650,25 @@ internal sealed partial class SymbolicSynthesisEngine
             stats);
     }
 
-    private int BackwardReachability(int restr, int[] edgeIndices, int start)
+    private int BackwardReachability(int restr, int[] edgeIndices, int[] saturationEdgeIndices, int start)
     {
         if (start == BddManager.False || start == restr)
             return _bdd.AddRef(start);
 
+        return _options.ReachabilityAlgorithm switch
+        {
+            SymbolicReachabilityAlgorithm.Legacy => BackwardReachabilityChaining(restr, edgeIndices, start),
+            SymbolicReachabilityAlgorithm.Chaining => BackwardReachabilityChaining(restr, edgeIndices, start),
+            SymbolicReachabilityAlgorithm.Saturation => BackwardReachabilitySaturation(restr, saturationEdgeIndices, start),
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(_options.ReachabilityAlgorithm),
+                _options.ReachabilityAlgorithm,
+                "Unsupported reachability algorithm.")
+        };
+    }
+
+    private int BackwardReachabilityChaining(int restr, int[] edgeIndices, int start)
+    {
         var r = _bdd.AddRef(start);
         var changed = true;
         while (changed)
@@ -668,7 +702,75 @@ internal sealed partial class SymbolicSynthesisEngine
         return r;
     }
 
-    private int ComputeForwardReachable(int initAllowed, int n, bool applyControllableGuards = true)
+    private int BackwardReachabilitySaturation(int restr, int[] edgeIndices, int start)
+    {
+        var r = _bdd.AddRef(start);
+        var k = edgeIndices.Length;
+        var i = 0;
+
+        while (i < k)
+        {
+            var e = edgeIndices[i];
+            var te = _transitions[e];
+            if (te == BddManager.False)
+            {
+                i++;
+                continue;
+            }
+
+            var addedAny = false;
+            var frontier = _bdd.AddRef(r);
+            while (frontier != BddManager.False)
+            {
+                var pre = PreImage(e, te, frontier);
+                _bdd.DelRef(frontier);
+                frontier = BddManager.False;
+                if (pre == BddManager.False) break;
+
+                var step = _bdd.AddRef(_bdd.And(restr, pre));
+                _bdd.DelRef(pre);
+                if (step == BddManager.False) break;
+
+                var novel = _bdd.AddRef(_bdd.Diff(step, r));
+                _bdd.DelRef(step);
+                if (novel == BddManager.False) break;
+
+                ReplaceRef(ref r, _bdd.Or(r, novel));
+                addedAny = true;
+
+                if (r == restr)
+                {
+                    _bdd.DelRef(novel);
+                    return r;
+                }
+
+                frontier = novel;
+            }
+
+            _bdd.DelRef(frontier);
+
+            if (addedAny && i > 0)
+                i = 0;
+            else
+                i++;
+        }
+
+        return r;
+    }
+
+    private int ComputeForwardReachable(int initAllowed, int n, bool applyControllableGuards = true) =>
+        _options.ReachabilityAlgorithm switch
+        {
+            SymbolicReachabilityAlgorithm.Legacy => ComputeForwardReachableLegacy(initAllowed, n, applyControllableGuards),
+            SymbolicReachabilityAlgorithm.Chaining => ComputeForwardReachableChaining(initAllowed, n, applyControllableGuards),
+            SymbolicReachabilityAlgorithm.Saturation => ComputeForwardReachableSaturation(initAllowed, n, applyControllableGuards),
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(_options.ReachabilityAlgorithm),
+                _options.ReachabilityAlgorithm,
+                "Unsupported reachability algorithm.")
+        };
+
+    private int ComputeForwardReachableLegacy(int initAllowed, int n, bool applyControllableGuards)
     {
         var reachable = _bdd.AddRef(initAllowed);
         var frontier = _bdd.AddRef(initAllowed);
@@ -728,11 +830,161 @@ internal sealed partial class SymbolicSynthesisEngine
         return reachable;
     }
 
+    private int ComputeForwardReachableChaining(int initAllowed, int n, bool applyControllableGuards)
+    {
+        if (initAllowed == BddManager.False || initAllowed == n)
+            return _bdd.AddRef(initAllowed);
+
+        var reachable = _bdd.AddRef(initAllowed);
+        var changed = true;
+        while (changed)
+        {
+            changed = false;
+            for (var i = 0; i < _edgeOrder.Length; i++)
+            {
+                var e = _edgeOrder[i];
+                var te = _transitions[e];
+                if (te == BddManager.False) continue;
+
+                int src;
+                if (applyControllableGuards && _events[e].IsControllable)
+                {
+                    var guard = _controllableGuards[e];
+                    if (guard == BddManager.False) continue;
+                    src = _bdd.AddRef(_bdd.And(reachable, guard));
+                    if (src == BddManager.False) continue;
+                }
+                else
+                {
+                    src = _bdd.AddRef(reachable);
+                }
+
+                var img = Image(e, te, src);
+                _bdd.DelRef(src);
+                if (img == BddManager.False) continue;
+
+                int step;
+                if (n == BddManager.True)
+                {
+                    step = img;
+                }
+                else
+                {
+                    step = _bdd.AddRef(_bdd.And(img, n));
+                    _bdd.DelRef(img);
+                    if (step == BddManager.False) continue;
+                }
+
+                var nextR = _bdd.Or(reachable, step);
+                if (nextR != reachable)
+                {
+                    ReplaceRef(ref reachable, nextR);
+                    changed = true;
+                }
+
+                _bdd.DelRef(step);
+                if (reachable == n) return reachable;
+            }
+        }
+
+        return reachable;
+    }
+
+    private int ComputeForwardReachableSaturation(int initAllowed, int n, bool applyControllableGuards)
+    {
+        if (initAllowed == BddManager.False || initAllowed == n)
+            return _bdd.AddRef(initAllowed);
+
+        var reachable = _bdd.AddRef(initAllowed);
+        var edges = _saturationEdgeOrder;
+        var k = edges.Length;
+        var i = 0;
+
+        while (i < k)
+        {
+            var e = edges[i];
+            var te = _transitions[e];
+            if (te == BddManager.False)
+            {
+                i++;
+                continue;
+            }
+
+            var useGuard = applyControllableGuards && _events[e].IsControllable;
+            var guard = useGuard ? _controllableGuards[e] : BddManager.True;
+            if (useGuard && guard == BddManager.False)
+            {
+                i++;
+                continue;
+            }
+
+            var addedAny = false;
+            var frontier = _bdd.AddRef(reachable);
+            while (frontier != BddManager.False)
+            {
+                int src;
+                if (useGuard)
+                {
+                    src = _bdd.AddRef(_bdd.And(frontier, guard));
+                    _bdd.DelRef(frontier);
+                    frontier = BddManager.False;
+                    if (src == BddManager.False) break;
+                }
+                else
+                {
+                    src = frontier;
+                    frontier = BddManager.False;
+                }
+
+                var img = Image(e, te, src);
+                _bdd.DelRef(src);
+                if (img == BddManager.False) break;
+
+                var novel = _bdd.AddRef(_bdd.Diff(img, reachable));
+                _bdd.DelRef(img);
+                if (novel == BddManager.False) break;
+
+                int novelInN;
+                if (n == BddManager.True)
+                {
+                    novelInN = novel;
+                }
+                else
+                {
+                    novelInN = _bdd.AddRef(_bdd.And(novel, n));
+                    _bdd.DelRef(novel);
+                    if (novelInN == BddManager.False) break;
+                }
+
+                ReplaceRef(ref reachable, _bdd.Or(reachable, novelInN));
+                addedAny = true;
+
+                if (reachable == n)
+                {
+                    _bdd.DelRef(novelInN);
+                    return reachable;
+                }
+
+                frontier = novelInN;
+            }
+
+            _bdd.DelRef(frontier);
+
+            if (addedAny && i > 0)
+                i = 0;
+            else
+                i++;
+        }
+
+        return reachable;
+    }
+
     private int PreImage(int eventIndex, int relation, int stateSet)
     {
         if (relation == BddManager.False || stateSet == BddManager.False)
             return BddManager.False;
 
+        _imageOperations++;
         var renamed = _bdd.AddRef(_bdd.Rename(stateSet, _swapRenamingId[eventIndex]));
         var pre = _bdd.AddRef(_bdd.AndExists(relation, renamed, _nextCube[eventIndex]));
         _bdd.DelRef(renamed);
@@ -744,6 +996,7 @@ internal sealed partial class SymbolicSynthesisEngine
         if (relation == BddManager.False || stateSet == BddManager.False)
             return BddManager.False;
 
+        _imageOperations++;
         var imgNext = _bdd.AddRef(_bdd.AndExists(relation, stateSet, _curCube[eventIndex]));
         var img = _bdd.AddRef(_bdd.Rename(imgNext, _swapRenamingId[eventIndex]));
         _bdd.DelRef(imgNext);
@@ -1058,5 +1311,68 @@ internal sealed partial class SymbolicSynthesisEngine
             var cmp = StringComparer.Ordinal.Compare(names[a], names[b]);
             return cmp != 0 ? cmp : a.CompareTo(b);
         });
+    }
+
+    private static void ValidateReachabilityAlgorithm(SymbolicReachabilityAlgorithm algorithm)
+    {
+        if (algorithm != SymbolicReachabilityAlgorithm.Legacy &&
+            algorithm != SymbolicReachabilityAlgorithm.Chaining &&
+            algorithm != SymbolicReachabilityAlgorithm.Saturation)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(algorithm),
+                algorithm,
+                "Unsupported reachability algorithm.");
+        }
+    }
+
+    private static int ComputeEventTopLevel(
+        int eventIndex,
+        int[][] eventAutomata,
+        int[] bitCount,
+        int[] firstVar,
+        int totalVars)
+    {
+        var topLevel = totalVars;
+        var involved = eventAutomata[eventIndex];
+        for (var i = 0; i < involved.Length; i++)
+        {
+            var a = involved[i];
+            if (bitCount[a] == 0) continue;
+            var v = firstVar[a];
+            if (v < topLevel) topLevel = v;
+        }
+
+        return topLevel;
+    }
+
+    private static int[] ComputeSaturationEdgeOrder(
+        int[] baseEdgeOrder,
+        int[][] eventAutomata,
+        int[] bitCount,
+        int[] firstVar,
+        int totalVars)
+    {
+        var count = baseEdgeOrder.Length;
+        var sorted = new int[count];
+        if (count == 0) return sorted;
+
+        var topLevels = new int[eventAutomata.Length];
+        var baseRank = new int[eventAutomata.Length];
+        for (var i = 0; i < count; i++)
+        {
+            var e = baseEdgeOrder[i];
+            sorted[i] = e;
+            baseRank[e] = i;
+            topLevels[e] = ComputeEventTopLevel(e, eventAutomata, bitCount, firstVar, totalVars);
+        }
+
+        Array.Sort(sorted, (a, b) =>
+        {
+            var cmp = topLevels[b].CompareTo(topLevels[a]);
+            return cmp != 0 ? cmp : baseRank[a].CompareTo(baseRank[b]);
+        });
+
+        return sorted;
     }
 }

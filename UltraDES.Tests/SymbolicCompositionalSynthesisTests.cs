@@ -78,6 +78,17 @@ public class SymbolicCompositionalSynthesisTests
     public void RandomProblems_EqualMonolithicAndExplicitVariant(int seed) =>
         AssertSameAsMonolithicAndExplicit(() => CompositionalSynthesisTests.RandomProblem(seed));
 
+    [Fact]
+    public void PlantWithAnEmptyAlphabet_GetsItsOwnModule()
+    {
+        // regression (seed 20261847: plant G_2 has one state and no event): its module used to have no plant at all and
+        // MonolithicSupervisor threw "Sequence contains no elements" in both the explicit and the symbolic variant
+        AssertSameAsMonolithicAndExplicit(() => CompositionalSynthesisTests.RandomProblem(20261847));
+        var (p, s) = CompositionalSynthesisTests.TransferLine(2, 1);
+        var idle = new DFA(Array.Empty<(AbstractState, AbstractEvent, AbstractState)>(), new State("idle", Marking.Marked), "Idle");
+        AssertSameAsMonolithicAndExplicit(() => (p.Append(idle).ToList(), s));
+    }
+
     public static IEnumerable<object[]> ConflictSeeds() => Enumerable.Range(0, 80).Select(i => new object[] { 990000 + i });
 
     [Theory, MemberData(nameof(ConflictSeeds))]

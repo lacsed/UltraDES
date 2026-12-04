@@ -30,4 +30,6 @@ Tests below keep the textbook/documented assertion and are marked `[Fact(Skip = 
 
 - SymbolicSupervisor.ToDeterministicFiniteAutomaton (found during development, 2026-12-04; present in 0ecda82, fixed in 31554ed) dropped alphabet events that label no reachable transition (the DFA was rebuilt from transitions only), so the parallel composition of converted modular supervisors was too permissive (each module was still language-equivalent). Now an internal DFA constructor keeps the explicit alphabet (union of all plant and specification events); the symbolic tests check the alphabet of every conversion.
 
+- CompositionalModularSupervisor / CompositionalModularSymbolicSupervisor (found by the reachability tests, 2026-12-04; present since the compositional synthesis was added) threw "Sequence contains no elements" when a plant has an empty alphabet (no event): the module of an uncovered plant was built only from the plants sharing an event with it, so that plant's own module had no plant and MonolithicSupervisor failed on the empty plant list. Now the closure is seeded with the plant itself. Regression: `PlantWithAnEmptyAlphabet_GetsItsOwnModule` (random seed 20261847 and a transfer line with an extra idle plant).
+
 ## Open (not changed: conventions to decide and bugs outside the fixed groups)

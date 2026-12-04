@@ -431,7 +431,8 @@ public sealed partial class DeterministicFiniteAutomaton
         for (var p = 0; p < plantArray.Length; p++)
         {
             if (covered[p]) continue;
-            var localPlants = CompositionalSynthesisPlantClosure(plantAlphabets, Array.Empty<int>(), plantArray[p]._eventsUnion);
+            // Seed with p itself: a plant with an empty alphabet must still be in its own module.
+            var localPlants = CompositionalSynthesisPlantClosure(plantAlphabets, new[] { p }, plantArray[p]._eventsUnion);
             foreach (var i in localPlants) covered[i] = true;
             modules.Add(new CompositionalSynthesisModule<TSupervisor>(localPlants, new List<DFA> { plantArray[p] }));
         }

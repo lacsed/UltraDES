@@ -21,7 +21,9 @@ public sealed class SymbolicSynthesisStatistics
         int garbageCollections,
         int controlledBehaviorBddNodes,
         int supervisorBddNodes,
-        BigInteger reachableStates)
+        BigInteger reachableStates,
+        SymbolicReachabilityAlgorithm reachabilityAlgorithm = SymbolicReachabilityAlgorithm.Saturation,
+        long imageOperations = 0)
     {
         BddVariables = bddVariables;
         VariableOrderUsed = variableOrderUsed;
@@ -36,6 +38,8 @@ public sealed class SymbolicSynthesisStatistics
         ControlledBehaviorBddNodes = controlledBehaviorBddNodes;
         SupervisorBddNodes = supervisorBddNodes;
         ReachableStates = reachableStates;
+        ReachabilityAlgorithm = reachabilityAlgorithm;
+        ImageOperations = imageOperations;
     }
 
     /// <summary>
@@ -103,4 +107,14 @@ public sealed class SymbolicSynthesisStatistics
     /// Gets the number of reachable closed-loop states of the synthesized supervisor.
     /// </summary>
     public BigInteger ReachableStates { get; }
+
+    /// <summary>
+    /// Gets the reachability fixpoint algorithm used during synthesis.
+    /// </summary>
+    public SymbolicReachabilityAlgorithm ReachabilityAlgorithm { get; }
+
+    /// <summary>
+    /// Gets the total number of image and pre-image relational product operations performed during synthesis.
+    /// </summary>
+    public long ImageOperations { get; }
 }

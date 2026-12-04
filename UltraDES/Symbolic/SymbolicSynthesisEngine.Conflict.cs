@@ -11,6 +11,8 @@ internal sealed partial class SymbolicSynthesisEngine
         DeterministicFiniteAutomaton[] unionAutomata,
         SymbolicSynthesisOptions options)
     {
+        ValidateReachabilityAlgorithm(options.ReachabilityAlgorithm);
+
         _plants = Array.Empty<DeterministicFiniteAutomaton>();
         _specifications = Array.Empty<DeterministicFiniteAutomaton>();
         _automata = unionAutomata;
@@ -49,6 +51,7 @@ internal sealed partial class SymbolicSynthesisEngine
         _specInvolved = Array.Empty<int[]>();
         _resolvedExclusions = new List<(int AutomatonIndex, int StateCode)[]>();
         _uncontrollableEdgeOrder = Array.Empty<int>();
+        _saturationUncontrollableEdgeOrder = Array.Empty<int>();
         _controllableGuards = Array.Empty<int>();
 
         InitializeBddAndCubes(
@@ -62,6 +65,7 @@ internal sealed partial class SymbolicSynthesisEngine
             out _variableOrderUsed,
             out _weightedEventSpan,
             out _edgeOrder,
+            out _saturationEdgeOrder,
             out _firstVar,
             out _allCurrentVars,
             out _bdd,
@@ -89,6 +93,7 @@ internal sealed partial class SymbolicSynthesisEngine
         }
 
         options ??= new SymbolicSynthesisOptions();
+        ValidateReachabilityAlgorithm(options.ReachabilityAlgorithm);
 
         for (var i = 0; i < count; i++)
         {
@@ -255,7 +260,7 @@ internal sealed partial class SymbolicSynthesisEngine
             _bdd.DelRef(globalMarked);
             globalMarked = BddManager.False;
 
-            coreachable = BackwardReachability(reachable, _edgeOrder, markedReachable);
+            coreachable = BackwardReachability(reachable, _edgeOrder, _saturationEdgeOrder, markedReachable);
             _bdd.DelRef(markedReachable);
             markedReachable = BddManager.False;
 

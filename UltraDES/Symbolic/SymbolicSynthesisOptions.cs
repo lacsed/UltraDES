@@ -83,6 +83,33 @@ public enum SymbolicEdgeOrder
 }
 
 /// <summary>
+/// Specifies the fixpoint exploration strategy used for symbolic forward and backward reachability.
+/// </summary>
+public enum SymbolicReachabilityAlgorithm
+{
+    /// <summary>
+    /// Legacy strategy: frontier-based breadth-first search for forward reachability and repeated sweeps over all
+    /// edges in the configured <see cref="SymbolicEdgeOrder"/> for backward reachability.
+    /// </summary>
+    Legacy,
+
+    /// <summary>
+    /// Chaining strategy: repeated sweeps over the edges in the configured <see cref="SymbolicEdgeOrder"/>, applying
+    /// each edge to the entire current state set and merging newly reached states immediately before moving to the
+    /// next edge.
+    /// </summary>
+    Chaining,
+
+    /// <summary>
+    /// Saturation strategy (CIF / Ciardo-style): sorts edges deepest-first by the BDD level of their topmost
+    /// participating current-state variable (breaking ties by the configured <see cref="SymbolicEdgeOrder"/>),
+    /// saturating each edge exhaustively and restarting from the deepest edge whenever a higher-level edge adds new
+    /// states.
+    /// </summary>
+    Saturation
+}
+
+/// <summary>
 /// Specifies how state-exclusion requirements (<see cref="SymbolicStateExclusion"/>) are applied
 /// during symbolic supervisor synthesis.
 /// </summary>
@@ -157,6 +184,12 @@ public sealed class SymbolicSynthesisOptions
     /// <see cref="SymbolicEdgeOrder.ReverseModel"/>.
     /// </summary>
     public SymbolicEdgeOrder EdgeOrder { get; set; } = SymbolicEdgeOrder.ReverseModel;
+
+    /// <summary>
+    /// Gets or sets the reachability fixpoint algorithm used during synthesis and symbolic conflict checking.
+    /// Defaults to <see cref="SymbolicReachabilityAlgorithm.Saturation"/>.
+    /// </summary>
+    public SymbolicReachabilityAlgorithm ReachabilityAlgorithm { get; set; } = SymbolicReachabilityAlgorithm.Saturation;
 
     /// <summary>
     /// Gets or sets a value indicating whether the synthesized supervisor must be nonblocking.
