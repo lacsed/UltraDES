@@ -663,7 +663,7 @@ namespace UltraDES.PetriNets
         /// <remarks>
         /// Row and column ordering follows the internal hash-set iteration order; use <paramref name="placeIdx"/> and
         /// <paramref name="transitionIdx"/> to map nodes to indices. Unsigned arc weights are cast to <see cref="int"/>.
-        /// Time and space complexity are O(|P| · |T|) (Murata, 1989).
+        /// Time and space complexity are O(|P| · |T|).
         /// </remarks>
         public int[,] IncidenceMatrix(out Dictionary<Place,int> placeIdx, out Dictionary<Transition, int> transitionIdx)
         {

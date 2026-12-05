@@ -1503,11 +1503,11 @@ namespace UltraDES.Opacity
         /// <para>
         /// <b>Complexity:</b> For <paramref name="k"/> == 0, complexity matches
         /// <see cref="CurrentStepOpacity(DeterministicFiniteAutomaton, HashSet{AbstractEvent}, HashSet{AbstractState}, IEnumerable{AbstractState}, out DeterministicFiniteAutomaton)"/>.
-        /// For <paramref name="k"/> &gt; 0, unlike the <c>O(|Q| * (|Sigma_o| + 1)^k * 2^|Q|)</c> delayed-state
-        /// constructions of Saboori and Hadjicostis (2011), this implementation tracks explicit sets of
-        /// <c>(k + 1)</c>-state windows from <c>Q^(k + 1)</c>, yielding a theoretical worst-case bound of up to
-        /// <c>2^(|Q|^(k + 1))</c> estimator states (and <c>O(|E| * |Q|^2 * |Sigma_o|)</c> work per expanded estimate
-        /// <c>E</c>), though in practice only reachable synchronized windows are explored.
+        /// For <paramref name="k"/> &gt; 0, this implementation tracks explicit sets of <c>(k + 1)</c>-state windows
+        /// from <c>Q^(k + 1)</c>, so the number of estimator states is at most <c>2^(|Q|^(k + 1))</c> in the worst case
+        /// (and <c>O(|E| * |Q|^2 * |Sigma_o|)</c> work per expanded estimate <c>E</c>), although in practice only
+        /// reachable windows are explored. The bound is a property of this implementation and is not taken from the
+        /// complexity analysis of the reference below.
         /// </para>
         /// <para>
         /// Reference: A. Saboori and C. N. Hadjicostis, "Verification of K-Step Opacity and Analysis of Its
