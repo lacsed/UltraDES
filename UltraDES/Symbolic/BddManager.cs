@@ -6,57 +6,69 @@ using System.Runtime.CompilerServices;
 namespace UltraDES.Symbolic;
 
 /// <summary>
-/// A self-contained, dependency-free manager of reduced ordered binary decision diagrams (ROBDDs)
-/// with BuDDy-style integer node handles.
+/// Manages reduced ordered binary decision diagrams (ROBDDs) using integer node handles,
+/// a hashed unique table, direct-mapped operation caches, and mark-and-sweep garbage collection.
 /// </summary>
 /// <remarks>
 /// <para>
 /// <b>Representation.</b> Every BDD node is identified by an <see cref="int"/> handle. The handles
-/// <see cref="False"/> (0) and <see cref="True"/> (1) are the terminal nodes. Variables are numbered
-/// <c>0 .. VariableCount - 1</c> and the variable index is also its level in the fixed variable order:
-/// variable 0 is closest to the root. There is no dynamic variable reordering. Terminals are reported at level
-/// <see cref="VariableCount"/>. Nodes are stored in a struct-of-arrays node table with a hashed unique table, so
-/// two handles are equal if and only if they denote the same Boolean function (canonicity).
+/// <see cref="False"/> (<c>0</c>) and <see cref="True"/> (<c>1</c>) are the permanently alive terminal nodes.
+/// Boolean variables are numbered <c>0 .. VariableCount - 1</c>, where the variable index is also its level in the
+/// fixed variable order (variable <c>0</c> is closest to the root; dynamic variable reordering is not supported).
+/// Terminals are reported at level <see cref="VariableCount"/>. Non-terminal nodes obey the standard ROBDD
+/// reduction rules (no redundant node with equal low and high children, and no duplicate <c>(level, low, high)</c>
+/// triples) and are stored in a struct-of-arrays node table indexed by a power-of-two chained unique table, ensuring
+/// canonical representation: two handles are equal if and only if they represent the same Boolean function.
 /// </para>
 /// <para>
-/// <b>Reference counting and garbage collection contract.</b> Garbage collection can only run (a) when a new node
-/// must be allocated and the node table is full, or (b) when <see cref="CollectGarbage"/> is called explicitly.
-/// The roots of the mark phase are: every node whose external reference count is positive (see
-/// <see cref="AddRef"/> / <see cref="DelRef"/>), the operands of every public operation currently executing, and
-/// every intermediate result currently held on the recursion stack of the running operation (these are kept on an
-/// internal protection stack). All nodes reachable from these roots survive a collection; every other node may be
-/// freed and its handle reused later.
+/// <b>Operation caches and sizing.</b> Five separate direct-mapped computed tables cache results for unary/binary
+/// Boolean operations, if-then-else (<see cref="Ite"/>), quantification (<see cref="Exists"/>, <see cref="ForAll"/>),
+/// relational products (<see cref="AndExists"/>), and miscellaneous operations (<see cref="Rename"/>,
+/// <see cref="Restrict"/>). The node table capacity is bounded between <c>4</c> and <c>2^30</c> slots, and each
+/// cache size is a power of two bounded by <c>2^26</c>.
 /// </para>
 /// <para>
-/// A node returned by an operation is <b>not</b> referenced. It stays valid until the next operation that may
-/// allocate nodes (or the next explicit collection). A caller that keeps a node across later operations must call
-/// <see cref="AddRef"/> on it, and <see cref="DelRef"/> when it no longer needs it. Passing a handle of a node that
-/// has been freed is detected when the slot is still free (an <see cref="ArgumentOutOfRangeException"/> is thrown),
-/// but cannot be detected once the slot has been reused by a different node.
+/// <b>Reference counting and garbage collection contract.</b> Garbage collection runs only when (a) a new node must
+/// be allocated while the free list is empty, or (b) <see cref="CollectGarbage"/> is called explicitly. The mark
+/// roots are: every node with a positive external reference count (managed via <see cref="AddRef"/> and
+/// <see cref="DelRef"/>), the operands of every currently executing public operation, and all live intermediate
+/// results held on the internal protection stack. Reachable nodes survive collection; unreachable slots are reclaimed
+/// and may later be reused.
 /// </para>
 /// <para>
-/// After every collection all operation caches are cleared, so no cache entry can ever refer to a freed or reused
-/// node. If, after a collection, fewer than 20% of the slots of the node table are free, the table capacity is
-/// doubled and the unique table is rehashed.
+/// Handles returned by operations are <b>not</b> externally referenced and remain valid only until the next operation
+/// that allocates nodes or triggers collection. Callers that retain handles across subsequent operations must protect
+/// them with <see cref="AddRef"/> and release them with <see cref="DelRef"/>. Passing a handle whose slot is
+/// currently free throws <see cref="ArgumentOutOfRangeException"/>, but reuse of a previously freed slot by a newer
+/// node cannot be detected. After every collection, all operation caches are cleared; if fewer than 20% of slots
+/// remain free, the node table capacity doubles (up to <c>2^30</c>), the unique table is rehashed, and adaptive
+/// caches double up to <see cref="MaxCacheSize"/>.
 /// </para>
 /// <para>
 /// <b>Metrics.</b> <see cref="OperationCount"/> counts recursive expansion steps (non-terminal cases that missed
-/// the computed table) of all recursive operations; this is the "BDD operation count" metric of Thuijsman,
-/// Hendriks and Reniers (2024), Discrete Event Dynamic Systems 34:689-732, Section 3.2. <see cref="PeakUsedNodes"/>
-/// approximates (or, with <see cref="ExactPeakTracking"/>, computes exactly) the "peak used BDD nodes" metric of the
-/// same paper, Section 3.1.
+/// their computed table) across all recursive operations, matching the BDD operation count metric of Thuijsman,
+/// Hendriks and Reniers (2024), Section 3.2. <see cref="PeakUsedNodes"/> tracks the peak live node count reachable
+/// from external roots (approximated at collections and <see cref="CountUsedNodes"/> calls, or computed exactly when
+/// <see cref="ExactPeakTracking"/> is <c>true</c>), matching Section 3.1 of the same work.
 /// </para>
 /// <para>
-/// <b>Thread safety.</b> This class is not thread safe. A manager and all its nodes must be used by a single
-/// thread at a time.
+/// <b>Thread safety.</b> Instances are not thread-safe. A manager and all handles allocated by it must be accessed
+/// from a single thread at a time.
+/// </para>
+/// <para>
+/// References:
+/// R. E. Bryant, "Graph-Based Algorithms for Boolean Function Manipulation", IEEE Transactions on Computers C-35(8),
+/// 677-691, 1986. doi:10.1109/TC.1986.1676819;
+/// S. B. Thuijsman, D. Hendriks and M. A. Reniers, "Reducing the computational effort of symbolic supervisor
+/// synthesis", Discrete Event Dynamic Systems 34, 689-732, 2024. doi:10.1007/s10626-024-00403-4
 /// </para>
 /// </remarks>
 public sealed class BddManager
 {
-    /// <summary>Handle of the constant-false terminal node.</summary>
+    /// <summary>Handle (<c>0</c>) of the constant-false terminal node, permanently alive at level <see cref="VariableCount"/>.</summary>
     public const int False = 0;
 
-    /// <summary>Handle of the constant-true terminal node.</summary>
+    /// <summary>Handle (<c>1</c>) of the constant-true terminal node, permanently alive at level <see cref="VariableCount"/>.</summary>
     public const int True = 1;
 
     // Operation tags used as keys of the computed tables (0 is reserved for "empty entry").
@@ -124,19 +136,28 @@ public sealed class BddManager
     private int _garbageCollections;
 
     /// <summary>
-    /// Creates a new BDD manager with fixed-size operation caches.
+    /// Initializes a new <see cref="BddManager"/> with fixed-size operation caches.
     /// </summary>
-    /// <param name="variableCount">Number of Boolean variables (levels); must be non-negative.</param>
+    /// <param name="variableCount">
+    /// Number of Boolean variables (levels); must be in the range <c>[0, int.MaxValue)</c>.
+    /// </param>
     /// <param name="initialNodeCapacity">
-    /// Initial number of slots of the node table (including the two terminal slots); must be positive. Values below 4
-    /// are raised to 4. The table grows automatically when needed.
+    /// Initial number of slots in the node table, including the two terminal slots; must be positive.
+    /// Values below <c>4</c> are raised to <c>4</c> and values above <c>2^30</c> are clamped to <c>2^30</c>.
+    /// The table grows automatically when needed.
     /// </param>
     /// <param name="cacheSize">
-    /// Fixed number of entries of each operation cache (computed table); must be positive. It is rounded up to a power of two.
+    /// Fixed number of entries in each of the five operation caches; must be positive.
+    /// Rounded up to the next power of two, capped at <c>2^26</c>.
     /// </param>
+    /// <remarks>
+    /// Allocates the node table, unique-table buckets, traversal scratch buffers, and five fixed-size direct-mapped
+    /// computed tables in O(C + S) time and space, where C is the clamped initial node capacity and S is the rounded
+    /// cache size.
+    /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// <paramref name="variableCount"/> is negative, or <paramref name="initialNodeCapacity"/> or
-    /// <paramref name="cacheSize"/> is not positive.
+    /// <paramref name="variableCount"/> is negative or equal to <see cref="int.MaxValue"/>, or
+    /// <paramref name="initialNodeCapacity"/> or <paramref name="cacheSize"/> is less than or equal to zero.
     /// </exception>
     public BddManager(int variableCount, int initialNodeCapacity = 1 << 16, int cacheSize = 1 << 16)
     {
@@ -154,24 +175,37 @@ public sealed class BddManager
     }
 
     /// <summary>
-    /// Creates a new BDD manager with adaptive operation caches that start at <paramref name="initialCacheSize"/>
-    /// and double whenever the node table grows, up to <paramref name="maxCacheSize"/>.
+    /// Initializes a new <see cref="BddManager"/> with adaptive operation caches that start at
+    /// <paramref name="initialCacheSize"/> and double whenever the node table grows, up to
+    /// <paramref name="maxCacheSize"/>.
     /// </summary>
-    /// <param name="variableCount">Number of Boolean variables (levels); must be non-negative.</param>
+    /// <param name="variableCount">
+    /// Number of Boolean variables (levels); must be in the range <c>[0, int.MaxValue)</c>.
+    /// </param>
     /// <param name="initialNodeCapacity">
-    /// Initial number of slots of the node table (including the two terminal slots); must be positive. Values below 4
-    /// are raised to 4. The table grows automatically when needed.
+    /// Initial number of slots in the node table, including the two terminal slots; must be positive.
+    /// Values below <c>4</c> are raised to <c>4</c> and values above <c>2^30</c> are clamped to <c>2^30</c>.
+    /// The table grows automatically when needed.
     /// </param>
     /// <param name="initialCacheSize">
-    /// Initial number of entries of each operation cache (computed table); must be positive. It is rounded up to a power of two.
+    /// Initial number of entries in each of the five operation caches; must be positive.
+    /// Rounded up to the next power of two, capped at <c>2^26</c>.
     /// </param>
     /// <param name="maxCacheSize">
-    /// Maximum number of entries of each operation cache; must be positive. It is rounded up to a power of two. If
-    /// less than or equal to <paramref name="initialCacheSize"/>, the caches remain fixed at the initial size.
+    /// Maximum number of entries in each operation cache; must be positive.
+    /// Rounded up to the next power of two, capped at <c>2^26</c>. If less than or equal to the rounded
+    /// <paramref name="initialCacheSize"/>, the caches remain fixed at the initial size.
     /// </param>
+    /// <remarks>
+    /// Allocates the node table, unique-table buckets, traversal scratch buffers, and five direct-mapped computed
+    /// tables in O(C + S) time and space, where C is the clamped initial node capacity and S is the rounded initial
+    /// cache size. Whenever the node table grows to a new capacity C', each cache whose size is strictly less than
+    /// <c>min(MaxCacheSize, C')</c> doubles in size.
+    /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// <paramref name="variableCount"/> is negative, or <paramref name="initialNodeCapacity"/>,
-    /// <paramref name="initialCacheSize"/>, or <paramref name="maxCacheSize"/> is not positive.
+    /// <paramref name="variableCount"/> is negative or equal to <see cref="int.MaxValue"/>, or
+    /// <paramref name="initialNodeCapacity"/>, <paramref name="initialCacheSize"/>, or
+    /// <paramref name="maxCacheSize"/> is less than or equal to zero.
     /// </exception>
     public BddManager(int variableCount, int initialNodeCapacity, int initialCacheSize, int maxCacheSize)
     {
@@ -246,65 +280,79 @@ public sealed class BddManager
 
     #region Properties and statistics
 
-    /// <summary>Gets the number of Boolean variables managed by this instance.</summary>
+    /// <summary>
+    /// Gets the fixed number of Boolean variables managed by this instance.
+    /// Valid variable indices are <c>0</c> through <c>VariableCount - 1</c>; terminals lie at level <c>VariableCount</c>.
+    /// </summary>
     public int VariableCount => _variableCount;
 
     /// <summary>
-    /// Gets the number of recursive expansion steps (non-terminal cases that missed the computed table) performed by
-    /// all recursive operations since construction or the last <see cref="ResetStatistics"/>.
+    /// Gets the cumulative number of recursive expansion steps (non-terminal cases that missed their computed table)
+    /// performed by all recursive operations since construction or the last call to <see cref="ResetStatistics"/>.
     /// </summary>
     /// <remarks>
-    /// This is the "BDD operation count" metric of Thuijsman, Hendriks and Reniers (2024), DEDS 34:689-732,
-    /// Section 3.2.
+    /// Corresponds to the BDD operation count metric of Thuijsman, Hendriks and Reniers (2024), Section 3.2.
     /// </remarks>
     public long OperationCount => _operationCount;
 
-    /// <summary>Gets the number of currently allocated non-terminal nodes, whether still reachable or dead.</summary>
+    /// <summary>
+    /// Gets the number of currently allocated non-terminal slots in the node table, including both live and
+    /// uncollected dead nodes.
+    /// </summary>
     public int AllocatedNodes => _capacity - 2 - _freeCount;
 
     /// <summary>
-    /// Gets the maximum value of <see cref="AllocatedNodes"/> observed since construction or the last
+    /// Gets the maximum value of <see cref="AllocatedNodes"/> observed since construction or the last call to
     /// <see cref="ResetStatistics"/>.
     /// </summary>
     public int PeakAllocatedNodes => _peakAllocatedNodes;
 
     /// <summary>
-    /// Gets the maximum number of used nodes observed, where the used nodes are the non-terminal nodes reachable from
-    /// externally referenced nodes (reference count greater than zero; the internal protection stack is not considered).
+    /// Gets the maximum number of live used non-terminal nodes observed since construction or the last call to
+    /// <see cref="ResetStatistics"/>, where used nodes are non-terminal nodes reachable from externally referenced
+    /// nodes (positive reference count; the internal protection stack is excluded).
     /// </summary>
     /// <remarks>
-    /// The value is updated at every garbage collection and at every call of <see cref="CountUsedNodes"/>. When
-    /// <see cref="ExactPeakTracking"/> is enabled it is additionally updated right before every <see cref="DelRef"/>
-    /// that makes a reference count drop to zero, which yields the exact metric of Thuijsman, Hendriks and Reniers
-    /// (2024), Section 3.1.
+    /// Updated at every garbage collection and every call to <see cref="CountUsedNodes"/>. When
+    /// <see cref="ExactPeakTracking"/> is <c>true</c>, it is additionally updated immediately before every
+    /// <see cref="DelRef"/> that decrements a node's reference count to zero, yielding the exact peak used BDD nodes
+    /// metric of Thuijsman, Hendriks and Reniers (2024), Section 3.1.
     /// </remarks>
     public int PeakUsedNodes => _peakUsedNodes;
 
     /// <summary>
-    /// Gets or sets a value indicating whether the used nodes are counted right before every <see cref="DelRef"/>
-    /// that makes a reference count drop to zero, so that <see cref="PeakUsedNodes"/> is exact. Each such count
-    /// costs time proportional to the size of the node table, so this is disabled by default.
+    /// Gets or sets a value indicating whether <see cref="DelRef"/> recounts live used nodes immediately before
+    /// any reference count drops from <c>1</c> to <c>0</c>, ensuring that <see cref="PeakUsedNodes"/> is exact.
+    /// Defaults to <c>false</c>.
     /// </summary>
+    /// <remarks>
+    /// Each recount executes <see cref="CountUsedNodes"/> in O(<see cref="Capacity"/>) time, which can add
+    /// substantial overhead when enabled during large symbolic computations.
+    /// </remarks>
     public bool ExactPeakTracking { get; set; }
 
     /// <summary>
-    /// Gets the number of garbage collections performed since construction or the last <see cref="ResetStatistics"/>.
+    /// Gets the number of garbage collections performed (automatically during allocation or via
+    /// <see cref="CollectGarbage"/>) since construction or the last call to <see cref="ResetStatistics"/>.
     /// </summary>
     public int GarbageCollections => _garbageCollections;
 
-    /// <summary>Gets the current number of slots of the node table, including the two terminal slots.</summary>
+    /// <summary>Gets the current total number of slots in the node table, including the two reserved terminal slots.</summary>
     public int Capacity => _capacity;
 
-    /// <summary>Gets the current number of entries of each operation cache.</summary>
+    /// <summary>Gets the current number of entries (always a power of two) in each of the five operation caches.</summary>
     public int CacheSize => _applyCache.Size;
 
-    /// <summary>Gets the maximum number of entries to which each operation cache may grow.</summary>
+    /// <summary>
+    /// Gets the upper bound (a power of two, at most <c>2^26</c>) to which each operation cache may grow as the
+    /// node table expands.
+    /// </summary>
     public int MaxCacheSize => _maxCacheSize;
 
     /// <summary>
-    /// Resets the statistics: <see cref="OperationCount"/> and <see cref="GarbageCollections"/> become zero,
-    /// <see cref="PeakAllocatedNodes"/> becomes the current <see cref="AllocatedNodes"/>, and
-    /// <see cref="PeakUsedNodes"/> becomes zero.
+    /// Resets the recorded statistics counters in O(1) time: sets <see cref="OperationCount"/>,
+    /// <see cref="GarbageCollections"/>, and <see cref="PeakUsedNodes"/> to <c>0</c>, and sets
+    /// <see cref="PeakAllocatedNodes"/> to the current <see cref="AllocatedNodes"/>.
     /// </summary>
     public void ResetStatistics()
     {
@@ -315,10 +363,15 @@ public sealed class BddManager
     }
 
     /// <summary>
-    /// Counts the used nodes, i.e. the distinct non-terminal nodes reachable from the nodes whose external reference
-    /// count is positive, and updates <see cref="PeakUsedNodes"/>.
+    /// Counts the distinct non-terminal nodes reachable from all nodes with a positive external reference count
+    /// (excluding the internal protection stack) and updates <see cref="PeakUsedNodes"/> if the count exceeds it.
     /// </summary>
-    /// <returns>The number of used nodes.</returns>
+    /// <returns>The number of currently used non-terminal nodes.</returns>
+    /// <remarks>
+    /// Scans all slots in the node table for externally referenced roots, performs an iterative depth-first mark
+    /// traversal, and clears the mark array. Does not allocate BDD nodes or modify reference counts.
+    /// Complexity: O(<see cref="Capacity"/>) time and O(<see cref="Capacity"/>) worst-case auxiliary stack space.
+    /// </remarks>
     public int CountUsedNodes()
     {
         var used = MarkExternalRoots();
@@ -332,12 +385,12 @@ public sealed class BddManager
     #region Reference counting and garbage collection
 
     /// <summary>
-    /// Increments the external reference count of a node, protecting it (and all nodes reachable from it) from garbage
-    /// collection. Terminals are always alive; calling this method on them has no effect.
+    /// Increments the external reference count of a node, protecting it and all nodes reachable from it from garbage
+    /// collection. Calling this method on <see cref="False"/> or <see cref="True"/> has no effect.
     /// </summary>
-    /// <param name="f">The node.</param>
-    /// <returns><paramref name="f"/>, for convenience.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="f"/> is not a valid node handle.</exception>
+    /// <param name="f">The handle of a live BDD node owned by this manager.</param>
+    /// <returns><paramref name="f"/> unchanged, for convenient inline usage.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="f"/> is not a live node handle of this manager.</exception>
     public int AddRef(int f)
     {
         ValidateNode(f, nameof(f));
@@ -346,12 +399,19 @@ public sealed class BddManager
     }
 
     /// <summary>
-    /// Decrements the external reference count of a node. Terminals are always alive; calling this method on them has
-    /// no effect.
+    /// Decrements the external reference count of a node. Calling this method on <see cref="False"/> or
+    /// <see cref="True"/> has no effect.
     /// </summary>
-    /// <param name="f">The node.</param>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="f"/> is not a valid node handle.</exception>
-    /// <exception cref="InvalidOperationException">The reference count of <paramref name="f"/> is already zero.</exception>
+    /// <param name="f">The handle of a live BDD node owned by this manager.</param>
+    /// <remarks>
+    /// When <see cref="ExactPeakTracking"/> is <c>true</c> and the reference count of <paramref name="f"/> is
+    /// dropping from <c>1</c> to <c>0</c>, <see cref="CountUsedNodes"/> is invoked before decrementing, increasing
+    /// the time complexity of that call from O(1) to O(<see cref="Capacity"/>).
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="f"/> is not a live node handle of this manager.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="f"/> is a non-terminal node whose external reference count is already zero.
+    /// </exception>
     public void DelRef(int f)
     {
         ValidateNode(f, nameof(f));
@@ -364,10 +424,25 @@ public sealed class BddManager
     }
 
     /// <summary>
-    /// Runs a garbage collection immediately: frees every node that is not reachable from a referenced node (or from
-    /// the operands and intermediate results of a running operation), clears all operation caches and, if fewer than
-    /// 20% of the slots are free afterwards, doubles the node table.
+    /// Runs a mark-and-sweep garbage collection immediately, reclaiming unreachable non-terminal nodes, clearing all
+    /// operation caches, and growing the node table if fewer than 20% of slots remain free.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The collection marks all nodes reachable from external roots (updating <see cref="PeakUsedNodes"/>), marks
+    /// nodes on the internal protection stack, sweeps all non-terminal slots to rebuild unique-table hash chains and
+    /// the free list, increments <see cref="GarbageCollections"/>, and clears all five computed tables. If fewer than
+    /// 20% of slots are free after sweeping, the node table capacity doubles (up to <c>2^30</c>), the unique table is
+    /// rehashed, and each adaptive cache below <c>min(MaxCacheSize, newCapacity)</c> doubles.
+    /// </para>
+    /// <para>
+    /// Complexity: O(<see cref="Capacity"/> + <see cref="CacheSize"/>) time, plus O(<see cref="Capacity"/>) array
+    /// reallocation when the node table grows.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="OutOfMemoryException">
+    /// The node table is already at maximum capacity (<c>2^30</c> slots) and no slots could be reclaimed.
+    /// </exception>
     public void CollectGarbage() => CollectGarbageInternal();
 
     private void CollectGarbageInternal()
@@ -673,30 +748,53 @@ public sealed class BddManager
 
     #region Literals and Boolean operations
 
-    /// <summary>Returns the BDD of the positive literal of variable <paramref name="v"/>.</summary>
-    /// <param name="v">The variable index.</param>
-    /// <returns>The node representing the function <c>x_v</c>.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="v"/> is not a valid variable index.</exception>
+    /// <summary>Returns the unreferenced BDD handle of the positive literal for variable <paramref name="v"/>.</summary>
+    /// <param name="v">Zero-based variable index in <c>[0, VariableCount)</c>.</param>
+    /// <returns>An unreferenced handle representing the Boolean function <c>x_v</c>.</returns>
+    /// <remarks>
+    /// Looks up or creates the unique node <c>(v, False, True)</c> in O(1) expected amortized time
+    /// (O(<see cref="Capacity"/> + <see cref="CacheSize"/>) if node allocation triggers garbage collection).
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="v"/> is outside <c>[0, VariableCount)</c>.</exception>
+    /// <exception cref="OutOfMemoryException">
+    /// Node allocation required growing the node table beyond maximum capacity (<c>2^30</c> slots) with no free slots.
+    /// </exception>
     public int Var(int v)
     {
         ValidateVariable(v, nameof(v));
         return MakeNode(v, False, True);
     }
 
-    /// <summary>Returns the BDD of the negative literal of variable <paramref name="v"/>.</summary>
-    /// <param name="v">The variable index.</param>
-    /// <returns>The node representing the function <c>not x_v</c>.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="v"/> is not a valid variable index.</exception>
+    /// <summary>Returns the unreferenced BDD handle of the negative literal for variable <paramref name="v"/>.</summary>
+    /// <param name="v">Zero-based variable index in <c>[0, VariableCount)</c>.</param>
+    /// <returns>An unreferenced handle representing the Boolean function <c>not x_v</c>.</returns>
+    /// <remarks>
+    /// Looks up or creates the unique node <c>(v, True, False)</c> in O(1) expected amortized time
+    /// (O(<see cref="Capacity"/> + <see cref="CacheSize"/>) if node allocation triggers garbage collection).
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="v"/> is outside <c>[0, VariableCount)</c>.</exception>
+    /// <exception cref="OutOfMemoryException">
+    /// Node allocation required growing the node table beyond maximum capacity (<c>2^30</c> slots) with no free slots.
+    /// </exception>
     public int NotVar(int v)
     {
         ValidateVariable(v, nameof(v));
         return MakeNode(v, True, False);
     }
 
-    /// <summary>Computes the negation of a function.</summary>
-    /// <param name="f">The operand.</param>
-    /// <returns>The node representing <c>not f</c>.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="f"/> is not a valid node handle.</exception>
+    /// <summary>Computes the logical negation of a Boolean function.</summary>
+    /// <param name="f">Handle of a live BDD node owned by this manager.</param>
+    /// <returns>An unreferenced handle representing <c>not f</c>.</returns>
+    /// <remarks>
+    /// Performs memoized top-down recursion over the ROBDD using the apply computed table, protecting
+    /// <paramref name="f"/> and intermediate cofactors on the internal protection stack.
+    /// Complexity: O(|f|) time and space with an uncolliding computed table, where |f| is the number of nodes in
+    /// <paramref name="f"/> (direct-mapped cache collisions can trigger recomputation in the worst case).
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="f"/> is not a live node handle of this manager.</exception>
+    /// <exception cref="OutOfMemoryException">
+    /// Node allocation required growing the node table beyond maximum capacity (<c>2^30</c> slots) with no free slots.
+    /// </exception>
     public int Not(int f)
     {
         ValidateNode(f, nameof(f));
@@ -712,54 +810,112 @@ public sealed class BddManager
         }
     }
 
-    /// <summary>Computes the conjunction of two functions.</summary>
-    /// <param name="f">The first operand.</param>
-    /// <param name="g">The second operand.</param>
-    /// <returns>The node representing <c>f and g</c>.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">An operand is not a valid node handle.</exception>
+    /// <summary>Computes the logical conjunction of two Boolean functions.</summary>
+    /// <param name="f">Handle of the first live BDD operand.</param>
+    /// <param name="g">Handle of the second live BDD operand.</param>
+    /// <returns>An unreferenced handle representing <c>f and g</c>.</returns>
+    /// <remarks>
+    /// Uses Bryant's top-down memoized <c>Apply</c> recursion (Bryant, 1986) with terminal/identity short-circuiting
+    /// and commutative operand canonicalization (<c>f &lt;= g</c>) for cache sharing.
+    /// Complexity: O(|f| * |g|) time and space with an uncolliding computed table, where |f| and |g| are the node
+    /// counts of the operands (direct-mapped cache collisions can increase work in the worst case).
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="f"/> or <paramref name="g"/> is not a live node handle.</exception>
+    /// <exception cref="OutOfMemoryException">
+    /// Node allocation required growing the node table beyond maximum capacity (<c>2^30</c> slots) with no free slots.
+    /// </exception>
     public int And(int f, int g) => Apply(OpAnd, f, g);
 
-    /// <summary>Computes the disjunction of two functions.</summary>
-    /// <param name="f">The first operand.</param>
-    /// <param name="g">The second operand.</param>
-    /// <returns>The node representing <c>f or g</c>.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">An operand is not a valid node handle.</exception>
+    /// <summary>Computes the logical disjunction of two Boolean functions.</summary>
+    /// <param name="f">Handle of the first live BDD operand.</param>
+    /// <param name="g">Handle of the second live BDD operand.</param>
+    /// <returns>An unreferenced handle representing <c>f or g</c>.</returns>
+    /// <remarks>
+    /// Uses Bryant's top-down memoized <c>Apply</c> recursion (Bryant, 1986) with terminal/identity short-circuiting
+    /// and commutative operand canonicalization (<c>f &lt;= g</c>).
+    /// Complexity: O(|f| * |g|) time and space with an uncolliding computed table.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="f"/> or <paramref name="g"/> is not a live node handle.</exception>
+    /// <exception cref="OutOfMemoryException">
+    /// Node allocation required growing the node table beyond maximum capacity (<c>2^30</c> slots) with no free slots.
+    /// </exception>
     public int Or(int f, int g) => Apply(OpOr, f, g);
 
-    /// <summary>Computes the exclusive disjunction of two functions.</summary>
-    /// <param name="f">The first operand.</param>
-    /// <param name="g">The second operand.</param>
-    /// <returns>The node representing <c>f xor g</c>.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">An operand is not a valid node handle.</exception>
+    /// <summary>Computes the exclusive disjunction (XOR) of two Boolean functions.</summary>
+    /// <param name="f">Handle of the first live BDD operand.</param>
+    /// <param name="g">Handle of the second live BDD operand.</param>
+    /// <returns>An unreferenced handle representing <c>f xor g</c>.</returns>
+    /// <remarks>
+    /// Uses Bryant's top-down memoized <c>Apply</c> recursion (Bryant, 1986) with commutative operand canonicalization
+    /// and delegation to negation when either operand is <see cref="True"/>.
+    /// Complexity: O(|f| * |g|) time and space with an uncolliding computed table.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="f"/> or <paramref name="g"/> is not a live node handle.</exception>
+    /// <exception cref="OutOfMemoryException">
+    /// Node allocation required growing the node table beyond maximum capacity (<c>2^30</c> slots) with no free slots.
+    /// </exception>
     public int Xor(int f, int g) => Apply(OpXor, f, g);
 
-    /// <summary>Computes the implication of two functions.</summary>
-    /// <param name="f">The antecedent.</param>
-    /// <param name="g">The consequent.</param>
-    /// <returns>The node representing <c>f implies g</c>, i.e. <c>(not f) or g</c>.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">An operand is not a valid node handle.</exception>
+    /// <summary>Computes the logical implication of two Boolean functions.</summary>
+    /// <param name="f">Handle of the antecedent live BDD operand.</param>
+    /// <param name="g">Handle of the consequent live BDD operand.</param>
+    /// <returns>An unreferenced handle representing <c>(not f) or g</c>.</returns>
+    /// <remarks>
+    /// Uses Bryant's top-down memoized <c>Apply</c> recursion (Bryant, 1986) with terminal/identity short-circuiting.
+    /// Complexity: O(|f| * |g|) time and space with an uncolliding computed table.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="f"/> or <paramref name="g"/> is not a live node handle.</exception>
+    /// <exception cref="OutOfMemoryException">
+    /// Node allocation required growing the node table beyond maximum capacity (<c>2^30</c> slots) with no free slots.
+    /// </exception>
     public int Implies(int f, int g) => Apply(OpImplies, f, g);
 
-    /// <summary>Computes the equivalence (exclusive nor) of two functions.</summary>
-    /// <param name="f">The first operand.</param>
-    /// <param name="g">The second operand.</param>
-    /// <returns>The node representing <c>f iff g</c>.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">An operand is not a valid node handle.</exception>
+    /// <summary>Computes the logical equivalence (XNOR / biconditional) of two Boolean functions.</summary>
+    /// <param name="f">Handle of the first live BDD operand.</param>
+    /// <param name="g">Handle of the second live BDD operand.</param>
+    /// <returns>An unreferenced handle representing <c>f iff g</c>.</returns>
+    /// <remarks>
+    /// Uses Bryant's top-down memoized <c>Apply</c> recursion (Bryant, 1986) with commutative operand canonicalization
+    /// and delegation to negation when either operand is <see cref="False"/>.
+    /// Complexity: O(|f| * |g|) time and space with an uncolliding computed table.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="f"/> or <paramref name="g"/> is not a live node handle.</exception>
+    /// <exception cref="OutOfMemoryException">
+    /// Node allocation required growing the node table beyond maximum capacity (<c>2^30</c> slots) with no free slots.
+    /// </exception>
     public int Equiv(int f, int g) => Apply(OpEquiv, f, g);
 
-    /// <summary>Computes the difference of two functions.</summary>
-    /// <param name="f">The first operand.</param>
-    /// <param name="g">The second operand.</param>
-    /// <returns>The node representing <c>f and not g</c>.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">An operand is not a valid node handle.</exception>
+    /// <summary>Computes the Boolean difference (set subtraction) of two Boolean functions.</summary>
+    /// <param name="f">Handle of the minuend live BDD operand.</param>
+    /// <param name="g">Handle of the subtrahend live BDD operand.</param>
+    /// <returns>An unreferenced handle representing <c>f and not g</c>.</returns>
+    /// <remarks>
+    /// Uses Bryant's top-down memoized <c>Apply</c> recursion (Bryant, 1986) with terminal/identity short-circuiting.
+    /// Complexity: O(|f| * |g|) time and space with an uncolliding computed table.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="f"/> or <paramref name="g"/> is not a live node handle.</exception>
+    /// <exception cref="OutOfMemoryException">
+    /// Node allocation required growing the node table beyond maximum capacity (<c>2^30</c> slots) with no free slots.
+    /// </exception>
     public int Diff(int f, int g) => Apply(OpDiff, f, g);
 
-    /// <summary>Computes the if-then-else of three functions.</summary>
-    /// <param name="f">The condition.</param>
-    /// <param name="g">The function selected where <paramref name="f"/> is true.</param>
-    /// <param name="h">The function selected where <paramref name="f"/> is false.</param>
-    /// <returns>The node representing <c>(f and g) or (not f and h)</c>.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">An operand is not a valid node handle.</exception>
+    /// <summary>Computes the ternary if-then-else operation of three Boolean functions.</summary>
+    /// <param name="f">Handle of the condition live BDD operand.</param>
+    /// <param name="g">Handle of the branch selected where <paramref name="f"/> evaluates to <c>true</c>.</param>
+    /// <param name="h">Handle of the branch selected where <paramref name="f"/> evaluates to <c>false</c>.</param>
+    /// <returns>An unreferenced handle representing <c>(f and g) or (not f and h)</c>.</returns>
+    /// <remarks>
+    /// Evaluates Shannon expansion recursively over the smallest top variable among <paramref name="f"/>,
+    /// <paramref name="g"/>, and <paramref name="h"/>, delegating degenerate two-operand cases to the binary apply
+    /// operators and caching general triples in the dedicated ITE computed table (Bryant, 1986).
+    /// Complexity: O(|f| * |g| * |h|) time and space with an uncolliding computed table.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="f"/>, <paramref name="g"/>, or <paramref name="h"/> is not a live node handle.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// Node allocation required growing the node table beyond maximum capacity (<c>2^30</c> slots) with no free slots.
+    /// </exception>
     public int Ite(int f, int g, int h)
     {
         ValidateNode(f, nameof(f));
@@ -940,11 +1096,29 @@ public sealed class BddManager
 
     #region Cubes and quantification
 
-    /// <summary>Builds the conjunction of the positive literals of the given variables.</summary>
-    /// <param name="variables">The variables; duplicates are ignored. An empty sequence yields <see cref="True"/>.</param>
-    /// <returns>The cube node.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="variables"/> is null.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">A variable index is out of range.</exception>
+    /// <summary>Builds the conjunction of the positive literals for the specified variable indices.</summary>
+    /// <param name="variables">
+    /// Sequence of variable indices in <c>[0, VariableCount)</c>; duplicates are ignored and order is irrelevant.
+    /// An empty sequence yields <see cref="True"/>.
+    /// </param>
+    /// <returns>
+    /// An unreferenced handle representing the positive-literal cube suitable for <see cref="Exists"/>,
+    /// <see cref="ForAll"/>, and <see cref="AndExists"/>.
+    /// </returns>
+    /// <remarks>
+    /// Marks present variables in a boolean array and builds the linear chain bottom-up from
+    /// <c>VariableCount - 1</c> down to <c>0</c>, producing a node with <see cref="Low"/> equal to <see cref="False"/>
+    /// for each distinct variable.
+    /// Complexity: O(<see cref="VariableCount"/> + k) time and O(<see cref="VariableCount"/>) temporary space, where k
+    /// is the number of elements in <paramref name="variables"/>.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="variables"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// An element of <paramref name="variables"/> is outside <c>[0, VariableCount)</c>.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// Node allocation required growing the node table beyond maximum capacity (<c>2^30</c> slots) with no free slots.
+    /// </exception>
     public int Cube(IEnumerable<int> variables)
     {
         if (variables == null) throw new ArgumentNullException(nameof(variables));
@@ -966,32 +1140,84 @@ public sealed class BddManager
         return r;
     }
 
-    /// <summary>Existentially quantifies the variables of a cube.</summary>
-    /// <param name="f">The function.</param>
-    /// <param name="cube">A conjunction of positive literals (see <see cref="Cube"/>) naming the variables to quantify.</param>
-    /// <returns>The node representing <c>exists cube . f</c>.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">An operand is not a valid node handle.</exception>
-    /// <exception cref="ArgumentException"><paramref name="cube"/> is not a cube of positive literals.</exception>
+    /// <summary>Existentially quantifies out all variables present in a positive-literal cube.</summary>
+    /// <param name="f">Handle of the live BDD function to quantify.</param>
+    /// <param name="cube">
+    /// Handle of a positive-literal cube (as produced by <see cref="Cube"/>, or <see cref="True"/> for the empty set)
+    /// specifying the variables to eliminate.
+    /// </param>
+    /// <returns>An unreferenced handle representing <c>exists cube . f</c>.</returns>
+    /// <remarks>
+    /// Traverses <paramref name="f"/> top-down using the quantification computed table, advancing past cube variables
+    /// above the current node level. At a quantified variable, computes the disjunction of its quantified low and high
+    /// cofactors with early short-circuiting when the low branch yields <see cref="True"/>.
+    /// Complexity: worst-case exponential in the number of quantified variables because the resulting ROBDD can grow
+    /// exponentially relative to <paramref name="f"/>.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="f"/> or <paramref name="cube"/> is not a live node handle of this manager.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="cube"/> is not a conjunction of positive literals (i.e. <see cref="False"/> or a DAG with a
+    /// non-<see cref="False"/> low branch).
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// Node allocation required growing the node table beyond maximum capacity (<c>2^30</c> slots) with no free slots.
+    /// </exception>
     public int Exists(int f, int cube) => Quantify(OpExists, f, cube);
 
-    /// <summary>Universally quantifies the variables of a cube.</summary>
-    /// <param name="f">The function.</param>
-    /// <param name="cube">A conjunction of positive literals (see <see cref="Cube"/>) naming the variables to quantify.</param>
-    /// <returns>The node representing <c>forall cube . f</c>.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">An operand is not a valid node handle.</exception>
-    /// <exception cref="ArgumentException"><paramref name="cube"/> is not a cube of positive literals.</exception>
+    /// <summary>Universally quantifies out all variables present in a positive-literal cube.</summary>
+    /// <param name="f">Handle of the live BDD function to quantify.</param>
+    /// <param name="cube">
+    /// Handle of a positive-literal cube (as produced by <see cref="Cube"/>, or <see cref="True"/> for the empty set)
+    /// specifying the variables to eliminate.
+    /// </param>
+    /// <returns>An unreferenced handle representing <c>forall cube . f</c>.</returns>
+    /// <remarks>
+    /// Traverses <paramref name="f"/> top-down using the quantification computed table, advancing past cube variables
+    /// above the current node level. At a quantified variable, computes the conjunction of its quantified low and high
+    /// cofactors with early short-circuiting when the low branch yields <see cref="False"/>.
+    /// Complexity: worst-case exponential in the number of quantified variables.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="f"/> or <paramref name="cube"/> is not a live node handle of this manager.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="cube"/> is not a conjunction of positive literals.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// Node allocation required growing the node table beyond maximum capacity (<c>2^30</c> slots) with no free slots.
+    /// </exception>
     public int ForAll(int f, int cube) => Quantify(OpForAll, f, cube);
 
     /// <summary>
-    /// Computes the relational product <c>exists cube . (f and g)</c> in a single recursive pass, without building
-    /// the intermediate conjunction.
+    /// Computes the relational product <c>exists cube . (f and g)</c> in a single recursive pass without explicitly
+    /// constructing the intermediate conjunction <c>f and g</c>.
     /// </summary>
-    /// <param name="f">The first operand of the conjunction.</param>
-    /// <param name="g">The second operand of the conjunction.</param>
-    /// <param name="cube">A conjunction of positive literals naming the variables to quantify.</param>
-    /// <returns>The node representing <c>exists cube . (f and g)</c>.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">An operand is not a valid node handle.</exception>
-    /// <exception cref="ArgumentException"><paramref name="cube"/> is not a cube of positive literals.</exception>
+    /// <param name="f">Handle of the first live BDD operand of the conjunction.</param>
+    /// <param name="g">Handle of the second live BDD operand of the conjunction.</param>
+    /// <param name="cube">
+    /// Handle of a positive-literal cube (as produced by <see cref="Cube"/>, or <see cref="True"/> for the empty set)
+    /// specifying the variables to existentially quantify.
+    /// </param>
+    /// <returns>An unreferenced handle representing <c>exists cube . (f and g)</c>.</returns>
+    /// <remarks>
+    /// Uses a dedicated relational-product computed table with commutative canonicalization (<c>f &lt;= g</c>),
+    /// delegating to <see cref="Exists"/> when an operand is <see cref="True"/> or <c>f == g</c>, delegating to
+    /// <see cref="And"/> once all remaining cube variables are exhausted, and short-circuiting to <see cref="True"/>
+    /// whenever the quantified low branch evaluates to <see cref="True"/>.
+    /// Complexity: worst-case exponential in the number of quantified variables, though typically far more compact in
+    /// symbolic image and pre-image computations than separating <see cref="And"/> and <see cref="Exists"/>.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="f"/>, <paramref name="g"/>, or <paramref name="cube"/> is not a live node handle.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="cube"/> is not a conjunction of positive literals.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// Node allocation required growing the node table beyond maximum capacity (<c>2^30</c> slots) with no free slots.
+    /// </exception>
     public int AndExists(int f, int g, int cube)
     {
         ValidateNode(f, nameof(f));
@@ -1126,17 +1352,28 @@ public sealed class BddManager
     #region Renaming and restriction
 
     /// <summary>
-    /// Registers a variable renaming (simultaneous substitution of variables by variables) and returns its id, to be
-    /// used with <see cref="Rename"/>.
+    /// Registers a simultaneous variable-to-variable substitution table and returns its zero-based identifier for use
+    /// with <see cref="Rename"/>.
     /// </summary>
     /// <param name="map">
-    /// Map from variable to variable. It must be injective (no two keys mapped to the same variable). Variables that
-    /// are not keys of the map are left unchanged. The map does not need to preserve the variable order.
+    /// Mapping from source variable index to target variable index (all keys and values in <c>[0, VariableCount)</c>).
+    /// No two keys in <paramref name="map"/> may map to the same target variable. Variables not present as keys in
+    /// <paramref name="map"/> are left mapped to themselves. The map need not preserve variable ordering.
     /// </param>
-    /// <returns>The renaming id.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="map"/> is null.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">A key or value is not a valid variable index.</exception>
-    /// <exception cref="ArgumentException">The map is not injective.</exception>
+    /// <returns>A zero-based renaming identifier valid for the lifetime of this manager.</returns>
+    /// <remarks>
+    /// Allocates and stores an array of length <see cref="VariableCount"/> inside this manager (renamings are retained
+    /// until the manager is discarded). Note that injectivity is checked among the values present in
+    /// <paramref name="map"/>; to avoid collisions with unmapped variables, callers should include full cycles (e.g.
+    /// both <c>x -&gt; x'</c> and <c>x' -&gt; x</c> for swaps).
+    /// Complexity: O(<see cref="VariableCount"/> + |<paramref name="map"/>|) time and O(<see cref="VariableCount"/>)
+    /// stored space.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="map"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// A key or value in <paramref name="map"/> is outside <c>[0, VariableCount)</c>.
+    /// </exception>
+    /// <exception cref="ArgumentException">Two distinct keys in <paramref name="map"/> map to the same variable.</exception>
     public int CreateRenaming(IReadOnlyDictionary<int, int> map)
     {
         if (map == null) throw new ArgumentNullException(nameof(map));
@@ -1160,14 +1397,26 @@ public sealed class BddManager
     }
 
     /// <summary>
-    /// Applies a renaming created by <see cref="CreateRenaming"/>: every variable <c>v</c> in the support of
-    /// <paramref name="f"/> is simultaneously replaced by <c>map[v]</c>.
+    /// Applies a registered variable renaming so that every variable <c>v</c> in the support of <paramref name="f"/>
+    /// is simultaneously replaced by <c>map[v]</c>.
     /// </summary>
-    /// <param name="f">The function.</param>
-    /// <param name="renamingId">The id returned by <see cref="CreateRenaming"/>.</param>
-    /// <returns>The renamed function.</returns>
+    /// <param name="f">Handle of the live BDD function to rename.</param>
+    /// <param name="renamingId">Identifier previously returned by <see cref="CreateRenaming"/> on this manager.</param>
+    /// <returns>An unreferenced handle representing the renamed Boolean function.</returns>
+    /// <remarks>
+    /// Returns <paramref name="f"/> immediately in O(1) time when <paramref name="f"/> is a terminal or the renaming
+    /// is the identity. Otherwise performs memoized bottom-up reconstruction using the miscellaneous computed table:
+    /// when the mapped level lies strictly above both renamed cofactors (locally order-preserving), the new node is
+    /// created directly; otherwise <see cref="Ite"/> is invoked to restore ROBDD variable ordering.
+    /// Complexity: O(|f|) time and space with an uncolliding cache when the renaming preserves the relative order of
+    /// all variables in the support of <paramref name="f"/>; worst-case exponential if variables are inverted across
+    /// levels.
+    /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// <paramref name="f"/> is not a valid node handle, or <paramref name="renamingId"/> is not a valid renaming id.
+    /// <paramref name="f"/> is not a live node handle, or <paramref name="renamingId"/> is not a registered renaming id.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// Node allocation required growing the node table beyond maximum capacity (<c>2^30</c> slots) with no free slots.
     /// </exception>
     public int Rename(int f, int renamingId)
     {
@@ -1219,13 +1468,22 @@ public sealed class BddManager
         return r;
     }
 
-    /// <summary>Computes the cofactor of a function with respect to a single variable assignment.</summary>
-    /// <param name="f">The function.</param>
-    /// <param name="variable">The variable to fix.</param>
-    /// <param name="value">The value assigned to <paramref name="variable"/>.</param>
-    /// <returns>The node representing <c>f[variable := value]</c>.</returns>
+    /// <summary>Computes the Shannon cofactor of a function with respect to a single Boolean variable assignment.</summary>
+    /// <param name="f">Handle of the live BDD function to restrict.</param>
+    /// <param name="variable">Zero-based index of the variable to fix, in <c>[0, VariableCount)</c>.</param>
+    /// <param name="value">Boolean constant assigned to <paramref name="variable"/>.</param>
+    /// <returns>An unreferenced handle representing <c>f[variable := value]</c>.</returns>
+    /// <remarks>
+    /// Traverses nodes above <paramref name="variable"/> recursively using the miscellaneous computed table, returning
+    /// immediately whenever a node's level is greater than or equal to <paramref name="variable"/> (Bryant, 1986).
+    /// Complexity: O(|f|) time and space with an uncolliding computed table.
+    /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// <paramref name="f"/> is not a valid node handle or <paramref name="variable"/> is out of range.
+    /// <paramref name="f"/> is not a live node handle, or <paramref name="variable"/> is outside
+    /// <c>[0, VariableCount)</c>.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// Node allocation required growing the node table beyond maximum capacity (<c>2^30</c> slots) with no free slots.
     /// </exception>
     public int Restrict(int f, int variable, bool value)
     {
@@ -1266,17 +1524,35 @@ public sealed class BddManager
     #region Counting, support and inspection
 
     /// <summary>
-    /// Counts the assignments to exactly the given variables that satisfy a function.
+    /// Counts the exact number of Boolean assignments to the variables in <paramref name="variables"/> that satisfy
+    /// <paramref name="f"/>.
     /// </summary>
-    /// <param name="f">The function.</param>
-    /// <param name="variables">The variables over which assignments are counted; must contain the support of <paramref name="f"/>.</param>
-    /// <returns>The number of satisfying assignments.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="variables"/> is null.</exception>
+    /// <param name="f">Handle of a live BDD node owned by this manager.</param>
+    /// <param name="variables">
+    /// Distinct variable indices (each in <c>[0, VariableCount)</c>) over which assignments are counted; must be a
+    /// superset of the support of <paramref name="f"/>. Order is irrelevant.
+    /// </param>
+    /// <returns>
+    /// The exact count of satisfying assignments as a non-negative <see cref="BigInteger"/> (<c>0</c> for
+    /// <see cref="False"/>, and <c>2^variables.Count</c> for <see cref="True"/>).
+    /// </returns>
+    /// <remarks>
+    /// Validates that <paramref name="variables"/> contains no duplicates and covers every variable reachable in
+    /// <paramref name="f"/>, computes prefix ranks over the listed variables, and performs memoized bottom-up dynamic
+    /// programming over the DAG of <paramref name="f"/> scaling each edge by <c>2^(skipped listed variables)</c>
+    /// (Bryant, 1986). Does not allocate BDD nodes or trigger garbage collection.
+    /// Complexity: O(<see cref="VariableCount"/> + |<paramref name="variables"/>| + |f|) graph operations (up to
+    /// O(|f| * |<paramref name="variables"/>|) bit operations for arbitrary-precision arithmetic) and
+    /// O(<see cref="VariableCount"/> + |f|) auxiliary space.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="variables"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// <paramref name="f"/> is not a valid node handle, or a variable index is out of range.
+    /// <paramref name="f"/> is not a live node handle, or an element of <paramref name="variables"/> is outside
+    /// <c>[0, VariableCount)</c>.
     /// </exception>
     /// <exception cref="ArgumentException">
-    /// <paramref name="variables"/> contains duplicates, or <paramref name="f"/> depends on a variable outside it.
+    /// <paramref name="variables"/> contains duplicate variable indices, or <paramref name="f"/> depends on a variable
+    /// not listed in <paramref name="variables"/>.
     /// </exception>
     public BigInteger SatCount(int f, IReadOnlyList<int> variables)
     {
@@ -1331,10 +1607,15 @@ public sealed class BddManager
         return result;
     }
 
-    /// <summary>Counts the distinct non-terminal nodes reachable from a node.</summary>
-    /// <param name="f">The root node.</param>
-    /// <returns>The number of non-terminal nodes of the BDD rooted at <paramref name="f"/>.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="f"/> is not a valid node handle.</exception>
+    /// <summary>Counts the distinct non-terminal nodes reachable from <paramref name="f"/>.</summary>
+    /// <param name="f">Handle of a live BDD root node owned by this manager.</param>
+    /// <returns>The number of non-terminal nodes in the ROBDD rooted at <paramref name="f"/> (<c>0</c> for terminals).</returns>
+    /// <remarks>
+    /// Performs an iterative depth-first traversal using internal mark and visit scratch buffers, then unmarks all
+    /// visited nodes. Does not allocate BDD nodes.
+    /// Complexity: O(|f|) time and O(|f|) auxiliary scratch space.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="f"/> is not a live node handle of this manager.</exception>
     public int NodeCount(int f)
     {
         ValidateNode(f, nameof(f));
@@ -1344,11 +1625,23 @@ public sealed class BddManager
         return count;
     }
 
-    /// <summary>Counts the distinct non-terminal nodes reachable from any of the given roots (shared nodes counted once).</summary>
-    /// <param name="roots">The root nodes.</param>
-    /// <returns>The number of distinct non-terminal nodes of the shared BDD.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="roots"/> is null.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">A root is not a valid node handle.</exception>
+    /// <summary>
+    /// Counts the distinct non-terminal nodes reachable from any root in <paramref name="roots"/>, counting shared
+    /// subgraphs once.
+    /// </summary>
+    /// <param name="roots">Sequence of live BDD root handles owned by this manager (may be empty).</param>
+    /// <returns>
+    /// The number of distinct non-terminal nodes in the shared ROBDD rooted at <paramref name="roots"/> (<c>0</c> if
+    /// <paramref name="roots"/> is empty or contains only terminals).
+    /// </returns>
+    /// <remarks>
+    /// Validates all handles up front, traverses all reachable non-terminal nodes via iterative depth-first search,
+    /// and unmarks visited nodes. Does not allocate BDD nodes.
+    /// Complexity: O(r + |DAG|) time and space, where r is the number of roots and |DAG| is the number of distinct
+    /// reachable non-terminal nodes.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="roots"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">An element of <paramref name="roots"/> is not a live node handle.</exception>
     public int NodeCount(IEnumerable<int> roots)
     {
         if (roots == null) throw new ArgumentNullException(nameof(roots));
@@ -1366,16 +1659,35 @@ public sealed class BddManager
         return count;
     }
 
-    /// <summary>Returns the cube (conjunction of positive literals) of the variables a function depends on.</summary>
-    /// <param name="f">The function.</param>
-    /// <returns>The support cube; <see cref="True"/> for constant functions.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="f"/> is not a valid node handle.</exception>
+    /// <summary>
+    /// Builds the positive-literal cube of all variables on which <paramref name="f"/> depends (its support).
+    /// </summary>
+    /// <param name="f">Handle of a live BDD node owned by this manager.</param>
+    /// <returns>
+    /// An unreferenced handle representing the support cube, or <see cref="True"/> for constant terminals.
+    /// </returns>
+    /// <remarks>
+    /// Traverses all reachable nodes of <paramref name="f"/> to record their variable levels, then constructs the
+    /// positive-literal cube bottom-up. May allocate BDD nodes and trigger garbage collection.
+    /// Complexity: O(|f| + <see cref="VariableCount"/>) time and space.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="f"/> is not a live node handle of this manager.</exception>
+    /// <exception cref="OutOfMemoryException">
+    /// Node allocation required growing the node table beyond maximum capacity (<c>2^30</c> slots) with no free slots.
+    /// </exception>
     public int Support(int f) => CubeFromFlags(SupportFlags(f));
 
-    /// <summary>Returns the variables a function depends on, sorted in increasing order.</summary>
-    /// <param name="f">The function.</param>
-    /// <returns>The sorted support variables; empty for constant functions.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="f"/> is not a valid node handle.</exception>
+    /// <summary>Returns the distinct variables on which <paramref name="f"/> depends, sorted in ascending order.</summary>
+    /// <param name="f">Handle of a live BDD node owned by this manager.</param>
+    /// <returns>
+    /// A newly allocated array (as <see cref="IReadOnlyList{T}"/>) of strictly increasing variable indices in the
+    /// support of <paramref name="f"/>, or an empty list for constant terminals.
+    /// </returns>
+    /// <remarks>
+    /// Traverses all reachable nodes of <paramref name="f"/> without allocating BDD nodes.
+    /// Complexity: O(|f| + <see cref="VariableCount"/>) time and space.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="f"/> is not a live node handle of this manager.</exception>
     public IReadOnlyList<int> SupportVariables(int f)
     {
         var present = SupportFlags(f);
@@ -1400,21 +1712,24 @@ public sealed class BddManager
         return present;
     }
 
-    /// <summary>Returns the variable (level) labelling a node.</summary>
-    /// <param name="node">The node.</param>
-    /// <returns>The variable index of <paramref name="node"/>, or <see cref="VariableCount"/> for terminals.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="node"/> is not a valid node handle.</exception>
+    /// <summary>Returns the zero-based variable index (level) labeling a BDD node.</summary>
+    /// <param name="node">Handle of a live BDD node owned by this manager.</param>
+    /// <returns>
+    /// The variable index of <paramref name="node"/> in <c>[0, VariableCount)</c>, or <see cref="VariableCount"/> if
+    /// <paramref name="node"/> is a terminal.
+    /// </returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="node"/> is not a live node handle of this manager.</exception>
     public int VariableOf(int node)
     {
         ValidateNode(node, nameof(node));
         return _level[node];
     }
 
-    /// <summary>Returns the low (else, variable = false) child of a non-terminal node.</summary>
-    /// <param name="node">The node.</param>
-    /// <returns>The low child.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="node"/> is not a valid node handle.</exception>
-    /// <exception cref="ArgumentException"><paramref name="node"/> is a terminal.</exception>
+    /// <summary>Returns the low (else, variable = <c>false</c>) child handle of a non-terminal node.</summary>
+    /// <param name="node">Handle of a live non-terminal BDD node owned by this manager.</param>
+    /// <returns>The live handle of the low child of <paramref name="node"/>.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="node"/> is not a live node handle of this manager.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is <see cref="False"/> or <see cref="True"/>.</exception>
     public int Low(int node)
     {
         ValidateNode(node, nameof(node));
@@ -1422,11 +1737,11 @@ public sealed class BddManager
         return _low[node];
     }
 
-    /// <summary>Returns the high (then, variable = true) child of a non-terminal node.</summary>
-    /// <param name="node">The node.</param>
-    /// <returns>The high child.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="node"/> is not a valid node handle.</exception>
-    /// <exception cref="ArgumentException"><paramref name="node"/> is a terminal.</exception>
+    /// <summary>Returns the high (then, variable = <c>true</c>) child handle of a non-terminal node.</summary>
+    /// <param name="node">Handle of a live non-terminal BDD node owned by this manager.</param>
+    /// <returns>The live handle of the high child of <paramref name="node"/>.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="node"/> is not a live node handle of this manager.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is <see cref="False"/> or <see cref="True"/>.</exception>
     public int High(int node)
     {
         ValidateNode(node, nameof(node));
@@ -1434,26 +1749,34 @@ public sealed class BddManager
         return _high[node];
     }
 
-    /// <summary>Determines whether a node is one of the terminals <see cref="False"/> or <see cref="True"/>.</summary>
-    /// <param name="node">The node.</param>
-    /// <returns><c>true</c> if <paramref name="node"/> is a terminal; otherwise <c>false</c>.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="node"/> is not a valid node handle.</exception>
+    /// <summary>Determines whether <paramref name="node"/> is one of the terminal handles <see cref="False"/> or <see cref="True"/>.</summary>
+    /// <param name="node">Handle of a live BDD node owned by this manager.</param>
+    /// <returns><c>true</c> if <paramref name="node"/> is <see cref="False"/> or <see cref="True"/>; otherwise <c>false</c>.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="node"/> is not a live node handle of this manager.</exception>
     public bool IsTerminal(int node)
     {
         ValidateNode(node, nameof(node));
         return node < 2;
     }
 
-    /// <summary>Evaluates a function under a complete assignment of the variables.</summary>
-    /// <param name="f">The function.</param>
+    /// <summary>Evaluates a Boolean function under the specified variable assignment.</summary>
+    /// <param name="f">Handle of a live BDD node owned by this manager.</param>
     /// <param name="assignment">
-    /// The assignment, indexed by variable. It must cover every variable tested along the evaluated path (a list with
-    /// <see cref="VariableCount"/> entries is always sufficient).
+    /// Boolean values indexed by variable level. Must define every variable index tested along the evaluated root-to-leaf
+    /// path (a list of length <see cref="VariableCount"/> is always sufficient).
     /// </param>
-    /// <returns>The value of <paramref name="f"/> under <paramref name="assignment"/>.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="assignment"/> is null.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="f"/> is not a valid node handle.</exception>
-    /// <exception cref="ArgumentException"><paramref name="assignment"/> is too short.</exception>
+    /// <returns>The Boolean value of <paramref name="f"/> under <paramref name="assignment"/>.</returns>
+    /// <remarks>
+    /// Follows high or low edges iteratively from <paramref name="f"/> to a terminal without allocating nodes or
+    /// mutating manager state.
+    /// Complexity: O(depth(f)) &lt;= O(<see cref="VariableCount"/>) time and O(1) space.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="assignment"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="f"/> is not a live node handle of this manager.</exception>
+    /// <exception cref="ArgumentException">
+    /// A variable tested along the evaluation path has an index greater than or equal to
+    /// <see cref="IReadOnlyCollection{T}.Count"/> of <paramref name="assignment"/>.
+    /// </exception>
     public bool Evaluate(int f, IReadOnlyList<bool> assignment)
     {
         ValidateNode(f, nameof(f));
@@ -1470,15 +1793,22 @@ public sealed class BddManager
         return n == True;
     }
 
-    /// <summary>Finds one satisfying (partial) assignment of a function.</summary>
-    /// <param name="f">The function.</param>
+    /// <summary>Finds one deterministic partial satisfying assignment of <paramref name="f"/>, if any exists.</summary>
+    /// <param name="f">Handle of a live BDD node owned by this manager.</param>
     /// <param name="assignment">
-    /// When the method returns <c>true</c>, an array indexed by variable with the value of every variable tested on
-    /// a path to <see cref="True"/>, and <c>null</c> for don't-care variables; <c>null</c> when the method returns
-    /// <c>false</c>.
+    /// When this method returns <c>true</c>, receives a newly allocated array of length <see cref="VariableCount"/>
+    /// containing the assigned value for each variable tested along the chosen path to <see cref="True"/> and
+    /// <c>null</c> for don't-care variables (all entries are <c>null</c> when <paramref name="f"/> is
+    /// <see cref="True"/>); receives <c>null</c> when this method returns <c>false</c>.
     /// </param>
-    /// <returns><c>true</c> if <paramref name="f"/> is satisfiable; otherwise <c>false</c>.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="f"/> is not a valid node handle.</exception>
+    /// <returns><c>true</c> if <paramref name="f"/> is satisfiable (<paramref name="f"/> != <see cref="False"/>); otherwise <c>false</c>.</returns>
+    /// <remarks>
+    /// Walks a single path from <paramref name="f"/> to <see cref="True"/>, always preferring the low (<c>false</c>)
+    /// branch whenever <see cref="Low"/> is not <see cref="False"/> and taking the high (<c>true</c>) branch
+    /// otherwise. Because ROBDDs are reduced, every non-<see cref="False"/> node has a path to <see cref="True"/>.
+    /// Complexity: O(<see cref="VariableCount"/>) time and space.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="f"/> is not a live node handle of this manager.</exception>
     public bool TryGetAnySatisfying(int f, out bool?[] assignment)
     {
         ValidateNode(f, nameof(f));

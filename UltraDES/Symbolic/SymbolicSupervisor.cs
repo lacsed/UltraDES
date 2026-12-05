@@ -6,8 +6,41 @@ using System.Text;
 namespace UltraDES.Symbolic;
 
 /// <summary>
-/// Represents a symbolically synthesized monolithic supervisor backed by ROBDDs.
+/// Represents a symbolically synthesized monolithic supervisor backed by reduced ordered binary decision diagrams
+/// (ROBDDs) without explicitly enumerating the synchronous product state space.
 /// </summary>
+/// <remarks>
+/// <para>
+/// A <see cref="SymbolicSupervisor"/> encodes the closed-loop controlled behavior of a set of plant automata
+/// (<see cref="Plants"/>) and specification automata (<see cref="Specifications"/>) synthesized via
+/// <see cref="DeterministicFiniteAutomaton.SymbolicMonolithicSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, SymbolicSynthesisOptions)"/>
+/// or modular symbolic synthesis. Each component automaton <c>a</c> in <see cref="Automata"/> has its local states
+/// indexed <c>0 .. |Q_a| - 1</c> (with its initial state assigned code <c>0</c>) and encoded using
+/// <c>ceil(log2(|Q_a|))</c> interleaved current-state/next-state MSB-first Boolean variables in <see cref="Manager"/>
+/// (zero variables for single-state automata).
+/// </para>
+/// <para>
+/// Internally, the supervisor holds referenced BDD roots in <see cref="Manager"/> for the allowed-state
+/// (controlled-behavior) predicate <c>N</c>, the reachable state set <c>R</c>, the controllable event guards
+/// <c>G_e = N AND pre_e(N)</c>, per-event transition relations <c>T_e</c>, the initial predicate <c>X0</c>, and the
+/// marked predicate <c>Xm</c>. Query methods validate composite state tuples in <see cref="Automata"/> order and
+/// evaluate the underlying BDDs directly without materializing an explicit automaton.
+/// </para>
+/// <para>
+/// <b>Thread safety.</b> Not thread-safe when the underlying <see cref="Manager"/> is concurrently modified or
+/// shared with other symbolic operations. Do not call <see cref="BddManager.DelRef"/> on handles owned by this
+/// instance.
+/// </para>
+/// <para>
+/// References:
+/// P. J. Ramadge and W. M. Wonham, "Supervisory Control of a Class of Discrete Event Processes",
+/// SIAM Journal on Control and Optimization 25(1), 206-230, 1987. doi:10.1137/0325013;
+/// W. M. Wonham and P. J. Ramadge, "On the Supremal Controllable Sublanguage of a Given Language",
+/// SIAM Journal on Control and Optimization 25(3), 637-659, 1987. doi:10.1137/0325036;
+/// S. B. Thuijsman, D. Hendriks and M. A. Reniers, "Reducing the computational effort of symbolic supervisor
+/// synthesis", Discrete Event Dynamic Systems 34, 689-732, 2024. doi:10.1007/s10626-024-00403-4
+/// </para>
+/// </remarks>
 public sealed class SymbolicSupervisor
 {
     private readonly DeterministicFiniteAutomaton[] _automata;
@@ -89,55 +122,67 @@ public sealed class SymbolicSupervisor
     }
 
     /// <summary>
-    /// Gets the plant automata in the order given to synthesis.
+    /// Gets a read-only list of the plant automata in the order supplied to synthesis.
     /// </summary>
     public IReadOnlyList<DeterministicFiniteAutomaton> Plants { get; }
 
     /// <summary>
-    /// Gets the specification automata in the order given to synthesis.
+    /// Gets a read-only list of the specification automata in the order supplied to synthesis (may be empty).
     /// </summary>
     public IReadOnlyList<DeterministicFiniteAutomaton> Specifications { get; }
 
     /// <summary>
-    /// Gets all automata (plants followed by specifications) in the tuple order used by state query methods.
+    /// Gets a read-only list of all automata participating in synthesis (<see cref="Plants"/> followed by
+    /// <see cref="Specifications"/>), defining the exact tuple order required by state query methods such as
+    /// <see cref="IsReachable"/>, <see cref="IsAllowed"/>, <see cref="IsEnabled"/>, <see cref="EnabledEvents"/>,
+    /// and <see cref="TryStep"/>.
     /// </summary>
     public IReadOnlyList<DeterministicFiniteAutomaton> Automata { get; }
 
     /// <summary>
-    /// Gets all distinct events appearing across the plant and specification automata.
+    /// Gets a read-only list of all distinct events appearing across the alphabets and transitions of
+    /// <see cref="Plants"/> and <see cref="Specifications"/>, in model discovery order.
     /// </summary>
     public IReadOnlyList<AbstractEvent> Events { get; }
 
     /// <summary>
-    /// Gets a value indicating whether the synthesized supervisor has empty closed-loop behavior.
+    /// Gets a value indicating whether the synthesized supervisor has empty closed-loop behavior
+    /// (no allowed initial state exists, or an input automaton has no initial state).
     /// </summary>
     public bool IsEmpty { get; }
 
     /// <summary>
-    /// Gets the number of reachable closed-loop states of the synthesized supervisor.
+    /// Gets the exact number of composite states reachable from <see cref="InitialState"/> in the closed-loop system
+    /// under supervision (<see cref="BigInteger.Zero"/> when <see cref="IsEmpty"/> is <c>true</c>).
     /// </summary>
     public BigInteger ReachableStateCount { get; }
 
     /// <summary>
-    /// Gets the statistics collected during synthesis.
+    /// Gets the <see cref="SymbolicSynthesisStatistics"/> collected during synthesis of this supervisor.
     /// </summary>
     public SymbolicSynthesisStatistics Statistics { get; }
 
     /// <summary>
-    /// Gets the underlying <see cref="BddManager"/> owning the BDDs of this supervisor (for advanced use).
+    /// Gets the underlying <see cref="BddManager"/> owning the BDD handles of this supervisor (for advanced inspection).
     /// </summary>
+    /// <remarks>
+    /// Mutating reference counts of handles held internally by this supervisor will invalidate subsequent queries.
+    /// </remarks>
     public BddManager Manager => _manager;
 
     /// <summary>
-    /// Gets the shared BDD node count of the controlled-behavior predicate <c>N</c> and all
-    /// controllable event guard predicates.
+    /// Gets the number of distinct non-terminal BDD nodes shared across the controlled-behavior predicate <c>N</c> and
+    /// all controllable event guard predicates (equal to <see cref="SymbolicSynthesisStatistics.SupervisorBddNodes"/>).
     /// </summary>
     public int SupervisorBddNodes => Statistics.SupervisorBddNodes;
 
     /// <summary>
-    /// Gets the initial composite state tuple in <see cref="Automata"/> order, or <c>null</c> if
-    /// <see cref="IsEmpty"/> is <c>true</c>.
+    /// Gets a newly allocated array containing the initial composite state tuple in <see cref="Automata"/> order,
+    /// or <c>null</c> if <see cref="IsEmpty"/> is <c>true</c>.
     /// </summary>
+    /// <remarks>
+    /// Returns a defensive clone of the internal tuple on every access.
+    /// </remarks>
     public AbstractState[] InitialState => _initialState == null ? null : (AbstractState[])_initialState.Clone();
 
     internal int[] BitCount => _bitCount;
@@ -176,13 +221,20 @@ public sealed class SymbolicSupervisor
     }
 
     /// <summary>
-    /// Determines whether the specified composite state tuple is reachable in the closed-loop system.
+    /// Determines whether the specified composite state tuple is reachable from <see cref="InitialState"/> in the
+    /// closed-loop supervised system.
     /// </summary>
-    /// <param name="state">A state tuple with one state per automaton in <see cref="Automata"/> order.</param>
+    /// <param name="state">A composite state tuple with one local state per automaton in <see cref="Automata"/> order.</param>
     /// <returns><c>true</c> if <paramref name="state"/> is reachable under supervision; otherwise <c>false</c>.</returns>
+    /// <remarks>
+    /// Validates and binary-encodes <paramref name="state"/> into current-state BDD variables and evaluates the
+    /// reachable-state ROBDD <c>R</c>.
+    /// Complexity: O(n + V) time and space, where n = <see cref="Automata"/> count and V = <see cref="BddManager.VariableCount"/>.
+    /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="state"/> or one of its elements is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">
-    /// <paramref name="state"/> has the wrong length or contains a state not belonging to the corresponding automaton.
+    /// <paramref name="state"/> does not have length equal to <see cref="Automata"/> count, or contains a state not
+    /// belonging to the corresponding automaton.
     /// </exception>
     public bool IsReachable(IReadOnlyList<AbstractState> state)
     {
@@ -193,13 +245,20 @@ public sealed class SymbolicSupervisor
     }
 
     /// <summary>
-    /// Determines whether the specified composite state tuple belongs to the final allowed-state predicate <c>N</c>.
+    /// Determines whether the specified composite state tuple belongs to the final allowed-state
+    /// (controlled-behavior) predicate <c>N</c>.
     /// </summary>
-    /// <param name="state">A state tuple with one state per automaton in <see cref="Automata"/> order.</param>
+    /// <param name="state">A composite state tuple with one local state per automaton in <see cref="Automata"/> order.</param>
     /// <returns><c>true</c> if <paramref name="state"/> satisfies <c>N</c>; otherwise <c>false</c>.</returns>
+    /// <remarks>
+    /// A state may satisfy <c>N</c> (be safe, controllable, and coreachable) without being forward-reachable from
+    /// <see cref="InitialState"/>; use <see cref="IsReachable"/> to test closed-loop reachability.
+    /// Complexity: O(n + V) time and space, where n = <see cref="Automata"/> count and V = <see cref="BddManager.VariableCount"/>.
+    /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="state"/> or one of its elements is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">
-    /// <paramref name="state"/> has the wrong length or contains a state not belonging to the corresponding automaton.
+    /// <paramref name="state"/> does not have length equal to <see cref="Automata"/> count, or contains a state not
+    /// belonging to the corresponding automaton.
     /// </exception>
     public bool IsAllowed(IReadOnlyList<AbstractState> state)
     {
@@ -211,16 +270,27 @@ public sealed class SymbolicSupervisor
 
     /// <summary>
     /// Determines whether event <paramref name="e"/> is enabled in the closed-loop system at <paramref name="state"/>.
-    /// Returns <c>false</c> if <paramref name="state"/> is not in <c>N</c>.
     /// </summary>
-    /// <param name="state">A state tuple with one state per automaton in <see cref="Automata"/> order.</param>
+    /// <param name="state">A composite state tuple with one local state per automaton in <see cref="Automata"/> order.</param>
     /// <param name="e">The event to query.</param>
-    /// <returns><c>true</c> if <paramref name="e"/> is enabled at <paramref name="state"/>; otherwise <c>false</c>.</returns>
+    /// <returns>
+    /// <c>true</c> if <paramref name="state"/> satisfies <c>N</c>, <paramref name="e"/> belongs to
+    /// <see cref="Events"/>, and <paramref name="e"/> is enabled under supervision at <paramref name="state"/>;
+    /// otherwise <c>false</c>.
+    /// </returns>
+    /// <remarks>
+    /// After confirming <paramref name="state"/> satisfies <c>N</c>, evaluates the controllable event guard BDD
+    /// <c>G_e = N AND pre_e(N)</c> when <paramref name="e"/> is controllable, or checks local transition availability
+    /// across all participating automata when <paramref name="e"/> is uncontrollable (since <c>N</c> already excludes
+    /// uncontrollable specification violations).
+    /// Complexity: O(n + V) time and space, where n = <see cref="Automata"/> count and V = <see cref="BddManager.VariableCount"/>.
+    /// </remarks>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="state"/>, one of its elements, or <paramref name="e"/> is <c>null</c>.
     /// </exception>
     /// <exception cref="ArgumentException">
-    /// <paramref name="state"/> has the wrong length or contains a state not belonging to the corresponding automaton.
+    /// <paramref name="state"/> does not have length equal to <see cref="Automata"/> count, or contains a state not
+    /// belonging to the corresponding automaton.
     /// </exception>
     public bool IsEnabled(IReadOnlyList<AbstractState> state, AbstractEvent e)
     {
@@ -236,14 +306,23 @@ public sealed class SymbolicSupervisor
     }
 
     /// <summary>
-    /// Returns all events enabled in the closed-loop system at <paramref name="state"/>.
-    /// Returns an empty list if <paramref name="state"/> is not in <c>N</c>.
+    /// Returns all events enabled in the closed-loop system at <paramref name="state"/>, in <see cref="Events"/> order.
     /// </summary>
-    /// <param name="state">A state tuple with one state per automaton in <see cref="Automata"/> order.</param>
-    /// <returns>The list of enabled events at <paramref name="state"/>.</returns>
+    /// <param name="state">A composite state tuple with one local state per automaton in <see cref="Automata"/> order.</param>
+    /// <returns>
+    /// A newly allocated list of enabled events at <paramref name="state"/>, or an empty list if
+    /// <paramref name="state"/> does not satisfy <c>N</c> or enables no events.
+    /// </returns>
+    /// <remarks>
+    /// Encodes <paramref name="state"/> once, checks membership in <c>N</c>, and tests each event in
+    /// <see cref="Events"/> against its controllable guard BDD or local uncontrollable transition tables.
+    /// Complexity: O(|Sigma| * (n + V)) time and O(n + V + |Sigma|) space, where |Sigma| = <see cref="Events"/> count,
+    /// n = <see cref="Automata"/> count, and V = <see cref="BddManager.VariableCount"/>.
+    /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="state"/> or one of its elements is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">
-    /// <paramref name="state"/> has the wrong length or contains a state not belonging to the corresponding automaton.
+    /// <paramref name="state"/> does not have length equal to <see cref="Automata"/> count, or contains a state not
+    /// belonging to the corresponding automaton.
     /// </exception>
     public IReadOnlyList<AbstractEvent> EnabledEvents(IReadOnlyList<AbstractState> state)
     {
@@ -265,20 +344,28 @@ public sealed class SymbolicSupervisor
     }
 
     /// <summary>
-    /// Computes the deterministic closed-loop successor of <paramref name="state"/> under event <paramref name="e"/>.
+    /// Computes the unique deterministic closed-loop successor of <paramref name="state"/> under event <paramref name="e"/>.
     /// </summary>
-    /// <param name="state">A state tuple with one state per automaton in <see cref="Automata"/> order.</param>
+    /// <param name="state">A composite state tuple with one local state per automaton in <see cref="Automata"/> order.</param>
     /// <param name="e">The triggering event.</param>
     /// <param name="next">
-    /// When this method returns <c>true</c>, the successor composite state tuple in <see cref="Automata"/> order;
-    /// otherwise <c>null</c>.
+    /// When this method returns <c>true</c>, receives a newly allocated composite state tuple in <see cref="Automata"/>
+    /// order (with participating automata advanced along their <paramref name="e"/>-transitions and non-participating
+    /// automata unchanged); receives <c>null</c> when this method returns <c>false</c>.
     /// </param>
-    /// <returns><c>true</c> if <paramref name="e"/> is enabled at <paramref name="state"/>; otherwise <c>false</c>.</returns>
+    /// <returns>
+    /// <c>true</c> if <paramref name="state"/> satisfies <c>N</c> and <paramref name="e"/> is enabled at
+    /// <paramref name="state"/>; otherwise <c>false</c>.
+    /// </returns>
+    /// <remarks>
+    /// Complexity: O(n + V) time and space, where n = <see cref="Automata"/> count and V = <see cref="BddManager.VariableCount"/>.
+    /// </remarks>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="state"/>, one of its elements, or <paramref name="e"/> is <c>null</c>.
     /// </exception>
     /// <exception cref="ArgumentException">
-    /// <paramref name="state"/> has the wrong length or contains a state not belonging to the corresponding automaton.
+    /// <paramref name="state"/> does not have length equal to <see cref="Automata"/> count, or contains a state not
+    /// belonging to the corresponding automaton.
     /// </exception>
     public bool TryStep(IReadOnlyList<AbstractState> state, AbstractEvent e, out AbstractState[] next)
     {
@@ -301,13 +388,34 @@ public sealed class SymbolicSupervisor
 
     /// <summary>
     /// Materializes the reachable closed-loop behavior of this symbolic supervisor as an explicit
-    /// <see cref="DeterministicFiniteAutomaton"/> via breadth-first search.
+    /// <see cref="DeterministicFiniteAutomaton"/> via breadth-first search starting from <see cref="InitialState"/>.
     /// </summary>
-    /// <param name="maxStates">Maximum number of reachable states permitted for explicit enumeration.</param>
-    /// <returns>An explicit <see cref="DeterministicFiniteAutomaton"/> representing the reachable controlled system.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxStates"/> is not positive.</exception>
+    /// <param name="maxStates">
+    /// Positive upper bound on the number of reachable composite states allowed for explicit enumeration.
+    /// Defaults to <c>1_000_000</c>.
+    /// </param>
+    /// <returns>
+    /// A new explicit <see cref="DeterministicFiniteAutomaton"/> representing the reachable controlled system, named
+    /// <c>SymSup(A1||A2||...)</c> and preserving the full alphabet <see cref="Events"/>.
+    /// </returns>
+    /// <remarks>
+    /// <para>
+    /// Enumerates reachable composite states by breadth-first search using <see cref="TryStep"/> over all events in
+    /// <see cref="Events"/>. Each explicit <see cref="State"/> is named by joining its component state string
+    /// representations with <c>'|'</c>, and is marked if and only if every component local state is marked. Events
+    /// that are disabled at every reachable state are retained in the returned automaton's alphabet so that subsequent
+    /// parallel compositions preserve synchronization semantics.
+    /// </para>
+    /// <para>
+    /// Complexity: O(|R| * |Sigma| * (n + V)) time and O(|R| * (n + |Sigma|)) space, where |R| =
+    /// <see cref="ReachableStateCount"/> (&lt;= <paramref name="maxStates"/>), |Sigma| = <see cref="Events"/> count,
+    /// n = <see cref="Automata"/> count, and V = <see cref="BddManager.VariableCount"/>.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxStates"/> is less than or equal to zero.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The supervisor is empty, or <see cref="ReachableStateCount"/> exceeds <paramref name="maxStates"/>.
+    /// <see cref="IsEmpty"/> is <c>true</c>, <see cref="ReachableStateCount"/> exceeds <paramref name="maxStates"/>,
+    /// or breadth-first discovery attempts to exceed <paramref name="maxStates"/> states.
     /// </exception>
     public DeterministicFiniteAutomaton ToDeterministicFiniteAutomaton(int maxStates = 1_000_000)
     {
@@ -367,59 +475,90 @@ public sealed class SymbolicSupervisor
     }
 
     /// <summary>
-    /// Determines symbolically whether the collection of <see cref="SymbolicSupervisor"/> instances is
-    /// conflicting, i.e. whether the synchronous composition of their closed-loop behaviors is blocking
-    /// (some reachable state cannot reach a state that is marked in every supervisor).
+    /// Determines symbolically whether the synchronous composition of the closed-loop behaviors of
+    /// <paramref name="supervisors"/> is conflicting (blocking), i.e. whether some reachable composite state cannot
+    /// reach a state that is marked in every participating automaton.
     /// </summary>
-    /// <remarks>
-    /// Semantics are identical to
-    /// <see cref="DeterministicFiniteAutomaton.IsConflicting(IEnumerable{DeterministicFiniteAutomaton})"/>
-    /// applied to the explicit conversions of <paramref name="supervisors"/>, without materializing any
-    /// explicit automaton. If any supervisor in <paramref name="supervisors"/> is empty
-    /// (<see cref="IsEmpty"/> is <c>true</c>), this method returns <c>true</c>.
-    /// </remarks>
-    /// <param name="supervisors">The symbolic supervisors to check for conflict.</param>
+    /// <param name="supervisors">The non-empty collection of symbolic supervisors to check for conflict.</param>
     /// <returns>
-    /// <c>true</c> if the composed closed-loop system is blocking (or any supervisor is empty);
-    /// otherwise, <c>false</c>.
+    /// <c>true</c> if the composed closed-loop system is blocking, has no allowed initial state, or any supervisor in
+    /// <paramref name="supervisors"/> is empty; otherwise <c>false</c>.
     /// </returns>
+    /// <remarks>
+    /// Delegates to <see cref="IsConflicting(IReadOnlyList{SymbolicSupervisor}, out BigInteger)"/> using default
+    /// <see cref="SymbolicSynthesisOptions"/>. Semantics match
+    /// <see cref="DeterministicFiniteAutomaton.IsConflicting(IEnumerable{DeterministicFiniteAutomaton})"/> applied to
+    /// the explicit conversions of <paramref name="supervisors"/>, without materializing any explicit automaton.
+    /// </remarks>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="supervisors"/> is <c>null</c> or contains a <c>null</c> element.
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// <paramref name="supervisors"/> contains no elements.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The BDD node table reaches maximum capacity (<c>2^30</c> slots) and garbage collection cannot reclaim any slots.
     /// </exception>
     public static bool IsConflicting(IReadOnlyList<SymbolicSupervisor> supervisors) =>
         IsConflicting(supervisors, out _);
 
     /// <summary>
-    /// Determines symbolically whether the collection of <see cref="SymbolicSupervisor"/> instances is
-    /// conflicting, i.e. whether the synchronous composition of their closed-loop behaviors is blocking
-    /// (some reachable state cannot reach a state that is marked in every supervisor), and reports the
-    /// number of reachable states in the composed closed-loop system.
+    /// Determines symbolically whether the synchronous composition of the closed-loop behaviors of
+    /// <paramref name="supervisors"/> is conflicting (blocking) and reports the exact number of reachable composite
+    /// states in the composed closed-loop system.
     /// </summary>
-    /// <remarks>
-    /// Semantics are identical to
-    /// <see cref="DeterministicFiniteAutomaton.IsConflicting(IEnumerable{DeterministicFiniteAutomaton})"/>
-    /// applied to the explicit conversions of <paramref name="supervisors"/>, without materializing any
-    /// explicit automaton. If any supervisor in <paramref name="supervisors"/> is empty
-    /// (<see cref="IsEmpty"/> is <c>true</c>), this method returns <c>true</c> and sets
-    /// <paramref name="reachableStates"/> to <see cref="BigInteger.Zero"/>.
-    /// </remarks>
-    /// <param name="supervisors">The symbolic supervisors to check for conflict.</param>
+    /// <param name="supervisors">The non-empty collection of symbolic supervisors to check for conflict.</param>
     /// <param name="reachableStates">
-    /// Receives the exact number of reachable states of the composed closed-loop system (or <c>0</c> if
-    /// any supervisor is empty or the initial state is disallowed).
+    /// Receives the exact number of reachable states in the composed closed-loop system, or <see cref="BigInteger.Zero"/>
+    /// if any supervisor in <paramref name="supervisors"/> is empty or the global initial state is disallowed.
     /// </param>
     /// <returns>
-    /// <c>true</c> if the composed closed-loop system is blocking (or any supervisor is empty);
-    /// otherwise, <c>false</c>.
+    /// <c>true</c> if the composed closed-loop system is blocking, has no allowed initial state, or any supervisor in
+    /// <paramref name="supervisors"/> is empty; otherwise <c>false</c>.
     /// </returns>
+    /// <remarks>
+    /// <para>
+    /// Semantics match
+    /// <see cref="DeterministicFiniteAutomaton.IsConflicting(IEnumerable{DeterministicFiniteAutomaton})"/> applied to
+    /// the explicit conversions of <paramref name="supervisors"/>, without materializing any explicit automaton.
+    /// </para>
+    /// <para>
+    /// <b>Algorithm.</b> (1) Returns <c>true</c> immediately with <paramref name="reachableStates"/> set to <c>0</c>
+    /// if any supervisor has <see cref="IsEmpty"/> equal to <c>true</c>. (2) If all supervisors share the same
+    /// internal shared BDD context (produced by modular symbolic synthesis with
+    /// <see cref="SymbolicSynthesisOptions.ShareBddManagerAcrossModules"/> enabled), conjoins their <c>N</c>
+    /// predicates and controllable event guards directly without copying; otherwise forms the union of automata by
+    /// reference equality, allocates a fresh <see cref="BddManager"/> using default
+    /// <see cref="SymbolicSynthesisOptions"/> (DCSH variable ordering, Chaining reachability), and structurally
+    /// translates each supervisor's <c>N</c> and controllable guards into the union manager via memoized recursion.
+    /// (3) Forms the global initial set <c>X0 AND allN</c>, global marked set <c>Xm AND allN</c>, and guarded global
+    /// transition relations. (4) Computes the forward-reachable set <c>R</c>, sets
+    /// <paramref name="reachableStates"/> = <c>SatCount(R)</c>, computes the coreachable set
+    /// <c>C = BRS(R, edges, R AND globalMarked)</c>, and returns <c>true</c> if and only if <c>R \ C</c> is non-empty.
+    /// </para>
+    /// <para>
+    /// <b>Complexity.</b> Worst-case exponential in the total number of BDD variables of the union of automata, as
+    /// ROBDD sizes during symbolic reachability can grow exponentially in the worst case.
+    /// </para>
+    /// <para>
+    /// References:
+    /// W. M. Wonham and P. J. Ramadge, "Modular supervisory control of discrete-event systems",
+    /// Mathematics of Control, Signals, and Systems 1(1), 13-30, 1988. doi:10.1007/BF02551233;
+    /// M. H. de Queiroz and J. E. R. Cury, "Modular Supervisory Control of Large Scale Discrete Event Systems",
+    /// in Discrete Event Systems: Analysis and Control (WODES 2000), Kluwer, 103-110, 2000.
+    /// doi:10.1007/978-1-4615-4493-7_10;
+    /// S. B. Thuijsman, D. Hendriks and M. A. Reniers, "Reducing the computational effort of symbolic supervisor
+    /// synthesis", Discrete Event Dynamic Systems 34, 689-732, 2024. doi:10.1007/s10626-024-00403-4
+    /// </para>
+    /// </remarks>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="supervisors"/> is <c>null</c> or contains a <c>null</c> element.
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// <paramref name="supervisors"/> contains no elements.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// The BDD node table reaches maximum capacity (<c>2^30</c> slots) and garbage collection cannot reclaim any slots.
     /// </exception>
     public static bool IsConflicting(IReadOnlyList<SymbolicSupervisor> supervisors, out BigInteger reachableStates) =>
         SymbolicSynthesisEngine.IsConflicting(supervisors, options: null, out reachableStates);
@@ -431,9 +570,13 @@ public sealed class SymbolicSupervisor
         SymbolicSynthesisEngine.IsConflicting(supervisors, options, out reachableStates);
 
     /// <summary>
-    /// Returns a human-readable summary of this symbolic supervisor.
+    /// Returns a human-readable summary of this symbolic supervisor, including its composite name and either
+    /// <c>[Empty]</c> or its <see cref="ReachableStateCount"/> and <see cref="SupervisorBddNodes"/>.
     /// </summary>
-    /// <returns>A string describing the supervisor name, emptiness or reachable state count, and BDD size.</returns>
+    /// <returns>
+    /// A formatted string of the form <c>SymSup(A1||A2||...) [Empty]</c> when <see cref="IsEmpty"/> is <c>true</c>, or
+    /// <c>SymSup(A1||A2||...) [States: ..., BDD Nodes: ...]</c> otherwise.
+    /// </returns>
     public override string ToString()
     {
         var name = BuildSupervisorName();
