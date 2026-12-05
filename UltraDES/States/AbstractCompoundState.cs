@@ -13,17 +13,23 @@ namespace UltraDES
 {
 
     /// <summary>
-    /// Class AbstractCompoundState.
-    /// Implements the <see cref="UltraDES.AbstractState" />
+    /// Represents the abstract base class for compound states composed of multiple constituent
+    /// <see cref="AbstractState"/> instances.
     /// </summary>
-    /// <seealso cref="UltraDES.AbstractState" />
+    /// <remarks>
+    /// Compound states arise when combining automata (for example via parallel composition or product) or when
+    /// grouping states into equivalence classes or subsets (for example during minimization or observer construction).
+    /// </remarks>
     [Serializable]
     public abstract class AbstractCompoundState : AbstractState
     {
         /// <summary>
-        /// Joins this instance.
+        /// Collapses this compound state into a single atomic <see cref="State"/>.
         /// </summary>
-        /// <returns>AbstractState.</returns>
+        /// <returns>
+        /// A new <see cref="State"/> whose <see cref="State.Alias"/> is <see cref="AbstractState.ToString"/> and
+        /// whose <see cref="AbstractState.Marking"/> equals this instance's marking.
+        /// </returns>
         public AbstractState Join()
         {
             return new State(ToString(), Marking);

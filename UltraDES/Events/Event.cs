@@ -13,9 +13,13 @@ namespace UltraDES
 {
     
     /// <summary>
-    /// (Serializable)a event.
+    /// Represents a named discrete event with an alias and a <see cref="Controllability"/> classification.
     /// </summary>
-    /// <remarks>Lucas Alves, 11/01/2016.</remarks>
+    /// <remarks>
+    /// Two <see cref="Event"/> instances are equal if and only if both their <see cref="Alias"/> and
+    /// <see cref="AbstractEvent.Controllability"/> match. The hash code is cached from <see cref="Alias"/> at
+    /// construction for O(1) lookups.
+    /// </remarks>
     
 
     [Serializable]
@@ -28,11 +32,10 @@ namespace UltraDES
 
         
         /// <summary>
-        /// Constructor.
+        /// Initializes a new instance of the <see cref="Event"/> class with the specified alias and controllability.
         /// </summary>
-        /// <param name="alias">The alias.</param>
-        /// <param name="controllability">The controllability.</param>
-        /// <remarks>Lucas Alves, 11/01/2016.</remarks>
+        /// <param name="alias">The textual name identifying this event. Must not be <c>null</c>.</param>
+        /// <param name="controllability">Whether this event is controllable or uncontrollable.</param>
         public Event(string alias, Controllability controllability)
         {
             Alias = alias;
@@ -41,17 +44,20 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Gets the alias.
+        /// Gets the textual name identifying this event.
         /// </summary>
-        /// <value>The alias.</value>
+        /// <value>The string alias supplied at construction.</value>
         public string Alias { get; private set; }
 
         /// <summary>
-        /// Determines whether the specified object is equal to the current object.
+        /// Determines whether the specified object is an <see cref="Event"/> with the same <see cref="Alias"/> and
+        /// <see cref="AbstractEvent.Controllability"/> as this instance.
         /// </summary>
-        /// <param name="obj">The object to compare with the current object.</param>
-        /// <returns>true if the specified object  is equal to the current object; otherwise, false.</returns>
-        /// <remarks>Lucas Alves, 15/01/2016.</remarks>
+        /// <param name="obj">The object to compare with this event, or <c>null</c>.</param>
+        /// <returns>
+        /// <c>true</c> if <paramref name="obj"/> is an <see cref="Event"/> with matching <see cref="Alias"/> and
+        /// <see cref="AbstractEvent.Controllability"/>; otherwise, <c>false</c>.
+        /// </returns>
         
         public override bool Equals(object obj)
         {
@@ -66,20 +72,39 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Serves as the default hash function.
+        /// Returns the cached hash code computed from <see cref="Alias"/>.
         /// </summary>
-        /// <returns>A hash code for the current object.</returns>
-        /// <remarks>Lucas Alves, 15/01/2016.</remarks>
+        /// <returns>A 32-bit signed integer hash code for this event in O(1) time.</returns>
         
         public override int GetHashCode() => _hashcode;
 
         /// <summary>
-        /// Returns a string that represents the current object.
+        /// Returns <see cref="Alias"/> as the string representation of this event.
         /// </summary>
-        /// <returns>A string that represents the current object.</returns>
-        /// <remarks>Lucas Alves, 11/01/2016.</remarks>
+        /// <returns>The value of <see cref="Alias"/>.</returns>
         public override string ToString() => Alias;
 
+        /// <summary>
+        /// Implicitly converts an integer event code into an <see cref="Event"/> following the TCT parity convention.
+        /// </summary>
+        /// <param name="d">
+        /// The integer event label. Odd values produce a <see cref="Controllability.Controllable"/> event; even
+        /// values produce an <see cref="Controllability.Uncontrollable"/> event.
+        /// </param>
+        /// <returns>
+        /// A new <see cref="Event"/> whose <see cref="Alias"/> is <c>d.ToString()</c> and whose controllability is
+        /// determined by the parity of <paramref name="d"/>.
+        /// </returns>
+        /// <remarks>
+        /// <para>
+        /// Follows the TCT numeric event encoding convention, where odd integers denote controllable events and even
+        /// integers denote uncontrollable events.
+        /// </para>
+        /// <para>
+        /// Reference: W. M. Wonham and K. Cai, "Supervisory Control of Discrete-Event Systems", Springer
+        /// (Communications and Control Engineering), 2019. doi:10.1007/978-3-319-77452-7
+        /// </para>
+        /// </remarks>
         public static implicit operator Event(int d) => new Event(d.ToString(), d % 2 == 0 ? Controllability.Uncontrollable : Controllability.Controllable);
     }
 }

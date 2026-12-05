@@ -12,9 +12,14 @@ namespace UltraDES
 {
     
     /// <summary>
-    /// (Serializable)a epsilon.
+    /// Represents the singleton silent/empty-string event (ε) used for ε-transitions in nondeterministic automata,
+    /// natural projections, and regular expressions.
     /// </summary>
-    /// <remarks>Lucas Alves, 11/01/2016.</remarks>
+    /// <remarks>
+    /// Accessed via <see cref="EpsilonEvent"/>. Its <see cref="AbstractEvent.Controllability"/> is set to
+    /// <see cref="Controllability.Controllable"/>. All instances of <see cref="Epsilon"/> (including deserialized
+    /// copies) compare equal to one another.
+    /// </remarks>
     
 
     [Serializable]
@@ -36,20 +41,19 @@ namespace UltraDES
 
         
         /// <summary>
-        /// Gets the epsilon event.
+        /// Gets the singleton instance of the <see cref="Epsilon"/> event.
         /// </summary>
-        /// <value>The epsilon event.</value>
+        /// <value>The shared <see cref="Epsilon"/> instance representing the empty-string event (ε).</value>
         
 
         public static Epsilon EpsilonEvent => instance;
 
 
         /// <summary>
-        /// Determines whether the specified object is equal to the current object.
+        /// Determines whether the specified object is an instance of <see cref="Epsilon"/>.
         /// </summary>
-        /// <param name="obj">The object to compare with the current object.</param>
-        /// <returns>true if the specified object  is equal to the current object; otherwise, false.</returns>
-        /// <remarks>Lucas Alves, 15/01/2016.</remarks>
+        /// <param name="obj">The object to compare with this instance, or <c>null</c>.</param>
+        /// <returns><c>true</c> if <paramref name="obj"/> is an <see cref="Epsilon"/> instance; otherwise, <c>false</c>.</returns>
         
 
         public override bool Equals(object obj)
@@ -63,20 +67,18 @@ namespace UltraDES
 
         
         /// <summary>
-        /// Serves as the default hash function.
+        /// Returns a constant hash code shared by all <see cref="Epsilon"/> instances.
         /// </summary>
-        /// <returns>A hash code for the current object.</returns>
-        /// <remarks>Lucas Alves, 15/01/2016.</remarks>
+        /// <returns>The hash code of the literal string <c>"epsilon"</c>.</returns>
         
 
         public override int GetHashCode() => "epsilon".GetHashCode();
 
 
         /// <summary>
-        /// Returns a string that represents the current object.
+        /// Returns the Unicode Greek small letter epsilon (<c>"ε"</c>, U+03B5).
         /// </summary>
-        /// <returns>A string that represents the current object.</returns>
-        /// <remarks>Lucas Alves, 11/01/2016.</remarks>
+        /// <returns>The string <c>"\u03B5"</c>.</returns>
         
 
         public override string ToString() => "\u03B5";

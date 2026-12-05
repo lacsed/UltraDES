@@ -6,16 +6,33 @@ using System.Runtime.CompilerServices;
 namespace UltraDES
 {
     /// <summary>
-    /// Estrutura-auxiliar para lookup do unique table
-    /// Armazena (variable, low, high) e gera hash de forma eficiente
+    /// Composite lookup key <c>(Variable, Low, High)</c> used to canonicalize internal <see cref="MTBDD"/> nodes in
+    /// the <see cref="MTBDDManager"/> unique table.
     /// </summary>
+    /// <param name="variable">The decision variable index (level) of the internal node.</param>
+    /// <param name="low">The low (0-branch) child node.</param>
+    /// <param name="high">The high (1-branch) child node.</param>
     [Serializable]
     internal readonly struct NodeKey(int variable, MTBDD low, MTBDD high) : IEquatable<NodeKey>
     {
+        /// <summary>
+        /// The decision variable index (level) of the internal node.
+        /// </summary>
         public readonly int Variable = variable;
+        /// <summary>
+        /// The low (0-branch) child <see cref="MTBDD"/> node.
+        /// </summary>
         public readonly MTBDD Low = low;
+        /// <summary>
+        /// The high (1-branch) child <see cref="MTBDD"/> node.
+        /// </summary>
         public readonly MTBDD High = high;
 
+        /// <summary>
+        /// Determines whether this key matches <paramref name="other"/> in variable index and both child references.
+        /// </summary>
+        /// <param name="other">The key to compare with this instance.</param>
+        /// <returns><c>true</c> if <see cref="Variable"/>, <see cref="Low"/>, and <see cref="High"/> are equal; otherwise, <c>false</c>.</returns>
         public bool Equals(NodeKey other)
         {
             return Variable == other.Variable
@@ -23,8 +40,17 @@ namespace UltraDES
                 && High == other.High;
         }
 
+        /// <summary>
+        /// Determines whether the specified object is a <see cref="NodeKey"/> equal to this instance.
+        /// </summary>
+        /// <param name="obj">The object to compare with this key, or <c>null</c>.</param>
+        /// <returns><c>true</c> if <paramref name="obj"/> is a matching <see cref="NodeKey"/>; otherwise, <c>false</c>.</returns>
         public override bool Equals(object obj) => obj is NodeKey nk && Equals(nk);
 
+        /// <summary>
+        /// Returns a combined hash code for <see cref="Variable"/>, <see cref="Low"/>, and <see cref="High"/>.
+        /// </summary>
+        /// <returns>A 32-bit signed integer hash code for this node key.</returns>
         public override int GetHashCode()
         {
             // Combine the hashes (HashCode.Combine é .NET Standard 2.1+)
@@ -33,8 +59,12 @@ namespace UltraDES
     }
 
     /// <summary>
-    /// Gerenciador global de nós do BDD (unique table).
+    /// Thread-safe global unique-table manager responsible for interning and reducing <see cref="MTBDD"/> nodes.
     /// </summary>
+    /// <remarks>
+    /// Maintains separate <see cref="ConcurrentDictionary{TKey, TValue}"/> tables for terminal values and internal
+    /// decision nodes so that structurally identical reduced subgraphs share a single canonical instance.
+    /// </remarks>
     internal sealed class MTBDDManager
     {
         // Tabela para nós internos (variable != -1).
@@ -44,13 +74,20 @@ namespace UltraDES
         private readonly ConcurrentDictionary<int, MTBDD> _terminals = new();
 
         // Singleton do Manager (pode ser 'static' se quiser global).
+        /// <summary>
+        /// Gets the process-wide singleton <see cref="MTBDDManager"/> instance.
+        /// </summary>
+        /// <value>The global <see cref="MTBDDManager"/>.</value>
         public static MTBDDManager Instance { get; } = new();
 
         private MTBDDManager() { }
 
         /// <summary>
-        /// Obtém nó terminal (interning). Se já existir, retorna o existente.
+        /// Returns the canonical terminal <see cref="MTBDD"/> node for <paramref name="value"/>, creating and caching
+        /// it if it does not yet exist.
         /// </summary>
+        /// <param name="value">The integer terminal value to intern.</param>
+        /// <returns>The canonical terminal <see cref="MTBDD"/> node representing <paramref name="value"/>.</returns>
         public MTBDD Terminal(int value)
         {
             // Se muitos valores inteiros diferentes forem possíveis, talvez seja
@@ -59,11 +96,16 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Cria (ou obtém) nó interno com redução automática
-        /// - se low == high, retorna low
-        /// - se ambos terminais e valor for igual, retorna low
-        /// - senão, busca em unique table
+        /// Returns the canonical reduced <see cref="MTBDD"/> node for <c>(variable, low, high)</c>.
         /// </summary>
+        /// <param name="variable">The decision variable index (level).</param>
+        /// <param name="low">The low (0-branch) child node. Must not be <c>null</c>.</param>
+        /// <param name="high">The high (1-branch) child node. Must not be <c>null</c>.</param>
+        /// <returns>
+        /// <paramref name="low"/> if <paramref name="low"/> and <paramref name="high"/> are the same reference or
+        /// terminals with identical values (redundancy elimination); otherwise, the unique interned internal node for
+        /// <c>(variable, low, high)</c>.
+        /// </returns>
         public MTBDD Node(int variable, MTBDD low, MTBDD high)
         {
             // Aplicar redução
@@ -79,23 +121,50 @@ namespace UltraDES
     }
 
     /// <summary>
-    /// Uma implementação de Multi-Terminal BDD (MTBDD) com unique table
-    /// e técnicas para reduzir uso de memória e melhorar performance.
-    /// 
-    /// Note que todos os construtores são 'internal', pois a criação 
-    /// passa pelo MTBDDManager para manter a canonicidade.
-    /// 
-    /// Observe também que mantemos a API pública pedida (Terminal, Node, etc.)
-    /// mas internamente redirecionamos para o Manager.
+    /// Represents an immutable node in a reduced, canonicalized Multi-Terminal Binary Decision Diagram (MTBDD)
+    /// mapping binary-encoded integer keys to integer terminal values.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Nodes created through <see cref="Terminal(int)"/> and <see cref="Node(int, MTBDD, MTBDD)"/> are interned and
+    /// reduced by <see cref="MTBDDManager.Instance"/>, enabling O(1) structural equality checks via reference
+    /// equality and sharing of identical subfunctions across states in <see cref="AdjacencyMatrixBDDImpl"/>.
+    /// </para>
+    /// <para>
+    /// Reference: R. E. Bryant, "Graph-Based Algorithms for Boolean Function Manipulation", IEEE Transactions on
+    /// Computers C-35(8), 677-691, 1986. doi:10.1109/TC.1986.1676819
+    /// </para>
+    /// </remarks>
     [Serializable]
     internal sealed class MTBDD
     {
         #region Campos
+        /// <summary>
+        /// Gets a value indicating whether this node is a terminal (leaf) node.
+        /// </summary>
+        /// <value><c>true</c> for a terminal node; <c>false</c> for an internal decision node.</value>
         public bool IsTerminal { get; }
+        /// <summary>
+        /// Gets the integer value stored at this terminal node (meaningful only when <see cref="IsTerminal"/> is
+        /// <c>true</c>).
+        /// </summary>
+        /// <value>The terminal integer value, or <c>0</c> for internal nodes.</value>
         public int Value { get; }       // Valor, se terminal
+        /// <summary>
+        /// Gets the zero-based decision variable index tested at this internal node (meaningful only when
+        /// <see cref="IsTerminal"/> is <c>false</c>).
+        /// </summary>
+        /// <value>The bit-level variable index, where <c>0</c> is the most significant bit.</value>
         public int Variable { get; }    // Índice da variável, se não-terminal
+        /// <summary>
+        /// Gets the child node followed when the tested bit at <see cref="Variable"/> is <c>0</c>.
+        /// </summary>
+        /// <value>The low-branch <see cref="MTBDD"/> node, or <c>null</c> for terminal nodes.</value>
         public MTBDD Low { get; }
+        /// <summary>
+        /// Gets the child node followed when the tested bit at <see cref="Variable"/> is <c>1</c>.
+        /// </summary>
+        /// <value>The high-branch <see cref="MTBDD"/> node, or <c>null</c> for terminal nodes.</value>
         public MTBDD High { get; }
         #endregion
 
@@ -122,17 +191,42 @@ namespace UltraDES
         #region Criação de Nós (API externa)
 
         // redireciona para o Manager
+        /// <summary>
+        /// Returns the canonical terminal <see cref="MTBDD"/> node representing <paramref name="value"/>.
+        /// </summary>
+        /// <param name="value">The integer terminal value.</param>
+        /// <returns>The interned terminal node from <see cref="MTBDDManager.Instance"/>.</returns>
         public static MTBDD Terminal(int value)
             => MTBDDManager.Instance.Terminal(value);
 
+        /// <summary>
+        /// Returns the canonical reduced <see cref="MTBDD"/> node for <paramref name="variable"/>,
+        /// <paramref name="low"/>, and <paramref name="high"/>.
+        /// </summary>
+        /// <param name="variable">The decision variable index (level).</param>
+        /// <param name="low">The 0-branch child node. Must not be <c>null</c>.</param>
+        /// <param name="high">The 1-branch child node. Must not be <c>null</c>.</param>
+        /// <returns>The reduced, interned <see cref="MTBDD"/> node from <see cref="MTBDDManager.Instance"/>.</returns>
         public static MTBDD Node(int variable, MTBDD low, MTBDD high)
             => MTBDDManager.Instance.Node(variable, low, high);
 
         /// <summary>
-        /// Constrói uma árvore completa (para níveis de 'level' até 'numVars')
-        /// com todas as folhas com o mesmo valor. 
-        /// Se reduce for true, aproveita Node(...) com redução canônica.
+        /// Constructs an <see cref="MTBDD"/> representing the constant function equal to <paramref name="value"/> over
+        /// levels <paramref name="level"/> through <paramref name="numVars"/>.
         /// </summary>
+        /// <param name="level">The starting variable level.</param>
+        /// <param name="numVars">The total number of binary decision variables.</param>
+        /// <param name="value">The constant integer value for all leaves.</param>
+        /// <param name="reduce">
+        /// If <c>true</c> (default), immediately returns the canonical terminal <see cref="Terminal(int)"/> in O(1)
+        /// time; if <c>false</c>, recursively builds an unreduced complete binary tree of depth
+        /// <c>numVars - level</c> bypassing <see cref="MTBDDManager"/>.
+        /// </param>
+        /// <returns>The root <see cref="MTBDD"/> node of the constant function.</returns>
+        /// <remarks>
+        /// When <paramref name="reduce"/> is <c>false</c>, time and space complexity are
+        /// O(2^(<paramref name="numVars"/> - <paramref name="level"/>)).
+        /// </remarks>
         public static MTBDD FullTree(int level, int numVars, int value, bool reduce = true)
         {
             if (reduce)
@@ -156,9 +250,15 @@ namespace UltraDES
         #region Evaluate (iterativo)
 
         /// <summary>
-        /// Avalia a função BDD para um inteiro 'e' de 'numVars' bits.
-        /// Implementação iterativa para evitar stack overflow em árvores grandes.
+        /// Iteratively evaluates this <see cref="MTBDD"/> for the <paramref name="numVars"/>-bit integer input
+        /// <paramref name="e"/>.
         /// </summary>
+        /// <param name="e">The non-negative integer input whose bits select branches from MSB to LSB.</param>
+        /// <param name="numVars">The number of decision variables (bits) encoding the domain.</param>
+        /// <returns>The integer <see cref="Value"/> of the reached terminal node.</returns>
+        /// <remarks>
+        /// Runs iteratively in O(<paramref name="numVars"/>) worst-case time and O(1) auxiliary space.
+        /// </remarks>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int Evaluate(int e, int numVars)
         {
@@ -176,9 +276,20 @@ namespace UltraDES
         #region Update (recursivo + gerenciado)
 
         /// <summary>
-        /// Atualiza a função (imutavelmente) definindo f(e) = dest, a partir do nível 'level'.
-        /// Retorna nova árvore com a atualização.
+        /// Functionally returns a new reduced <see cref="MTBDD"/> identical to this diagram except that input
+        /// <paramref name="e"/> maps to <paramref name="dest"/>.
         /// </summary>
+        /// <param name="e">The binary-encoded input key to update.</param>
+        /// <param name="dest">The new terminal integer value for <paramref name="e"/>.</param>
+        /// <param name="level">The current decision level (pass <c>0</c> at the root).</param>
+        /// <param name="numVars">The total number of binary decision variables.</param>
+        /// <returns>The root of the updated, canonicalized <see cref="MTBDD"/>.</returns>
+        /// <remarks>
+        /// Materializes only the path for <paramref name="e"/> and shares all untouched subtrees (including skipped
+        /// levels and terminal default branches), then applies reduction bottom-up via <see cref="Node"/>. For
+        /// ordered diagrams, worst-case time and space complexity are O(<paramref name="numVars"/> -
+        /// <paramref name="level"/>).
+        /// </remarks>
         public MTBDD Update(int e, int dest, int level, int numVars)
         {
             // Se chegamos no fim, cria (ou pega) nó terminal
@@ -245,6 +356,21 @@ namespace UltraDES
 
         #region Enumeration
 
+        /// <summary>
+        /// Enumerates all <c>(e, value)</c> pairs in <c>[0, eventsNum)</c> whose terminal value differs from
+        /// <paramref name="defaultValue"/> and appends them to <paramref name="values"/> in ascending order of
+        /// <c>e</c>.
+        /// </summary>
+        /// <param name="level">The current decision level (pass <c>0</c> at the root).</param>
+        /// <param name="numVars">The total number of binary decision variables.</param>
+        /// <param name="eventsNum">The exclusive upper bound on valid event indices.</param>
+        /// <param name="defaultValue">The sentinel value (such as <c>-1</c>) omitted from the collected results.</param>
+        /// <param name="values">The output list to which non-default <c>(e, value)</c> pairs are appended. Must not be <c>null</c>.</param>
+        /// <param name="prefix">The bit prefix accumulated along the path from the root (default <c>0</c>).</param>
+        /// <remarks>
+        /// Prunes any terminal subtree equal to <paramref name="defaultValue"/> and expands non-default terminals
+        /// across all valid indices matching <paramref name="prefix"/>.
+        /// </remarks>
         public void CollectNonDefault(
             int level,
             int numVars,
@@ -308,6 +434,15 @@ namespace UltraDES
 
         #region Equality & HashCode
 
+        /// <summary>
+        /// Determines whether the specified object is the exact same interned <see cref="MTBDD"/> node instance.
+        /// </summary>
+        /// <param name="obj">The object to compare with this node, or <c>null</c>.</param>
+        /// <returns><c>true</c> if <paramref name="obj"/> refers to the same instance; otherwise, <c>false</c>.</returns>
+        /// <remarks>
+        /// Because canonical nodes are interned by <see cref="MTBDDManager"/>, reference equality coincides with
+        /// functional equality in O(1) time.
+        /// </remarks>
         public override bool Equals(object obj)
         {
             // Como temos interning, podemos usar ReferenceEquals 
@@ -315,6 +450,11 @@ namespace UltraDES
             return ReferenceEquals(this, obj);
         }
 
+        /// <summary>
+        /// Returns a hash code derived from <see cref="Value"/> for terminal nodes or from
+        /// <c>(Variable, Low, High)</c> for internal nodes.
+        /// </summary>
+        /// <returns>A 32-bit signed integer hash code for this node.</returns>
         public override int GetHashCode()
         {
             // Se IsTerminal, podemos devolver Value.GetHashCode();

@@ -13,18 +13,24 @@ namespace UltraDES
 {
 
     /// <summary>
-    /// Class Transition.
+    /// Represents an immutable directed transition <c>(Origin, Trigger, Destination)</c> in a finite-state automaton.
     /// </summary>
+    /// <remarks>
+    /// Two <see cref="Transition"/> instances are equal when their <see cref="Origin"/>, <see cref="Trigger"/>, and
+    /// <see cref="Destination"/> are pairwise equal. Supports implicit conversions to and from 3-element
+    /// <see cref="ValueTuple{T1, T2, T3}"/> instances as well as C# tuple deconstruction.
+    /// </remarks>
     [Serializable]
     public class Transition
     {
 
         /// <summary>
-        /// Initializes a new instance of the <see cref="Transition"/> class.
+        /// Initializes a new instance of the <see cref="Transition"/> class with the specified origin state, trigger
+        /// event, and destination state.
         /// </summary>
-        /// <param name="origin">The origin.</param>
-        /// <param name="trigger">The trigger.</param>
-        /// <param name="destination">The destination.</param>
+        /// <param name="origin">The source state from which the transition leaves. Must not be <c>null</c>.</param>
+        /// <param name="trigger">The event that triggers the transition. Must not be <c>null</c>.</param>
+        /// <param name="destination">The target state reached by the transition. Must not be <c>null</c>.</param>
         public Transition(AbstractState origin, AbstractEvent trigger, AbstractState destination)
         {
             Origin = origin;
@@ -34,38 +40,42 @@ namespace UltraDES
 
 
         /// <summary>
-        /// Gets the origin.
+        /// Gets the source state from which this transition originates.
         /// </summary>
-        /// <value>The origin.</value>
+        /// <value>The origin <see cref="AbstractState"/>.</value>
         public AbstractState Origin { get; }
 
 
         /// <summary>
-        /// Gets the destination.
+        /// Gets the target state reached when this transition fires.
         /// </summary>
-        /// <value>The destination.</value>
+        /// <value>The destination <see cref="AbstractState"/>.</value>
         public AbstractState Destination { get; }
 
 
         /// <summary>
-        /// Gets the trigger.
+        /// Gets the event that labels and triggers this transition.
         /// </summary>
-        /// <value>The trigger.</value>
+        /// <value>The triggering <see cref="AbstractEvent"/>.</value>
         public AbstractEvent Trigger { get; }
 
 
         /// <summary>
-        /// Gets a value indicating whether this instance is controllable transition.
+        /// Gets a value indicating whether the triggering event of this transition is controllable.
         /// </summary>
-        /// <value><c>true</c> if this instance is controllable transition; otherwise, <c>false</c>.</value>
+        /// <value><c>true</c> if <see cref="Trigger"/> is controllable; otherwise, <c>false</c>.</value>
         public bool IsControllableTransition => Trigger.IsControllable;
 
 
         /// <summary>
-        /// Determines whether the specified <see cref="System.Object" /> is equal to this instance.
+        /// Determines whether the specified object is a <see cref="Transition"/> with equal <see cref="Origin"/>,
+        /// <see cref="Trigger"/>, and <see cref="Destination"/>.
         /// </summary>
-        /// <param name="obj">The object to compare with the current object.</param>
-        /// <returns><c>true</c> if the specified <see cref="System.Object" /> is equal to this instance; otherwise, <c>false</c>.</returns>
+        /// <param name="obj">The object to compare with this transition, or <c>null</c>.</param>
+        /// <returns>
+        /// <c>true</c> if <paramref name="obj"/> is a <see cref="Transition"/> with matching origin, trigger, and
+        /// destination; otherwise, <c>false</c>.
+        /// </returns>
         public override bool Equals(object obj)
         {
             // If parameter cannot be cast to Point return false.
@@ -80,39 +90,43 @@ namespace UltraDES
 
 
         /// <summary>
-        /// Returns a hash code for this instance.
+        /// Returns a hash code combined from <see cref="Origin"/>, <see cref="Destination"/>, and
+        /// <see cref="Trigger"/>.
         /// </summary>
-        /// <returns>A hash code for this instance, suitable for use in hashing algorithms and data structures like a hash table.</returns>
+        /// <returns>A 32-bit signed integer hash code for this transition.</returns>
         public override int GetHashCode() => Origin.GetHashCode()*2 + Destination.GetHashCode()*7 + Trigger.GetHashCode();
 
 
         /// <summary>
-        /// Returns a <see cref="System.String" /> that represents this instance.
+        /// Returns a human-readable arrow representation of this transition.
         /// </summary>
-        /// <returns>A <see cref="System.String" /> that represents this instance.</returns>
+        /// <returns>A string formatted as <c>"(Origin --Trigger-&gt; Destination)"</c>.</returns>
         public override string ToString() => $"({Origin} --{Trigger}-> {Destination})";
 
         /// <summary>
-        /// Performs an implicit conversion from <see cref="System.ValueTuple{AbstractState, AbstractEvent, AbstractState}"/> to <see cref="Transition"/>.
+        /// Implicitly converts an <c>(origin, trigger, destination)</c> tuple into a <see cref="Transition"/>.
         /// </summary>
-        /// <param name="t">The t.</param>
-        /// <returns>The result of the conversion.</returns>
+        /// <param name="t">A 3-tuple containing the origin state, triggering event, and destination state.</param>
+        /// <returns>A new <see cref="Transition"/> initialized from the elements of <paramref name="t"/>.</returns>
         public static implicit operator Transition((AbstractState, AbstractEvent, AbstractState) t) => new Transition(t.Item1, t.Item2, t.Item3);
 
         /// <summary>
-        /// Performs an implicit conversion from <see cref="Transition"/> to <see cref="System.ValueTuple{AbstractState, AbstractEvent, AbstractState}"/>.
+        /// Implicitly converts a <see cref="Transition"/> into an <c>(origin, trigger, destination)</c> tuple.
         /// </summary>
-        /// <param name="t">The t.</param>
-        /// <returns>The result of the conversion.</returns>
+        /// <param name="t">The transition to convert. Must not be <c>null</c>.</param>
+        /// <returns>
+        /// A <see cref="ValueTuple{T1, T2, T3}"/> containing <see cref="Origin"/>, <see cref="Trigger"/>, and
+        /// <see cref="Destination"/>.
+        /// </returns>
         public static implicit operator (AbstractState, AbstractEvent, AbstractState)(Transition t) => (t.Origin, t.Trigger, t.Destination);
 
 
         /// <summary>
-        /// Deconstructs the specified origin.
+        /// Deconstructs this transition into its origin state, triggering event, and destination state.
         /// </summary>
-        /// <param name="origin">The origin.</param>
-        /// <param name="trigger">The trigger.</param>
-        /// <param name="destination">The destination.</param>
+        /// <param name="origin">When this method returns, contains <see cref="Origin"/>.</param>
+        /// <param name="trigger">When this method returns, contains <see cref="Trigger"/>.</param>
+        /// <param name="destination">When this method returns, contains <see cref="Destination"/>.</param>
         public void Deconstruct(out AbstractState origin, out AbstractEvent trigger, out AbstractState destination)
         {
             origin = Origin;

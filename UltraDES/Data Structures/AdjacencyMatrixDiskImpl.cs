@@ -7,10 +7,14 @@ using System.Linq;
 namespace UltraDES
 {
     /// <summary>
-    /// Disk-backed adjacency matrix implementation using MemoryMappedFile for secondary storage.
-    /// Uses a dense layout (int32[states * eventsNum]) with L1 cache and Clock eviction policy.
-    /// Designed for very large automata with optimal NVMe performance.
+    /// Disk-backed adjacency matrix implementation using a <see cref="MemoryMappedFile"/> for secondary storage,
+    /// paired with a fixed-capacity in-memory row cache managed by the Clock (second-chance) eviction policy.
     /// </summary>
+    /// <remarks>
+    /// Stores transitions in a dense row-major <c>int[Length * EventsNum]</c> temporary file initialized to <c>-1</c>
+    /// under <see cref="DeterministicFiniteAutomaton.DiskStorageTempPath"/>. Instances hold unmanaged file-mapping
+    /// resources and delete their temporary file upon <see cref="Dispose"/> (or finalization). Not thread-safe.
+    /// </remarks>
     internal sealed class AdjacencyMatrixDiskImpl : IAdjacencyMatrixImplementation, IDisposable
     {
         private readonly string _filePath;
@@ -23,7 +27,9 @@ namespace UltraDES
         private readonly int _cacheCapacity;
         private bool _disposed;
 
+        /// <inheritdoc/>
         public int Length => _length;
+        /// <inheritdoc/>
         public int EventsNum { get; }
 
         private struct CacheSlot
@@ -35,12 +41,26 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Constructor for disk-backed adjacency matrix.
+        /// Initializes a new <see cref="AdjacencyMatrixDiskImpl"/> backed by a newly created temporary memory-mapped
+        /// file filled with <c>-1</c> (no transition).
         /// </summary>
-        /// <param name="states">Number of states</param>
-        /// <param name="eventsNum">Number of events</param>
-        /// <param name="preAllocate">Ignored for disk implementation (always pre-allocated)</param>
-        /// <param name="cacheCapacity">Number of cache slots (default: 512)</param>
+        /// <param name="states">The number of states (rows) in the matrix.</param>
+        /// <param name="eventsNum">The number of events (columns) in the matrix.</param>
+        /// <param name="preAllocate">
+        /// Ignored by this implementation because the backing dense file is always pre-allocated on disk.
+        /// </param>
+        /// <param name="cacheCapacity">
+        /// The number of state rows held simultaneously in the in-memory Clock cache. Must be positive; defaults to 512.
+        /// </param>
+        /// <exception cref="IOException">
+        /// Thrown if creating, sizing, initializing, or memory-mapping the backing temporary file fails.
+        /// </exception>
+        /// <exception cref="UnauthorizedAccessException">
+        /// Thrown if the process lacks permission to create the temporary directory or file.
+        /// </exception>
+        /// <remarks>
+        /// Allocates and initializes <c>(long)states * eventsNum * sizeof(int)</c> bytes on disk in O(|Q| * |Σ|) time.
+        /// </remarks>
         public AdjacencyMatrixDiskImpl(int states, int eventsNum, bool preAllocate = false, int cacheCapacity = 512)
         {
             _length = states;
@@ -108,8 +128,13 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Gets the destination state for a given state and event.
+        /// Gets the destination state index for state <paramref name="s"/> and event <paramref name="e"/>, loading the
+        /// state's row into the in-memory cache if necessary.
         /// </summary>
+        /// <param name="s">The zero-based origin state index.</param>
+        /// <param name="e">The zero-based event index.</param>
+        /// <returns>The destination state index, or <c>-1</c> if undefined.</returns>
+        /// <remarks>O(1) on a cache hit; O(|Σ|) disk read (plus possible dirty-row flush) on a cache miss.</remarks>
         public int this[int s, int e]
         {
             get
@@ -120,8 +145,14 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Gets all transitions for a given state.
+        /// Gets all defined outgoing <c>(event, destination)</c> transitions for state <paramref name="s"/> in
+        /// ascending event order.
         /// </summary>
+        /// <param name="s">The zero-based origin state index.</param>
+        /// <returns>
+        /// A new list of <c>(e, s)</c> pairs with destination not equal to <c>-1</c>, or an empty list if none exist.
+        /// </returns>
+        /// <remarks>Scans all <see cref="EventsNum"/> entries in the loaded row in O(|Σ|) time.</remarks>
         public List<(int e, int s)> this[int s]
         {
             get
@@ -142,8 +173,11 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Checks whether a state has a specific event.
+        /// Determines whether state <paramref name="s"/> has an outgoing transition on event <paramref name="e"/>.
         /// </summary>
+        /// <param name="s">The zero-based origin state index.</param>
+        /// <param name="e">The zero-based event index.</param>
+        /// <returns><c>true</c> if the transition entry is not <c>-1</c>; otherwise, <c>false</c>.</returns>
         public bool HasEvent(int s, int e)
         {
             var row = LoadRow(s);
@@ -151,8 +185,15 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Adds a single transition.
+        /// Adds a single deterministic transition from <paramref name="origin"/> on event <paramref name="e"/> to
+        /// <paramref name="dest"/>, marking the cached row dirty for deferred write-back.
         /// </summary>
+        /// <param name="origin">The zero-based origin state index.</param>
+        /// <param name="e">The zero-based event index.</param>
+        /// <param name="dest">The zero-based destination state index.</param>
+        /// <exception cref="Exception">
+        /// Thrown when <c>(origin, e)</c> already maps to a destination other than <paramref name="dest"/>.
+        /// </exception>
         public void Add(int origin, int e, int dest)
         {
             var row = LoadRow(origin, markDirty: true);
@@ -171,8 +212,13 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Adds multiple transitions for a single state.
+        /// Adds multiple <c>(event, destination)</c> transitions for state <paramref name="origin"/>.
         /// </summary>
+        /// <param name="origin">The zero-based origin state index.</param>
+        /// <param name="values">The array of <c>(event, destination)</c> pairs to insert. Must not be <c>null</c>.</param>
+        /// <exception cref="Exception">
+        /// Thrown when an event is already mapped to a different destination state.
+        /// </exception>
         public void Add(int origin, (int, int)[] values)
         {
             foreach (var (e, dest) in values)
@@ -182,8 +228,11 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Removes a transition.
+        /// Removes the transition on event <paramref name="e"/> from state <paramref name="origin"/> by writing
+        /// <c>-1</c> into the cached row and marking it dirty.
         /// </summary>
+        /// <param name="origin">The zero-based origin state index.</param>
+        /// <param name="e">The zero-based event index.</param>
         public void Remove(int origin, int e)
         {
             var row = LoadRow(origin, markDirty: true);
@@ -305,8 +354,16 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Clones the adjacency matrix (deep copy with new file).
+        /// Creates a deep copy of this disk-backed matrix in a new temporary memory-mapped file.
         /// </summary>
+        /// <returns>
+        /// A new <see cref="AdjacencyMatrixDiskImpl"/> containing a complete copy of all transitions.
+        /// </returns>
+        /// <exception cref="IOException">Thrown if creating or copying the backing temporary file fails.</exception>
+        /// <remarks>
+        /// Flushes all dirty cache slots first, then copies all <c>Length * EventsNum</c> entries in 64 KB chunks
+        /// in O(|Q| * |Σ|) time.
+        /// </remarks>
         public IAdjacencyMatrixImplementation Clone()
         {
             // Flush all dirty cache before cloning
@@ -342,7 +399,7 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Flushes all pending writes to disk.
+        /// Flushes all dirty cached rows to the underlying memory-mapped file.
         /// </summary>
         public void TrimExcess()
         {
@@ -350,8 +407,12 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Disposes resources and deletes temporary file.
+        /// Flushes pending cache writes, releases the memory-mapped file handles, and attempts to delete the backing
+        /// temporary file.
         /// </summary>
+        /// <remarks>
+        /// Safe to call multiple times; subsequent calls are no-ops. Deletion errors are swallowed silently.
+        /// </remarks>
         public void Dispose()
         {
             if (_disposed) return;

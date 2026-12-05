@@ -4,10 +4,13 @@ using System.Collections.Generic;
 namespace UltraDES
 {
     /// <summary>
-    /// Class StatesTupleComparator.
-    /// Implements the <see cref="System.Collections.Generic.IEqualityComparer{UltraDES.StatesTuple}" />
+    /// Provides value-based equality comparison and hashing for <see cref="StatesTuple"/> instances by comparing their
+    /// bit-packed <see cref="StatesTuple.MData"/> arrays.
     /// </summary>
-    /// <seealso cref="System.Collections.Generic.IEqualityComparer{UltraDES.StatesTuple}" />
+    /// <remarks>
+    /// Accessed as a lazily created singleton via <see cref="GetInstance"/>. Intended for use as the comparer in hash
+    /// tables and dictionaries indexing composite states during automaton composition and synthesis.
+    /// </remarks>
     [Serializable]
     public class StatesTupleComparator : IEqualityComparer<StatesTuple>
     {
@@ -22,17 +25,23 @@ namespace UltraDES
         private StatesTupleComparator() { }
 
         /// <summary>
-        /// Gets the instance.
+        /// Gets the shared singleton instance of <see cref="StatesTupleComparator"/>.
         /// </summary>
-        /// <returns>StatesTupleComparator.</returns>
+        /// <returns>The singleton <see cref="StatesTupleComparator"/> instance.</returns>
         public static StatesTupleComparator GetInstance() => _mInstance ??= new StatesTupleComparator();
 
         /// <summary>
-        /// Equalses the specified a.
+        /// Determines whether two <see cref="StatesTuple"/> values have identical non-<c>null</c>
+        /// <see cref="StatesTuple.MData"/> arrays.
         /// </summary>
-        /// <param name="a">a.</param>
-        /// <param name="b">The b.</param>
-        /// <returns><c>true</c> if XXXX, <c>false</c> otherwise.</returns>
+        /// <param name="a">The first state tuple to compare.</param>
+        /// <param name="b">The second state tuple to compare.</param>
+        /// <returns>
+        /// <c>true</c> if both <see cref="StatesTuple.MData"/> arrays are non-<c>null</c>, have the same length, and
+        /// contain equal elements at every index; otherwise, <c>false</c> (including when both backing arrays are
+        /// <c>null</c>).
+        /// </returns>
+        /// <remarks>Runs in O(|<c>MData</c>|) time and O(1) space.</remarks>
         public bool Equals(StatesTuple a, StatesTuple b)
         {
             if (a.MData == null || b.MData == null) return false;
@@ -46,10 +55,14 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Returns a hash code for this instance.
+        /// Computes a hash code from the packed words of <see cref="StatesTuple.MData"/>.
         /// </summary>
-        /// <param name="obj">The <see cref="T:System.Object"></see> for which a hash code is to be returned.</param>
-        /// <returns>A hash code for this instance, suitable for use in hashing algorithms and data structures like a hash table.</returns>
+        /// <param name="obj">The <see cref="StatesTuple"/> to hash.</param>
+        /// <returns>
+        /// <c>0</c> if <c>obj.MData</c> is <c>null</c>; otherwise, a polynomial rolling hash (base 31, seed 17) over
+        /// all elements of <c>obj.MData</c>.
+        /// </returns>
+        /// <remarks>Runs in O(|<c>MData</c>|) time and O(1) space.</remarks>
         public int GetHashCode(StatesTuple obj)
         {
             if (obj.MData == null) return 0;
@@ -63,10 +76,12 @@ namespace UltraDES
     }
 
     /// <summary>
-    /// Class IntListComparator.
-    /// Implements the <see cref="System.Collections.Generic.IEqualityComparer{System.Collections.Generic.List{System.Int32}}" />
+    /// Provides element-wise sequence equality comparison and hashing for <see cref="List{T}"/> instances of
+    /// <see cref="int"/>.
     /// </summary>
-    /// <seealso cref="System.Collections.Generic.IEqualityComparer{System.Collections.Generic.List{System.Int32}}" />
+    /// <remarks>
+    /// Accessed as a lazily created singleton via <see cref="getInstance"/>.
+    /// </remarks>
     [Serializable]
     public class IntListComparator : IEqualityComparer<List<int>>
     {
@@ -81,17 +96,22 @@ namespace UltraDES
         private IntListComparator() { }
 
         /// <summary>
-        /// Gets the instance.
+        /// Gets the shared singleton instance of <see cref="IntListComparator"/>.
         /// </summary>
-        /// <returns>IntListComparator.</returns>
+        /// <returns>The singleton <see cref="IntListComparator"/> instance.</returns>
         public static IntListComparator getInstance() => _mInstance ??= new IntListComparator();
 
         /// <summary>
-        /// Equalses the specified a.
+        /// Determines whether two <see cref="List{T}"/> instances of <see cref="int"/> contain the same elements in
+        /// the same order.
         /// </summary>
-        /// <param name="a">a.</param>
-        /// <param name="b">The b.</param>
-        /// <returns><c>true</c> if XXXX, <c>false</c> otherwise.</returns>
+        /// <param name="a">The first list to compare, or <c>null</c>.</param>
+        /// <param name="b">The second list to compare, or <c>null</c>.</param>
+        /// <returns>
+        /// <c>true</c> if both references are <c>null</c>, refer to the same instance, or have equal length and
+        /// equal elements at every position; otherwise, <c>false</c>.
+        /// </returns>
+        /// <remarks>Runs in O(n) time and O(1) space, where n is the list count.</remarks>
         public bool Equals(List<int> a, List<int> b)
         {
             if (ReferenceEquals(a, b)) return true;
@@ -105,10 +125,11 @@ namespace UltraDES
 
 
         /// <summary>
-        /// Returns a hash code for this instance.
+        /// Computes a sequence-dependent hash code for a <see cref="List{T}"/> of <see cref="int"/>.
         /// </summary>
-        /// <param name="obj">The <see cref="T:System.Object"></see> for which a hash code is to be returned.</param>
-        /// <returns>A hash code for this instance, suitable for use in hashing algorithms and data structures like a hash table.</returns>
+        /// <param name="obj">The list to hash. Must not be <c>null</c>.</param>
+        /// <returns>A polynomial rolling hash (base 31, seed 17) combining all elements of <paramref name="obj"/>.</returns>
+        /// <remarks>Runs in O(n) time and O(1) space, where n is <c>obj.Count</c>.</remarks>
         public int GetHashCode(List<int> obj)
         {
             unchecked
@@ -122,10 +143,11 @@ namespace UltraDES
 }
 
 /// <summary>
-/// Class IntArrayComparator.
-/// Implements the <see cref="System.Collections.Generic.IEqualityComparer{System.Int32[]}" />
+/// Provides element-wise sequence equality comparison and hashing for <see cref="int"/> arrays.
 /// </summary>
-/// <seealso cref="System.Collections.Generic.IEqualityComparer{System.Int32[]}" />
+/// <remarks>
+/// Accessed as a lazily created singleton via <see cref="GetInstance"/>.
+/// </remarks>
 [Serializable]
 public class IntArrayComparator : IEqualityComparer<int[]>
 {
@@ -140,17 +162,21 @@ public class IntArrayComparator : IEqualityComparer<int[]>
     private IntArrayComparator() { }
 
     /// <summary>
-    /// Gets the instance.
+    /// Gets the shared singleton instance of <see cref="IntArrayComparator"/>.
     /// </summary>
-    /// <returns>IntArrayComparator.</returns>
+    /// <returns>The singleton <see cref="IntArrayComparator"/> instance.</returns>
     public static IntArrayComparator GetInstance() => _mInstance ??= new IntArrayComparator();
 
     /// <summary>
-    /// Equalses the specified a.
+    /// Determines whether two <see cref="int"/> arrays contain the same elements in the same order.
     /// </summary>
-    /// <param name="a">a.</param>
-    /// <param name="b">The b.</param>
-    /// <returns><c>true</c> if XXXX, <c>false</c> otherwise.</returns>
+    /// <param name="a">The first array to compare, or <c>null</c>.</param>
+    /// <param name="b">The second array to compare, or <c>null</c>.</param>
+    /// <returns>
+    /// <c>true</c> if both references are <c>null</c>, refer to the same array, or have equal length and equal
+    /// elements at every index; otherwise, <c>false</c>.
+    /// </returns>
+    /// <remarks>Runs in O(n) time and O(1) space, where n is the array length.</remarks>
     public bool Equals(int[] a, int[] b)
     {
         if (ReferenceEquals(a, b)) return true;
@@ -164,10 +190,11 @@ public class IntArrayComparator : IEqualityComparer<int[]>
 
 
     /// <summary>
-    /// Returns a hash code for this instance.
+    /// Computes a sequence-dependent hash code for an <see cref="int"/> array.
     /// </summary>
-    /// <param name="obj">The <see cref="T:System.Object"></see> for which a hash code is to be returned.</param>
-    /// <returns>A hash code for this instance, suitable for use in hashing algorithms and data structures like a hash table.</returns>
+    /// <param name="obj">The array to hash. Must not be <c>null</c>.</param>
+    /// <returns>A polynomial rolling hash (base 31, seed 17) combining all elements of <paramref name="obj"/>.</returns>
+    /// <remarks>Runs in O(n) time and O(1) space, where n is <c>obj.Length</c>.</remarks>
     public int GetHashCode(int[] obj)
     {
         unchecked
