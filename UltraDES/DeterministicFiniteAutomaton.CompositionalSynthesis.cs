@@ -9,12 +9,13 @@ namespace UltraDES;
 using DFA = DeterministicFiniteAutomaton;
 
 /// <summary>
-/// Statistics collected by
+/// Holds immutable run statistics collected by
 /// <see cref="DeterministicFiniteAutomaton.CompositionalModularSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, out CompositionalSynthesisStatistics)"/>
-/// (local modular synthesis with conflict-driven merging).
+/// and
+/// <see cref="DeterministicFiniteAutomaton.CompositionalModularSymbolicSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, SymbolicSynthesisOptions, out CompositionalSynthesisStatistics)"/>.
 /// </summary>
 /// <remarks>
-/// Instances are immutable and are only created by the library.
+/// Instances are immutable, thread-safe for concurrent reads, and created only by the library.
 /// </remarks>
 public sealed class CompositionalSynthesisStatistics
 {
@@ -37,51 +38,90 @@ public sealed class CompositionalSynthesisStatistics
     }
 
     /// <summary>
-    /// Gets the number of modules created before any merging: one per specification plus one per
-    /// plant that was not covered by any specification module.
+    /// Gets the number of synthesis modules created before any conflict-driven merging.
     /// </summary>
+    /// <value>
+    /// A positive integer equal to the number of effective specifications (including any converted
+    /// <see cref="SymbolicSynthesisOptions.StateExclusions"/> specifications in symbolic runs) plus
+    /// one module per remaining uncovered plant group closed under uncontrollable events; equal to
+    /// <c>1</c> when a symbolic state exclusion forbids the initial state combination and exits
+    /// before module construction.
+    /// </value>
     public int InitialModules { get; }
 
     /// <summary>
     /// Gets the number of modules (and therefore of returned supervisors) at the end of the run.
-    /// It is <c>1</c> when the result is a single empty supervisor (empty closed-loop behavior).
     /// </summary>
+    /// <value>
+    /// An integer satisfying <c>1 &lt;= FinalModules &lt;= InitialModules</c>; equal to <c>1</c>
+    /// when the result is a single empty supervisor (empty closed-loop behavior).
+    /// </value>
     public int FinalModules { get; }
 
     /// <summary>
-    /// Gets the number of merge operations performed, i.e. how many times a minimal conflicting
-    /// subset of modules was replaced by a single module and resynthesized.
+    /// Gets the number of merge operations performed during conflict-driven merging.
     /// </summary>
+    /// <value>
+    /// The non-negative number of times a minimal conflicting subset of modules was replaced by a
+    /// single merged module and resynthesized (at most <c>InitialModules - 1</c>).
+    /// </value>
     public int Merges { get; }
 
     /// <summary>
-    /// Gets the number of calls made to
-    /// <see cref="DeterministicFiniteAutomaton.IsConflictingCompositional(IEnumerable{DeterministicFiniteAutomaton}, out int)"/>
-    /// (global nonconflict checks plus the checks used to minimize conflicting subsets).
+    /// Gets the total number of nonconflict checks performed during synthesis.
     /// </summary>
+    /// <value>
+    /// For explicit synthesis, the number of calls to
+    /// <see cref="DeterministicFiniteAutomaton.IsConflictingCompositional(IEnumerable{DeterministicFiniteAutomaton}, out int)"/>;
+    /// for symbolic synthesis, the number of calls to
+    /// <see cref="SymbolicSupervisor.IsConflicting(IReadOnlyList{SymbolicSupervisor}, out BigInteger)"/>
+    /// (counting both global nonconflict checks and deletion checks used to minimize conflicting
+    /// subsets). Equal to <c>0</c> if only one module exists or an early empty result ends the run
+    /// before conflict checking.
+    /// </value>
     public int ConflictChecks { get; }
 
     /// <summary>
-    /// Gets the number of states (<see cref="DeterministicFiniteAutomaton.Size"/>) of the largest
-    /// returned supervisor.
+    /// Gets the state count of the largest returned supervisor.
     /// </summary>
+    /// <value>
+    /// The maximum <see cref="DeterministicFiniteAutomaton.Size"/> across all returned supervisors
+    /// for explicit synthesis, or the maximum <see cref="SymbolicSupervisor.ReachableStateCount"/>
+    /// (saturated at <see cref="long.MaxValue"/>) for symbolic synthesis; <c>0</c> when the result
+    /// is an empty supervisor.
+    /// </value>
     public long LargestSupervisorStates { get; }
 
     /// <summary>
-    /// Gets the sum of the numbers of states (<see cref="DeterministicFiniteAutomaton.Size"/>) of all
-    /// returned supervisors.
+    /// Gets the sum of the state counts of all returned supervisors.
     /// </summary>
+    /// <value>
+    /// The sum of <see cref="DeterministicFiniteAutomaton.Size"/> across all returned supervisors
+    /// for explicit synthesis, or the sum of <see cref="SymbolicSupervisor.ReachableStateCount"/>
+    /// (saturated at <see cref="long.MaxValue"/>) for symbolic synthesis; <c>0</c> when the result
+    /// is an empty supervisor.
+    /// </value>
     public long TotalSupervisorStates { get; }
 
     /// <summary>
-    /// Gets the largest intermediate state count reported by any conflict check (the maximum of the
-    /// <c>largestIntermediateStates</c> output of every
-    /// <see cref="DeterministicFiniteAutomaton.IsConflictingCompositional(IEnumerable{DeterministicFiniteAutomaton}, out int)"/>
-    /// call); <c>0</c> if no check was needed.
+    /// Gets the largest intermediate or reachable state count reported by any conflict check
+    /// during the run.
     /// </summary>
+    /// <value>
+    /// For explicit synthesis, the maximum <c>largestIntermediateStates</c> output across all calls
+    /// to
+    /// <see cref="DeterministicFiniteAutomaton.IsConflictingCompositional(IEnumerable{DeterministicFiniteAutomaton}, out int)"/>;
+    /// for symbolic synthesis, the maximum reachable state count across all symbolic conflict
+    /// checks (saturated at <see cref="int.MaxValue"/>); <c>0</c> if no conflict check was
+    /// performed.
+    /// </value>
     public int LargestConflictCheckStates { get; }
 }
 
+/// <summary>
+/// Partial implementation of <see cref="DeterministicFiniteAutomaton"/> providing explicit and
+/// symbolic local modular supervisor synthesis with conflict-driven merging.
+/// </summary>
 public sealed partial class DeterministicFiniteAutomaton
 {
     /// <summary>
@@ -102,125 +142,177 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Synthesizes a set of modular supervisors whose conjunction is exactly the maximally permissive
-    /// controllable and nonblocking supervisor computed by
-    /// <see cref="MonolithicSupervisor(IEnumerable{DFA}, IEnumerable{DFA}, bool)"/>, using local modular
-    /// synthesis with conflict-driven merging.
+    /// Synthesizes a set of nonconflicting modular supervisors whose synchronous composition is
+    /// language-equivalent to the maximally permissive controllable and nonblocking supervisor
+    /// computed by
+    /// <see cref="MonolithicSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, bool)"/>,
+    /// using local modular synthesis with conflict-driven merging.
     /// </summary>
-    /// <remarks>
-    /// See
-    /// <see cref="CompositionalModularSupervisor(IEnumerable{DFA}, IEnumerable{DFA}, out CompositionalSynthesisStatistics)"/>
-    /// for the algorithm, the correctness argument and complexity notes.
-    /// </remarks>
-    /// <param name="plants">The plant automata (their synchronous composition is the plant <c>G</c>).</param>
-    /// <param name="specifications">The specification automata.</param>
+    /// <param name="plants">
+    /// A non-empty collection of plant automata whose synchronous composition forms the plant
+    /// <c>G</c>. Must not be <c>null</c>, empty, or contain <c>null</c> elements.
+    /// </param>
+    /// <param name="specifications">
+    /// The specification automata (may be empty). Must not be <c>null</c> or contain <c>null</c>
+    /// elements, and every specification must share at least one event with at least one plant.
+    /// </param>
     /// <returns>
-    /// The final modular supervisors (a <see cref="List{T}"/> in deterministic order). Their synchronous
-    /// composition has the same generated and marked languages as
-    /// <c>MonolithicSupervisor(plants, specifications)</c>. If the supremal controllable sublanguage is
-    /// empty, the list contains a single empty supervisor.
+    /// A materialized <see cref="List{T}"/> of final modular supervisors in deterministic order
+    /// whose synchronous composition has the exact same generated and marked languages as
+    /// <c>MonolithicSupervisor(plants, specifications)</c>. If the supremal controllable
+    /// nonblocking sublanguage is empty, returns a single-element list containing an empty
+    /// supervisor.
     /// </returns>
     /// <exception cref="ArgumentNullException">
-    /// <paramref name="plants"/> or <paramref name="specifications"/> is <c>null</c> or contains a
-    /// <c>null</c> element.
+    /// Thrown when <paramref name="plants"/> or <paramref name="specifications"/> is <c>null</c> or
+    /// contains a <c>null</c> element.
     /// </exception>
-    /// <exception cref="InvalidOperationException"><paramref name="plants"/> contains no elements.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when <paramref name="plants"/> contains no elements, or when a compositional conflict
+    /// check exceeds the maximum supported 32-bit state or edge capacity.
+    /// </exception>
     /// <exception cref="ArgumentException">
-    /// A specification shares no event with any plant.
+    /// Thrown when a specification in <paramref name="specifications"/> shares no event with any
+    /// plant in <paramref name="plants"/>.
     /// </exception>
+    /// <remarks>
+    /// Delegates to
+    /// <see cref="CompositionalModularSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, out CompositionalSynthesisStatistics)"/>
+    /// and discards the run statistics (de Queiroz and Cury, 2000; Wonham and Ramadge, 1988;
+    /// Flordal and Malik, 2009).
+    /// </remarks>
     public static IEnumerable<DFA> CompositionalModularSupervisor(IEnumerable<DFA> plants, IEnumerable<DFA> specifications) =>
         CompositionalModularSupervisor(plants, specifications, out _);
 
     /// <summary>
-    /// Synthesizes a set of modular supervisors whose conjunction is exactly the maximally permissive
-    /// controllable and nonblocking supervisor computed by
-    /// <see cref="MonolithicSupervisor(IEnumerable{DFA}, IEnumerable{DFA}, bool)"/>, using local modular
-    /// synthesis with conflict-driven merging, and reports run statistics.
+    /// Synthesizes a set of nonconflicting modular supervisors whose synchronous composition is
+    /// language-equivalent to the maximally permissive controllable and nonblocking supervisor
+    /// computed by
+    /// <see cref="MonolithicSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, bool)"/>,
+    /// using local modular synthesis with conflict-driven merging, and reports run statistics.
     /// </summary>
+    /// <param name="plants">
+    /// A non-empty collection of plant automata whose synchronous composition forms the plant
+    /// <c>G</c>. Must not be <c>null</c>, empty, or contain <c>null</c> elements.
+    /// </param>
+    /// <param name="specifications">
+    /// The specification automata (may be empty). Must not be <c>null</c> or contain <c>null</c>
+    /// elements, and every specification must share at least one event with at least one plant.
+    /// </param>
+    /// <param name="statistics">
+    /// When this method returns, contains a <see cref="CompositionalSynthesisStatistics"/> instance
+    /// summarizing the module counts, merges, conflict checks, and supervisor sizes of the run.
+    /// </param>
+    /// <returns>
+    /// A materialized <see cref="List{T}"/> of final modular supervisors in deterministic order
+    /// whose synchronous composition has the exact same generated and marked languages as
+    /// <c>MonolithicSupervisor(plants, specifications)</c>. If the supremal controllable
+    /// nonblocking sublanguage is empty, returns a single-element list containing an empty
+    /// supervisor.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">
+    /// Thrown when <paramref name="plants"/> or <paramref name="specifications"/> is <c>null</c> or
+    /// contains a <c>null</c> element.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when <paramref name="plants"/> contains no elements, or when a compositional conflict
+    /// check exceeds the maximum supported 32-bit state or edge capacity.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when a specification in <paramref name="specifications"/> shares no event with any
+    /// plant in <paramref name="plants"/>.
+    /// </exception>
     /// <remarks>
     /// <para>
-    /// <b>Algorithm.</b> Every module owns a set of events; its <i>local plant</i> is obtained by a
-    /// closure: start with the plants whose alphabet intersects the module's events, then repeatedly add
-    /// every plant whose alphabet contains an <i>uncontrollable</i> event of the union of the alphabets
-    /// collected so far (plants and specifications of the module). Only uncontrollable events need
-    /// closing, so loosely coupled plants (e.g. machines of a transfer line connected by controllable
-    /// start events) are not merged needlessly, unlike
-    /// <see cref="LocalModularSupervisor(IEnumerable{DFA}, IEnumerable{DFA}, IEnumerable{DFA})"/>.
+    /// <b>Algorithm:</b> Every module owns a seed set of plants and events; its <em>local plant</em>
+    /// is computed by an uncontrollable-event closure: start with the seed plants and every plant
+    /// whose alphabet intersects the seed events, then repeatedly add every remaining plant whose
+    /// alphabet contains an <em>uncontrollable</em> event belonging to the union of the alphabets
+    /// collected so far. Closing only over uncontrollable events avoids needlessly merging plants
+    /// coupled exclusively through controllable events, unlike
+    /// <see cref="LocalModularSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton})"/>.
     /// <list type="number">
-    ///   <item><description>One module per specification; then one module (with the plant itself used as
-    ///   specification, i.e. <c>K = Lm(local plant)</c>) for every plant not yet covered by a module.</description></item>
-    ///   <item><description>Each module is solved locally with <c>MonolithicSupervisor</c>. An empty local
-    ///   supervisor means the global supervisor is empty: a list containing just that empty supervisor
-    ///   is returned.</description></item>
-    ///   <item><description>While the local supervisors are conflicting
-    ///   (<see cref="IsConflictingCompositional(IEnumerable{DFA}, out int)"/>), a minimal conflicting subset
-    ///   is found by deletion (modules tried in descending supervisor size, ties by position), merged into a
-    ///   single module (union of plants, closed again; union of specifications) and resynthesized.</description></item>
+    ///   <item><description>
+    ///     Creates one module per specification; then, for each remaining plant not yet covered by
+    ///     any module, creates a module seeded with that plant (and closed under uncontrollable
+    ///     events) using that plant itself as its specification (<c>K = L_m(local plant)</c>).
+    ///   </description></item>
+    ///   <item><description>
+    ///     Synthesizes each module locally via
+    ///     <see cref="MonolithicSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, bool)"/>
+    ///     (with <c>nonBlocking: true</c>). If any local supervisor is empty, the global supremal
+    ///     sublanguage is empty and a single-element list containing that empty supervisor is
+    ///     returned immediately.
+    ///   </description></item>
+    ///   <item><description>
+    ///     While more than one module remains and the current local supervisors are conflicting
+    ///     according to
+    ///     <see cref="IsConflictingCompositional(IEnumerable{DeterministicFiniteAutomaton}, out int)"/>,
+    ///     computes a minimal conflicting subset by greedy deletion: modules are tried for removal
+    ///     in descending supervisor <see cref="Size"/> (breaking ties by ascending module index),
+    ///     stopping deletion once only two candidates remain (since each trim local supervisor is
+    ///     individually nonblocking). The resulting conflicting subset is merged into a single
+    ///     module (union of plants re-closed under uncontrollable events; deduplicated union of
+    ///     specifications by reference equality), resynthesized with
+    ///     <see cref="MonolithicSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, bool)"/>,
+    ///     and placed at the lowest index of the merged subset (exiting early if empty).
+    ///   </description></item>
     /// </list>
-    /// The procedure terminates because every merge decreases the number of modules; in the worst case
-    /// everything is merged into the monolithic problem.
+    /// Termination is guaranteed because every merge strictly decreases the number of modules; in
+    /// the worst case all modules merge into the monolithic synthesis problem.
     /// </para>
     /// <para>
-    /// <b>Guarantee.</b> The synchronous composition of the returned supervisors has exactly the same
-    /// generated and marked languages as <c>MonolithicSupervisor(plants, specifications)</c>. Sketch: let
-    /// <c>G = ∥ plants</c>, <c>K = Lm(∥ specs) ∩ Lm(G)</c> and <c>L = supC(G, K)</c>. For a module <c>m</c>
-    /// with local plant <c>G_m</c> and natural projection <c>P_m</c> onto its alphabet <c>Σ_m</c>:
-    /// (a) each <c>S_m</c> is controllable w.r.t. <c>G_m</c>, and the composition of languages
-    /// controllable w.r.t. their local plants is controllable w.r.t. <c>G</c>, because a shared
-    /// uncontrollable event is enabled by every local plant containing it;
-    /// (b) maximality: <c>P_m(L̄)</c> is controllable w.r.t. <c>G_m</c>, since every plant having an
-    /// uncontrollable event of <c>Σ_m</c> belongs to <c>G_m</c>, so any <c>t ∈ L̄</c> with
-    /// <c>P_m(t)σ ∈ L(G_m)</c> has <c>tσ ∈ L(G)</c> and hence <c>tσ ∈ L̄</c>; therefore
-    /// <c>P_m(L) ⊆ Lm(S_m)</c> and <c>L ⊆ ∥ S_m</c>;
+    /// <b>Correctness sketch:</b> Let <c>G = || plants</c>, <c>K = L_m(|| specs) intersect L_m(G)</c>,
+    /// and <c>L = supC(G, K)</c>. For each module <c>m</c> with local plant <c>G_m</c> and natural
+    /// projection <c>P_m</c> onto its alphabet <c>Sigma_m</c>:
+    /// (a) each <c>S_m</c> is controllable with respect to <c>G_m</c>, and the synchronous
+    /// composition of locally controllable languages is controllable with respect to <c>G</c>
+    /// because every shared uncontrollable event is enabled by every local plant containing it;
+    /// (b) maximality: <c>P_m(prefix(L))</c> is controllable with respect to <c>G_m</c> because
+    /// every plant sharing an uncontrollable event of <c>Sigma_m</c> belongs to <c>G_m</c>, so
+    /// <c>P_m(L)</c> is contained in <c>L_m(S_m)</c> and hence <c>L</c> is contained in
+    /// <c>|| S_m</c>;
     /// (c) every plant belongs to some module and every specification to its module, so
-    /// <c>∥ S_m ⊆ K</c>;
-    /// (d) when the <c>S_m</c> are nonconflicting, <c>∥ S_m</c> is nonblocking, controllable, contained in
-    /// <c>K</c> and contains <c>L</c>, hence equals <c>L</c>. A merge preserves (a)-(c) because the merged
-    /// supervisor is the supremal solution of the merged local problem.
+    /// <c>|| S_m</c> is contained in <c>K</c>;
+    /// (d) once the <c>S_m</c> are nonconflicting, <c>|| S_m</c> is nonblocking, controllable,
+    /// contained in <c>K</c>, and contains <c>L</c>, hence equals <c>L</c>. Merging preserves
+    /// (a)-(c) because the merged supervisor is the supremal solution of the merged local problem.
     /// </para>
     /// <para>
-    /// <b>Complexity.</b> Each local synthesis is exponential only in the number of components of its
-    /// module; conflict checks are compositional (local-event hiding and conflict-preserving abstraction).
-    /// The worst case (everything merged) is the monolithic synthesis plus the conflict checks.
-    /// The method helps on loosely coupled systems whose local supervisors do not conflict (then no merge
-    /// happens and no global product is built). It degrades on cyclic conflicts, e.g. dining philosophers
-    /// with a deadlock, where minimal conflicting subsets chain together until everything is merged.
+    /// <b>Side effects and conventions:</b> Empty <paramref name="specifications"/> is permitted
+    /// and synthesizes a nonblocking supervisor for <c>K = L_m(G)</c>. The languages of input
+    /// automata are never altered, though any plant or specification carrying an active internal
+    /// valid-state filter may be flattened in place by
+    /// <see cref="MonolithicSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, bool)"/>
+    /// during local composition. Local synthesis honors <see cref="Multicore"/>, whereas
+    /// compositional conflict checking runs single-threaded. Unlike abstraction-based compositional
+    /// synthesis (such as Mohajerani, Malik and Fabian, 2014), local synthesis problems are never
+    /// abstracted: abstraction is used only inside conflict checking, and local modules grow only
+    /// when a conflict forces a merge.
     /// </para>
     /// <para>
-    /// <b>Notes.</b> Input automata are not modified. Specifications must share at least one event with
-    /// some plant. With no specifications, the result is the supervisor for <c>K = Lm(G)</c> (the plant
-    /// made nonblocking by control). Unlike the abstraction-based compositional synthesis of Flordal,
-    /// Malik and Åkesson or Mohajerani, Malik and Fabian, the local syntheses here are never abstracted:
-    /// the compositional part is the conflict check, and local problems only grow when a conflict forces
-    /// a merge.
+    /// <b>Complexity:</b> Computing the uncontrollable plant closure for a module takes
+    /// O(p^2 * |Sigma|) time, where <c>p</c> is the number of plants and <c>|Sigma|</c> is the
+    /// union alphabet size. Each local synthesis has the worst-case time and space complexity of
+    /// <see cref="MonolithicSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, bool)"/>
+    /// on that module's components (exponential only in the module's component count). At most
+    /// <c>m_0 - 1</c> merges and O(m_0^2) calls to
+    /// <see cref="IsConflictingCompositional(IEnumerable{DeterministicFiniteAutomaton}, out int)"/>
+    /// occur, where <c>m_0</c> is <see cref="CompositionalSynthesisStatistics.InitialModules"/>.
+    /// In the worst case (e.g., cyclic deadlocks forcing all modules to merge), cost equals
+    /// monolithic synthesis plus the conflict checks; on loosely coupled nonconflicting systems,
+    /// no merges occur and no global explicit product is ever constructed.
     /// </para>
     /// <para>
     /// References:
     /// <list type="bullet">
-    ///   <item><description>M. H. de Queiroz and J. E. R. Cury, "Modular supervisory control of large scale discrete event systems," <em>Discrete Event Systems: Analysis and Control (WODES 2000)</em>, pp. 103–110, 2000.</description></item>
-    ///   <item><description>W. M. Wonham and P. J. Ramadge, "Modular supervisory control of discrete-event systems," <em>Mathematics of Control, Signals and Systems</em>, vol. 1, no. 1, pp. 13–30, 1988.</description></item>
-    ///   <item><description>H. Flordal, R. Malik, M. Fabian, and K. Åkesson, "Compositional synthesis of maximally permissive supervisors using supervision equivalence," <em>Discrete Event Dynamic Systems</em>, vol. 17, no. 4, pp. 475–504, 2007.</description></item>
-    ///   <item><description>S. Mohajerani, R. Malik, and M. Fabian, "A framework for compositional synthesis of modular nonblocking supervisors," <em>IEEE Transactions on Automatic Control</em>, vol. 59, no. 1, pp. 150–162, 2014.</description></item>
+    ///   <item><description>M. H. de Queiroz and J. E. R. Cury, "Modular Supervisory Control of Large Scale Discrete Event Systems", in Discrete Event Systems: Analysis and Control (WODES 2000), Kluwer, 103-110, 2000. doi:10.1007/978-1-4615-4493-7_10</description></item>
+    ///   <item><description>W. M. Wonham and P. J. Ramadge, "Modular supervisory control of discrete-event systems", Mathematics of Control, Signals, and Systems 1(1), 13-30, 1988. doi:10.1007/BF02551233</description></item>
+    ///   <item><description>H. Flordal and R. Malik, "Compositional Verification in Supervisory Control", SIAM Journal on Control and Optimization 48(3), 1914-1938, 2009. doi:10.1137/070695526</description></item>
+    ///   <item><description>S. Mohajerani, R. Malik and M. Fabian, "A Framework for Compositional Synthesis of Modular Nonblocking Supervisors", IEEE Transactions on Automatic Control 59(1), 150-162, 2014. doi:10.1109/TAC.2013.2283109</description></item>
     /// </list>
     /// </para>
     /// </remarks>
-    /// <param name="plants">The plant automata (their synchronous composition is the plant <c>G</c>).</param>
-    /// <param name="specifications">The specification automata.</param>
-    /// <param name="statistics">Receives statistics about the run (modules, merges, conflict checks, sizes).</param>
-    /// <returns>
-    /// The final modular supervisors (a <see cref="List{T}"/> in deterministic order). Their synchronous
-    /// composition has the same generated and marked languages as
-    /// <c>MonolithicSupervisor(plants, specifications)</c>. If the supremal controllable sublanguage is
-    /// empty, the list contains a single empty supervisor.
-    /// </returns>
-    /// <exception cref="ArgumentNullException">
-    /// <paramref name="plants"/> or <paramref name="specifications"/> is <c>null</c> or contains a
-    /// <c>null</c> element.
-    /// </exception>
-    /// <exception cref="InvalidOperationException"><paramref name="plants"/> contains no elements.</exception>
-    /// <exception cref="ArgumentException">
-    /// A specification shares no event with any plant.
-    /// </exception>
     public static IEnumerable<DFA> CompositionalModularSupervisor(
         IEnumerable<DFA> plants,
         IEnumerable<DFA> specifications,
@@ -248,45 +340,56 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Synthesizes a set of modular symbolic supervisors whose synchronous composition has the exact same
-    /// closed-loop generated and marked languages as
-    /// <see cref="SymbolicMonolithicSupervisor(IEnumerable{DFA}, IEnumerable{DFA}, SymbolicSynthesisOptions)"/>,
-    /// using local modular synthesis with symbolic conflict-driven merging (no explicit module automaton
-    /// is ever constructed).
+    /// Synthesizes a set of modular symbolic supervisors whose synchronous composition has the
+    /// exact same closed-loop generated and marked languages as
+    /// <see cref="SymbolicMonolithicSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, SymbolicSynthesisOptions)"/>,
+    /// using local modular synthesis with symbolic conflict-driven merging.
     /// </summary>
-    /// <remarks>
-    /// See
-    /// <see cref="CompositionalModularSymbolicSupervisor(IEnumerable{DFA}, IEnumerable{DFA}, SymbolicSynthesisOptions, out CompositionalSynthesisStatistics)"/>
-    /// for details, including how <see cref="SymbolicSynthesisOptions.StateExclusions"/> are converted
-    /// into equivalent specification automata.
-    /// </remarks>
-    /// <param name="plants">The plant automata (their synchronous composition is the plant <c>G</c>).</param>
-    /// <param name="specifications">The specification automata.</param>
+    /// <param name="plants">
+    /// A non-empty collection of plant automata whose synchronous composition forms the plant
+    /// <c>G</c>. Must not be <c>null</c>, empty, or contain <c>null</c> elements.
+    /// </param>
+    /// <param name="specifications">
+    /// The specification automata (may be empty). Must not be <c>null</c> or contain <c>null</c>
+    /// elements, and every specification must share at least one event with at least one plant.
+    /// </param>
     /// <param name="options">
-    /// Optional symbolic synthesis configuration applied to every module synthesis and symbolic conflict
-    /// check. When <c>null</c>, default <see cref="SymbolicSynthesisOptions"/> are used. Any
-    /// <see cref="SymbolicSynthesisOptions.StateExclusions"/> are enforced with the same semantics as
-    /// <see cref="SymbolicMonolithicSupervisor(IEnumerable{DFA}, IEnumerable{DFA}, SymbolicSynthesisOptions)"/>
+    /// Optional symbolic synthesis configuration applied to every module synthesis and symbolic
+    /// conflict check. When <c>null</c>, default <see cref="SymbolicSynthesisOptions"/> are used.
+    /// Any <see cref="SymbolicSynthesisOptions.StateExclusions"/> are enforced with the same
+    /// semantics as
+    /// <see cref="SymbolicMonolithicSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, SymbolicSynthesisOptions)"/>
     /// without mutating <paramref name="options"/>.
     /// </param>
     /// <returns>
-    /// The final modular <see cref="SymbolicSupervisor"/> instances in deterministic order. If the supremal
-    /// controllable sublanguage is empty, the list contains a single empty <see cref="SymbolicSupervisor"/>.
+    /// A materialized <see cref="IReadOnlyList{T}"/> of final modular
+    /// <see cref="SymbolicSupervisor"/> instances in deterministic order. If the supremal
+    /// controllable sublanguage is empty, the list contains a single empty
+    /// <see cref="SymbolicSupervisor"/>.
     /// </returns>
     /// <exception cref="ArgumentNullException">
-    /// <paramref name="plants"/> or <paramref name="specifications"/> is <c>null</c> or contains a
-    /// <c>null</c> element, or <see cref="SymbolicSynthesisOptions.StateExclusions"/> contains a
-    /// <c>null</c> element.
+    /// Thrown when <paramref name="plants"/> or <paramref name="specifications"/> is <c>null</c> or
+    /// contains a <c>null</c> element, or when <see cref="SymbolicSynthesisOptions.StateExclusions"/>
+    /// contains a <c>null</c> element.
     /// </exception>
-    /// <exception cref="InvalidOperationException"><paramref name="plants"/> contains no elements.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when <paramref name="plants"/> contains no elements.
+    /// </exception>
     /// <exception cref="ArgumentException">
-    /// A specification shares no event with any plant, or a state exclusion references an automaton not
-    /// present in <paramref name="plants"/> or <paramref name="specifications"/>, or a state not belonging
-    /// to that automaton.
+    /// Thrown when a specification shares no event with any plant, or when a state exclusion
+    /// references an automaton not present (by reference) in <paramref name="plants"/> or
+    /// <paramref name="specifications"/>, or a state not belonging to that automaton.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// An option value in <paramref name="options"/> is out of range.
+    /// Thrown when an option value in <paramref name="options"/> (such as an enum setting or a
+    /// <see cref="BddManager"/> capacity/cache parameter) is out of range.
     /// </exception>
+    /// <remarks>
+    /// Delegates to
+    /// <see cref="CompositionalModularSymbolicSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, SymbolicSynthesisOptions, out CompositionalSynthesisStatistics)"/>
+    /// and discards the run statistics (de Queiroz and Cury, 2000; Wonham and Ramadge, 1988;
+    /// Thuijsman, Hendriks and Reniers, 2024).
+    /// </remarks>
     public static IReadOnlyList<SymbolicSupervisor> CompositionalModularSymbolicSupervisor(
         IEnumerable<DFA> plants,
         IEnumerable<DFA> specifications,
@@ -294,69 +397,124 @@ public sealed partial class DeterministicFiniteAutomaton
         CompositionalModularSymbolicSupervisor(plants, specifications, options, out _);
 
     /// <summary>
-    /// Synthesizes a set of modular symbolic supervisors whose synchronous composition has the exact same
-    /// closed-loop generated and marked languages as
-    /// <see cref="SymbolicMonolithicSupervisor(IEnumerable{DFA}, IEnumerable{DFA}, SymbolicSynthesisOptions)"/>,
-    /// using local modular synthesis with symbolic conflict-driven merging, and reports run statistics.
+    /// Synthesizes a set of modular symbolic supervisors whose synchronous composition has the
+    /// exact same closed-loop generated and marked languages as
+    /// <see cref="SymbolicMonolithicSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, SymbolicSynthesisOptions)"/>,
+    /// using local modular synthesis with symbolic conflict-driven merging, and reports run
+    /// statistics.
     /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Follows the same module construction, uncontrollable-event plant closure, and deletion-based
-    /// conflict-driven merging algorithm as
-    /// <see cref="CompositionalModularSupervisor(IEnumerable{DFA}, IEnumerable{DFA}, out CompositionalSynthesisStatistics)"/>,
-    /// except that every local and merged module is synthesized symbolically via
-    /// <see cref="SymbolicMonolithicSupervisor(IEnumerable{DFA}, IEnumerable{DFA}, SymbolicSynthesisOptions)"/>
-    /// and every conflict check is performed symbolically without ever building an explicit automaton for
-    /// any module.
-    /// </para>
-    /// <para>
-    /// State exclusions (<see cref="SymbolicSynthesisOptions.StateExclusions"/>) are supported with the
-    /// exact same semantics as
-    /// <see cref="SymbolicMonolithicSupervisor(IEnumerable{DFA}, IEnumerable{DFA}, SymbolicSynthesisOptions)"/>.
-    /// Each exclusion is validated against <paramref name="plants"/> and <paramref name="specifications"/>.
-    /// If any exclusion forbids the initial state combination, a single empty supervisor is returned
-    /// immediately. Otherwise, each realizable exclusion is converted into an all-marked specification
-    /// automaton equal to the reachable synchronous product of the distinct automata listed in the
-    /// exclusion with the forbidden combination omitted (preserving the union of their alphabets), appended
-    /// to the specifications, and synthesized modularly with a copy of <paramref name="options"/> whose
-    /// <see cref="SymbolicSynthesisOptions.StateExclusions"/> list is empty (without mutating
-    /// <paramref name="options"/>).
-    /// </para>
-    /// <para>
-    /// In <paramref name="statistics"/>, <see cref="CompositionalSynthesisStatistics.LargestSupervisorStates"/>
-    /// and <see cref="CompositionalSynthesisStatistics.TotalSupervisorStates"/> are computed from
-    /// <see cref="SymbolicSupervisor.ReachableStateCount"/> (saturating at <see cref="long.MaxValue"/>),
-    /// and <see cref="CompositionalSynthesisStatistics.LargestConflictCheckStates"/> is the reachable state
-    /// count of the largest symbolic conflict check (saturating at <see cref="int.MaxValue"/>).
-    /// </para>
-    /// </remarks>
-    /// <param name="plants">The plant automata (their synchronous composition is the plant <c>G</c>).</param>
-    /// <param name="specifications">The specification automata.</param>
-    /// <param name="options">
-    /// Optional symbolic synthesis configuration applied to every module synthesis and symbolic conflict
-    /// check. When <c>null</c>, default <see cref="SymbolicSynthesisOptions"/> are used. Any
-    /// <see cref="SymbolicSynthesisOptions.StateExclusions"/> are converted into equivalent specification
-    /// automata without mutating <paramref name="options"/>.
+    /// <param name="plants">
+    /// A non-empty collection of plant automata whose synchronous composition forms the plant
+    /// <c>G</c>. Must not be <c>null</c>, empty, or contain <c>null</c> elements.
     /// </param>
-    /// <param name="statistics">Receives statistics about the run (modules, merges, conflict checks, sizes).</param>
+    /// <param name="specifications">
+    /// The specification automata (may be empty). Must not be <c>null</c> or contain <c>null</c>
+    /// elements, and every specification must share at least one event with at least one plant.
+    /// </param>
+    /// <param name="options">
+    /// Optional symbolic synthesis configuration applied to every module synthesis and symbolic
+    /// conflict check. When <c>null</c>, default <see cref="SymbolicSynthesisOptions"/> are used.
+    /// Any <see cref="SymbolicSynthesisOptions.StateExclusions"/> are converted into equivalent
+    /// specification automata without mutating <paramref name="options"/>.
+    /// </param>
+    /// <param name="statistics">
+    /// When this method returns, contains a <see cref="CompositionalSynthesisStatistics"/> instance
+    /// summarizing the module counts, merges, conflict checks, and saturated state counts of the
+    /// run.
+    /// </param>
     /// <returns>
-    /// The final modular <see cref="SymbolicSupervisor"/> instances in deterministic order. If the supremal
-    /// controllable sublanguage is empty, the list contains a single empty <see cref="SymbolicSupervisor"/>.
+    /// A materialized <see cref="IReadOnlyList{T}"/> of final modular
+    /// <see cref="SymbolicSupervisor"/> instances in deterministic order. If the supremal
+    /// controllable sublanguage is empty, the list contains a single empty
+    /// <see cref="SymbolicSupervisor"/>.
     /// </returns>
     /// <exception cref="ArgumentNullException">
-    /// <paramref name="plants"/> or <paramref name="specifications"/> is <c>null</c> or contains a
-    /// <c>null</c> element, or <see cref="SymbolicSynthesisOptions.StateExclusions"/> contains a
-    /// <c>null</c> element.
+    /// Thrown when <paramref name="plants"/> or <paramref name="specifications"/> is <c>null</c> or
+    /// contains a <c>null</c> element, or when <see cref="SymbolicSynthesisOptions.StateExclusions"/>
+    /// contains a <c>null</c> element.
     /// </exception>
-    /// <exception cref="InvalidOperationException"><paramref name="plants"/> contains no elements.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when <paramref name="plants"/> contains no elements.
+    /// </exception>
     /// <exception cref="ArgumentException">
-    /// A specification shares no event with any plant, or a state exclusion references an automaton not
-    /// present in <paramref name="plants"/> or <paramref name="specifications"/>, or a state not belonging
-    /// to that automaton.
+    /// Thrown when a specification shares no event with any plant, or when a state exclusion
+    /// references an automaton not present (by reference) in <paramref name="plants"/> or
+    /// <paramref name="specifications"/>, or a state not belonging to that automaton.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// An option value in <paramref name="options"/> is out of range.
+    /// Thrown when an option value in <paramref name="options"/> (such as an enum setting or a
+    /// <see cref="BddManager"/> capacity/cache parameter) is out of range.
     /// </exception>
+    /// <remarks>
+    /// <para>
+    /// <b>Algorithm:</b> Follows the same module construction, uncontrollable-event plant closure,
+    /// and greedy deletion-based conflict-driven merging algorithm as
+    /// <see cref="CompositionalModularSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, out CompositionalSynthesisStatistics)"/>,
+    /// except that every local and merged module is synthesized symbolically via ROBDD fixed-point
+    /// synthesis (as in
+    /// <see cref="SymbolicMonolithicSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, SymbolicSynthesisOptions)"/>),
+    /// deletion candidates are ordered by descending
+    /// <see cref="SymbolicSupervisor.ReachableStateCount"/> (breaking ties by ascending module
+    /// index), and every nonconflict check is performed symbolically via
+    /// <see cref="SymbolicSupervisor.IsConflicting(IReadOnlyList{SymbolicSupervisor}, out BigInteger)"/>
+    /// without ever building an explicit automaton for any module. Note that symbolic conflict
+    /// checks always verify nonblocking whenever multiple modules exist, so exact equivalence with
+    /// <see cref="SymbolicMonolithicSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, SymbolicSynthesisOptions)"/>
+    /// assumes <see cref="SymbolicSynthesisOptions.NonBlocking"/> is <c>true</c> (the default).
+    /// </para>
+    /// <para>
+    /// <b>State exclusions:</b> <see cref="SymbolicSynthesisOptions.StateExclusions"/> are
+    /// validated by reference against <paramref name="plants"/> and
+    /// <paramref name="specifications"/>. Contradictory exclusions (assigning two different states
+    /// to the same automaton) are ignored as impossible. If any realizable exclusion forbids the
+    /// initial state combination, a single empty <see cref="SymbolicSupervisor"/> is returned
+    /// immediately (with <c>InitialModules = FinalModules = 1</c> and zero merges, checks, and
+    /// states). Otherwise, each realizable exclusion whose involved automata have a non-empty union
+    /// alphabet is converted via breadth-first search into an all-marked explicit specification
+    /// automaton representing the reachable synchronous product of those distinct automata with
+    /// transitions into the forbidden tuple omitted, appended to the specifications, and
+    /// synthesized modularly with a cloned <see cref="SymbolicSynthesisOptions"/> whose exclusion
+    /// list is empty.
+    /// </para>
+    /// <para>
+    /// <b>Shared BDD manager and thread safety:</b> Neither the input automata nor
+    /// <paramref name="options"/> are mutated. When
+    /// <see cref="SymbolicSynthesisOptions.ShareBddManagerAcrossModules"/> is <c>true</c> (default),
+    /// a single <see cref="BddManager"/> and global variable ordering are allocated across all
+    /// plants and effective specifications, allowing zero-copy symbolic conflict checks; superseded
+    /// module supervisors have their BDD root references released and garbage collection is invoked
+    /// after merges or early exits. In this mode, all returned <see cref="SymbolicSupervisor"/>
+    /// instances share that underlying <see cref="BddManager"/>, which is not thread-safe for
+    /// concurrent queries across returned supervisors. When <c>false</c>, each module synthesis,
+    /// merge, and conflict check creates its own independent <see cref="BddManager"/>.
+    /// </para>
+    /// <para>
+    /// <b>Statistics and complexity:</b> In <paramref name="statistics"/>,
+    /// <see cref="CompositionalSynthesisStatistics.LargestSupervisorStates"/> and
+    /// <see cref="CompositionalSynthesisStatistics.TotalSupervisorStates"/> are computed from
+    /// <see cref="SymbolicSupervisor.ReachableStateCount"/> (saturating at
+    /// <see cref="long.MaxValue"/>), and
+    /// <see cref="CompositionalSynthesisStatistics.LargestConflictCheckStates"/> is the maximum
+    /// reachable state count across all symbolic conflict checks (saturating at
+    /// <see cref="int.MaxValue"/>). At most <c>m_0 - 1</c> merges and O(m_0^2) symbolic conflict
+    /// checks are executed, where <c>m_0</c> is
+    /// <see cref="CompositionalSynthesisStatistics.InitialModules"/>. Converting each realizable
+    /// state exclusion into an explicit specification automaton takes time and space proportional
+    /// to the reachable synchronous product of the automata named in that exclusion; each symbolic
+    /// module synthesis and symbolic conflict check depends on ROBDD sizes (exponential in the
+    /// number of state-encoding bits in the worst case, though typically compact on structured
+    /// modular systems).
+    /// </para>
+    /// <para>
+    /// References:
+    /// <list type="bullet">
+    ///   <item><description>M. H. de Queiroz and J. E. R. Cury, "Modular Supervisory Control of Large Scale Discrete Event Systems", in Discrete Event Systems: Analysis and Control (WODES 2000), Kluwer, 103-110, 2000. doi:10.1007/978-1-4615-4493-7_10</description></item>
+    ///   <item><description>W. M. Wonham and P. J. Ramadge, "Modular supervisory control of discrete-event systems", Mathematics of Control, Signals, and Systems 1(1), 13-30, 1988. doi:10.1007/BF02551233</description></item>
+    ///   <item><description>S. B. Thuijsman, D. Hendriks and M. A. Reniers, "Reducing the computational effort of symbolic supervisor synthesis", Discrete Event Dynamic Systems 34, 689-732, 2024. doi:10.1007/s10626-024-00403-4</description></item>
+    ///   <item><description>R. E. Bryant, "Graph-Based Algorithms for Boolean Function Manipulation", IEEE Transactions on Computers C-35(8), 677-691, 1986. doi:10.1109/TC.1986.1676819</description></item>
+    /// </list>
+    /// </para>
+    /// </remarks>
     public static IReadOnlyList<SymbolicSupervisor> CompositionalModularSymbolicSupervisor(
         IEnumerable<DFA> plants,
         IEnumerable<DFA> specifications,

@@ -6,6 +6,10 @@ namespace UltraDES;
 
 using DFA = DeterministicFiniteAutomaton;
 
+/// <summary>
+/// Partial implementation of <see cref="DeterministicFiniteAutomaton"/> providing compositional
+/// conflict (nonblocking) verification via local-event hiding and conflict-preserving abstraction.
+/// </summary>
 partial class DeterministicFiniteAutomaton
 {
     private const int CompositionalTauEvent = -1;
@@ -34,169 +38,156 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Determines whether the modular system formed by the synchronous product of
+    /// Determines whether the modular system formed by the synchronous composition of
     /// <paramref name="supervisors"/> is conflicting (blocking), using compositional
     /// conflict-preserving abstraction.
     /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Verifies the exact same nonblocking property as <see cref="IsConflicting(IEnumerable{DFA})"/>:
-    /// returns <c>true</c> if and only if some reachable state of the synchronous product of all
-    /// components cannot reach any marked composite state, where each event synchronizes all
-    /// components whose alphabet (<see cref="Events"/>) contains it and a composite state is marked
-    /// if and only if every component is in a marked state. Input automata are never mutated.
-    /// </para>
-    /// <para>
-    /// <b>Conflict-preserving abstraction rules</b>:
-    /// <list type="number">
-    ///   <item><description>
-    ///     <b>Local-event hiding</b>: events belonging to only one remaining component's alphabet
-    ///     are replaced by the silent action <c>tau</c> (which never synchronizes with other components).
-    ///   </description></item>
-    ///   <item><description>
-    ///     <b>Accessibility restriction</b>: unreachable states and their transitions are removed
-    ///     while preserving the component's visible alphabet.
-    ///   </description></item>
-    ///   <item><description>
-    ///     <b>Blocking-state merging</b>: all states unable to reach any marked state (via visible
-    ///     or <c>tau</c> transitions) are merged into a single unmarked dead state with no outgoing
-    ///     transitions (retaining incoming transitions); if the initial state cannot reach a marked
-    ///     state, the entire system is immediately reported as conflicting.
-    ///   </description></item>
-    ///   <item><description>
-    ///     <b>Observation-equivalence quotient</b>: computes the coarsest weak bisimulation
-    ///     partition with marking encoded as a visible <c>omega</c> self-loop on every marked state,
-    ///     and replaces the component by its quotient (dropping <c>tau</c> self-loops; a block is
-    ///     marked iff it contains a marked state).
-    ///   </description></item>
-    ///   <item><description>
-    ///     <b>Disjoint-component elimination</b>: any component sharing no visible event with any
-    ///     other remaining component is verified independently and removed if nonblocking.
-    ///   </description></item>
-    /// </list>
-    /// </para>
-    /// <para>
-    /// <b>Composition heuristic</b>: while multiple components remain and every component shares
-    /// at least one visible event with another, the pair <c>(i, j)</c> sharing at least one event
-    /// that minimizes <c>|Q_i| * |Q_j|</c> is chosen (breaking ties by larger number of shared
-    /// events, then smaller component indices), composed into its reachable synchronous product,
-    /// hidden, simplified, and substituted back into the system.
-    /// </para>
-    /// <para>
-    /// <b>Guarantee and complexity</b>: because every applied rule preserves conflict equivalence,
-    /// the returned value is guaranteed to match <see cref="IsConflicting(IEnumerable{DFA})"/> on
-    /// all valid inputs (including edge cases). Worst-case time and space remain exponential in the
-    /// number of components (as in monolithic verification), and each observation-equivalence
-    /// abstraction costs <c>O(n^3)</c> in the worst case for a component with <c>n</c> states;
-    /// however, hiding and abstraction typically keep intermediate state spaces far smaller than
-    /// the monolithic product on loosely coupled modular systems.
-    /// </para>
-    /// <para>
-    /// References:
-    /// <list type="bullet">
-    ///   <item><description>H. Flordal and R. Malik, "Compositional verification in supervisory control," <em>SIAM Journal on Control and Optimization</em>, vol. 48, no. 3, pp. 1914–1938, 2009.</description></item>
-    ///   <item><description>R. Malik, D. Streader, and S. Reeves, "Conflicts and fair testing," <em>International Journal of Foundations of Computer Science</em>, vol. 17, no. 4, pp. 797–814, 2006.</description></item>
-    ///   <item><description>P. N. Pena, J. E. R. Cury, and S. Lafortune, "Verification of nonconflict of supervisors using abstractions," <em>IEEE Transactions on Automatic Control</em>, vol. 54, no. 12, pp. 2803–2815, 2009.</description></item>
-    /// </list>
-    /// </para>
-    /// </remarks>
-    /// <param name="supervisors">An enumerable collection of supervisor DFAs.</param>
-    /// <returns>
-    /// <c>true</c> if the synchronous product of <paramref name="supervisors"/> is blocking
-    /// (conflicting); otherwise, <c>false</c>.
-    /// </returns>
-    /// <exception cref="ArgumentNullException">
-    /// <paramref name="supervisors"/> is <c>null</c> or contains a <c>null</c> element.
-    /// </exception>
-    /// <exception cref="InvalidOperationException">
-    /// <paramref name="supervisors"/> contains no elements.
-    /// </exception>
-    public static bool IsConflictingCompositional(IEnumerable<DFA> supervisors) =>
-        IsConflictingCompositional(supervisors, out _);
-
-    /// <summary>
-    /// Determines whether the modular system formed by the synchronous product of
-    /// <paramref name="supervisors"/> is conflicting (blocking), using compositional
-    /// conflict-preserving abstraction, and reports the largest intermediate state count
-    /// encountered during verification.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Verifies the exact same nonblocking property as <see cref="IsConflicting(IEnumerable{DFA})"/>:
-    /// returns <c>true</c> if and only if some reachable state of the synchronous product of all
-    /// components cannot reach any marked composite state, where each event synchronizes all
-    /// components whose alphabet (<see cref="Events"/>) contains it and a composite state is marked
-    /// if and only if every component is in a marked state. Input automata are never mutated.
-    /// </para>
-    /// <para>
-    /// <b>Conflict-preserving abstraction rules</b>:
-    /// <list type="number">
-    ///   <item><description>
-    ///     <b>Local-event hiding</b>: events belonging to only one remaining component's alphabet
-    ///     are replaced by the silent action <c>tau</c> (which never synchronizes with other components).
-    ///   </description></item>
-    ///   <item><description>
-    ///     <b>Accessibility restriction</b>: unreachable states and their transitions are removed
-    ///     while preserving the component's visible alphabet.
-    ///   </description></item>
-    ///   <item><description>
-    ///     <b>Blocking-state merging</b>: all states unable to reach any marked state (via visible
-    ///     or <c>tau</c> transitions) are merged into a single unmarked dead state with no outgoing
-    ///     transitions (retaining incoming transitions); if the initial state cannot reach a marked
-    ///     state, the entire system is immediately reported as conflicting.
-    ///   </description></item>
-    ///   <item><description>
-    ///     <b>Observation-equivalence quotient</b>: computes the coarsest weak bisimulation
-    ///     partition with marking encoded as a visible <c>omega</c> self-loop on every marked state,
-    ///     and replaces the component by its quotient (dropping <c>tau</c> self-loops; a block is
-    ///     marked iff it contains a marked state).
-    ///   </description></item>
-    ///   <item><description>
-    ///     <b>Disjoint-component elimination</b>: any component sharing no visible event with any
-    ///     other remaining component is verified independently and removed if nonblocking.
-    ///   </description></item>
-    /// </list>
-    /// </para>
-    /// <para>
-    /// <b>Composition heuristic</b>: while multiple components remain and every component shares
-    /// at least one visible event with another, the pair <c>(i, j)</c> sharing at least one event
-    /// that minimizes <c>|Q_i| * |Q_j|</c> is chosen (breaking ties by larger number of shared
-    /// events, then smaller component indices), composed into its reachable synchronous product,
-    /// hidden, simplified, and substituted back into the system.
-    /// </para>
-    /// <para>
-    /// <b>Guarantee and complexity</b>: because every applied rule preserves conflict equivalence,
-    /// the returned value is guaranteed to match <see cref="IsConflicting(IEnumerable{DFA})"/> on
-    /// all valid inputs (including edge cases). Worst-case time and space remain exponential in the
-    /// number of components (as in monolithic verification), and each observation-equivalence
-    /// abstraction costs <c>O(n^3)</c> in the worst case for a component with <c>n</c> states;
-    /// however, hiding and abstraction typically keep intermediate state spaces far smaller than
-    /// the monolithic product on loosely coupled modular systems.
-    /// </para>
-    /// <para>
-    /// References:
-    /// <list type="bullet">
-    ///   <item><description>H. Flordal and R. Malik, "Compositional verification in supervisory control," <em>SIAM Journal on Control and Optimization</em>, vol. 48, no. 3, pp. 1914–1938, 2009.</description></item>
-    ///   <item><description>R. Malik, D. Streader, and S. Reeves, "Conflicts and fair testing," <em>International Journal of Foundations of Computer Science</em>, vol. 17, no. 4, pp. 797–814, 2006.</description></item>
-    ///   <item><description>P. N. Pena, J. E. R. Cury, and S. Lafortune, "Verification of nonconflict of supervisors using abstractions," <em>IEEE Transactions on Automatic Control</em>, vol. 54, no. 12, pp. 2803–2815, 2009.</description></item>
-    /// </list>
-    /// </para>
-    /// </remarks>
-    /// <param name="supervisors">An enumerable collection of supervisor DFAs.</param>
-    /// <param name="largestIntermediateStates">
-    /// Receives the largest number of states of any automaton handled during the run (each initial
-    /// accessible component entering abstraction and each synchronous product before abstraction).
+    /// <param name="supervisors">
+    /// A non-empty collection of supervisor automata whose synchronous product is checked for
+    /// nonblocking. Must not be <c>null</c>, empty, or contain <c>null</c> elements.
     /// </param>
     /// <returns>
     /// <c>true</c> if the synchronous product of <paramref name="supervisors"/> is blocking
     /// (conflicting); otherwise, <c>false</c>.
     /// </returns>
     /// <exception cref="ArgumentNullException">
-    /// <paramref name="supervisors"/> is <c>null</c> or contains a <c>null</c> element.
+    /// Thrown when <paramref name="supervisors"/> is <c>null</c> or contains a <c>null</c> element.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// <paramref name="supervisors"/> contains no elements.
+    /// Thrown when <paramref name="supervisors"/> contains no elements, or when an input
+    /// automaton's transition table or an intermediate synchronous product exceeds the maximum
+    /// supported 32-bit state or edge capacity.
     /// </exception>
+    /// <remarks>
+    /// Delegates to
+    /// <see cref="IsConflictingCompositional(IEnumerable{DeterministicFiniteAutomaton}, out int)"/>
+    /// and discards the largest intermediate state count. Verifies the exact same nonblocking
+    /// property as <see cref="IsConflicting(IEnumerable{DeterministicFiniteAutomaton})"/> without
+    /// mutating any input automaton (Flordal and Malik, 2009; Malik, Streader and Reeves, 2006;
+    /// Pena, Cury and Lafortune, 2009).
+    /// </remarks>
+    public static bool IsConflictingCompositional(IEnumerable<DFA> supervisors) =>
+        IsConflictingCompositional(supervisors, out _);
+
+    /// <summary>
+    /// Determines whether the modular system formed by the synchronous composition of
+    /// <paramref name="supervisors"/> is conflicting (blocking), using compositional
+    /// conflict-preserving abstraction, and reports the largest intermediate state count
+    /// encountered during verification.
+    /// </summary>
+    /// <param name="supervisors">
+    /// A non-empty collection of supervisor automata whose synchronous product is checked for
+    /// nonblocking. Must not be <c>null</c>, empty, or contain <c>null</c> elements.
+    /// </param>
+    /// <param name="largestIntermediateStates">
+    /// When this method returns, contains the maximum number of states of any automaton handled
+    /// during the run (each initial accessible component extracted before any early exit and each
+    /// intermediate synchronous product constructed prior to abstraction), or <c>0</c> if the
+    /// first component is empty.
+    /// </param>
+    /// <returns>
+    /// <c>true</c> if the synchronous product of <paramref name="supervisors"/> is blocking
+    /// (conflicting); otherwise, <c>false</c>.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">
+    /// Thrown when <paramref name="supervisors"/> is <c>null</c> or contains a <c>null</c> element.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when <paramref name="supervisors"/> contains no elements, or when an input
+    /// automaton's transition table or an intermediate synchronous product exceeds the maximum
+    /// supported 32-bit state or edge capacity.
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// Verifies the exact same nonblocking property as
+    /// <see cref="IsConflicting(IEnumerable{DeterministicFiniteAutomaton})"/>: returns <c>true</c>
+    /// if and only if some reachable state of the synchronous product of all components cannot
+    /// reach any marked composite state, where each event synchronizes all components whose
+    /// alphabet (<see cref="Events"/>) contains it and a composite state is marked if and only if
+    /// every component is in a marked state. Runs single-threaded and never mutates any input
+    /// automaton.
+    /// </para>
+    /// <para>
+    /// <b>Algorithm and conflict-preserving abstraction rules:</b> Each input automaton is first
+    /// converted to an accessible integer-indexed labelled transition system with shared global
+    /// event identifiers. If any automaton is empty (no initial state) or has no accessible marked
+    /// state, the method exits immediately with <c>true</c>. When only one component is provided,
+    /// nonblocking is checked directly on its accessible part without hiding or abstraction. For
+    /// two or more components, the following conflict-preserving rules are applied:
+    /// <list type="number">
+    ///   <item><description>
+    ///     <b>Local-event hiding</b>: events belonging to at most one remaining component's
+    ///     alphabet are removed from its visible alphabet and relabeled to the silent action
+    ///     <c>tau</c> (which never synchronizes with other components), dropping <c>tau</c>
+    ///     self-loops and deduplicating parallel <c>tau</c> transitions.
+    ///   </description></item>
+    ///   <item><description>
+    ///     <b>Accessibility restriction</b>: unreachable states and their transitions are removed
+    ///     by forward breadth-first search from the initial state while preserving the component's
+    ///     visible alphabet.
+    ///   </description></item>
+    ///   <item><description>
+    ///     <b>Blocking-state merging</b>: backward breadth-first search from marked states
+    ///     identifies coaccessible states; if the initial state is not coaccessible, the entire
+    ///     system is immediately reported as conflicting. Otherwise, all non-coaccessible states
+    ///     are merged into a single unmarked dead state with no outgoing transitions (retaining
+    ///     deduplicated incoming transitions from coaccessible states).
+    ///   </description></item>
+    ///   <item><description>
+    ///     <b>Observation-equivalence quotient (with strong-bisimulation fallback)</b>: encodes
+    ///     marking as a visible <c>omega</c> self-loop on every marked state and checks an upper
+    ///     bound on the weak-transition saturation size against an internal saturation budget
+    ///     (2,000,000 transitions). Within budget, computes the coarsest weak bisimulation
+    ///     (observation equivalence) partition via weak-transition saturation followed by
+    ///     Paige-Tarjan partition refinement; above budget, falls back to the finer
+    ///     marking-preserving strong-bisimulation quotient (treating <c>tau</c> as an ordinary
+    ///     label without saturation), which still preserves conflict equivalence and never alters
+    ///     the verdict. Replaces the component by its quotient (dropping <c>tau</c> self-loops;
+    ///     a block is marked if and only if it contains a marked state). Rules 2 through 4 repeat
+    ///     to a fixed point.
+    ///   </description></item>
+    ///   <item><description>
+    ///     <b>Disjoint-component elimination</b>: any component sharing no visible event with any
+    ///     other remaining component is verified independently and removed if nonblocking.
+    ///   </description></item>
+    /// </list>
+    /// </para>
+    /// <para>
+    /// <b>Composition heuristic:</b> While multiple components remain and every component shares
+    /// at least one visible event with another, the pair <c>(i, j)</c> sharing at least one visible
+    /// event that minimizes <c>|Q_i| * |Q_j|</c> is selected (breaking ties by larger number of
+    /// shared events, then smaller component indices), composed into its reachable synchronous
+    /// product, hidden, simplified to a fixed point, and substituted back into the component list.
+    /// The final remaining component is then checked for blocking.
+    /// </para>
+    /// <para>
+    /// <b>Correctness and complexity:</b> Because every applied rule preserves conflict
+    /// equivalence, the returned value is guaranteed to match
+    /// <see cref="IsConflicting(IEnumerable{DeterministicFiniteAutomaton})"/> on all valid inputs.
+    /// For an intermediate component with <c>n</c> states and <c>m</c> transitions, accessibility
+    /// and blocking-state checks take O(n + m) time and space; observation-equivalence reduction
+    /// takes O(n^3) (or O(n * m_sat)) worst-case time for weak-transition saturation plus
+    /// O((n + m_sat) log n) time and O(n + m_sat) space for Paige-Tarjan refinement (where
+    /// <c>m_sat</c> is the saturated transition count), whereas the strong-bisimulation fallback
+    /// takes O((n + m) log n) time and O(n + m) space. Each pairwise product takes
+    /// O(|Q_prod| + |delta_prod| + |Q_i| + |Q_j| + |delta_i| + |delta_j|) time and space with
+    /// <c>|Q_prod| &lt;= |Q_i| * |Q_j|</c>. Overall worst-case time and space remain exponential in
+    /// the number of components (as in monolithic verification), though local-event hiding and
+    /// abstraction typically keep intermediate state spaces far smaller on loosely coupled modular
+    /// systems.
+    /// </para>
+    /// <para>
+    /// References:
+    /// <list type="bullet">
+    ///   <item><description>H. Flordal and R. Malik, "Compositional Verification in Supervisory Control", SIAM Journal on Control and Optimization 48(3), 1914-1938, 2009. doi:10.1137/070695526</description></item>
+    ///   <item><description>R. Malik, D. Streader and S. Reeves, "Conflicts and Fair Testing", International Journal of Foundations of Computer Science 17(4), 797-813, 2006. doi:10.1142/S012905410600411X</description></item>
+    ///   <item><description>P. N. Pena, J. E. R. Cury and S. Lafortune, "Verification of Nonconflict of Supervisors Using Abstractions", IEEE Transactions on Automatic Control 54(12), 2803-2815, 2009. doi:10.1109/TAC.2009.2031730</description></item>
+    ///   <item><description>R. Milner, "A Calculus of Communicating Systems", LNCS 92, Springer, 1980. doi:10.1007/3-540-10235-3</description></item>
+    ///   <item><description>R. Paige and R. E. Tarjan, "Three Partition Refinement Algorithms", SIAM Journal on Computing 16(6), 973-989, 1987. doi:10.1137/0216062</description></item>
+    ///   <item><description>J.-C. Fernandez, "An implementation of an efficient algorithm for bisimulation equivalence", Science of Computer Programming 13(2-3), 219-236, 1990. doi:10.1016/0167-6423(90)90071-K</description></item>
+    /// </list>
+    /// </para>
+    /// </remarks>
     public static bool IsConflictingCompositional(
         IEnumerable<DFA> supervisors,
         out int largestIntermediateStates)
