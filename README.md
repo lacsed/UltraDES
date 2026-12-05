@@ -20,7 +20,7 @@
 Requirements: 
 - Supported OS: Windows, MAC OS or Linux (Mono or .Net Core).
 - Your computer must have a C# capable IDE (Visual Studio, VSCode, LinqPad, etc.).
-- Download the latest version of UltraDES (https://github.com/lacsed/UltraDES.git), by clicking on *Clone or Download* and then *Download Zip* ou use the UltraDES Nuget package.
+- Download the latest version of UltraDES (https://github.com/lacsed/UltraDES.git), by clicking on *Clone or Download* and then *Download Zip*, or install the [UltraDES NuGet package](https://www.nuget.org/packages/UltraDES).
 
 ## First steps
 
@@ -28,15 +28,28 @@ Requirements:
 - Double click on the *UltraDES.sln* file.
 - Congratulations, you are ready to use UltraDES!
 
+## What's new in 3.0.0
+
+Version 3.0.0 (the next NuGet release) adds compositional and symbolic (BDD) supervisor synthesis, a CIF importer, detectability, bisimulation, and complete XML documentation. Two existing methods change behaviour: `SerializeAutomaton` writes the ULDS v1 format (legacy `BinaryFormatter` files still load), and opacity defaults to `X0 = { InitialState }`. See [CHANGELOG.md](CHANGELOG.md) for the full list and migration notes.
+
+Install or update the package with:
+
+```bash
+dotnet add package UltraDES
+```
+
 ## What is inside
 
-Initially you are going to find four projects in the Solution Explorer:
-- Other examples
-- Test - Modular Supervisor
-- Test - Monolithic Supervisor
-- UltraDES (*non executable*)
+The solution `UltraDES.sln` contains:
 
-To read the codes, click on the file *.cs* inside each project. 
+- **UltraDES** — the library (not executable)
+- **UltraDES.Tests** — the xUnit test suite
+- **Examples** — `DFA Functions and Properties`, `Supervisor Synthesis`, `Reading Files`, `Algorithms`, `Opacity and Diagnosability`, `Petri Nets`
+- **Benchmarks** — `UltraDES.Benchmarks`, `AdjacencyMatrix Benchmark`, `CifBenchmark`, `CompositionalBenchmark`, `SymbolicBenchmark`, `SynthesisBenchmark`
+- **linqpad-samples** — interactive introductory and control examples
+
+To read the examples, open the `.cs` file inside each project. The wiki (`wiki/`) documents the API by topic.
+
 
 ## How to run the projects
 

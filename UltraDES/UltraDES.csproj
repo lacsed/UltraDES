@@ -1,31 +1,39 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>netstandard2.1</TargetFramework>
     <LangVersion>12.0</LangVersion>
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
-    <Version>2.2.5.3</Version>
+    <PackageId>UltraDES</PackageId>
+    <Version>3.0.0</Version>
+    <PackageVersion>3.0.0</PackageVersion>
+    <AssemblyVersion>3.0.0.0</AssemblyVersion>
+    <FileVersion>3.0.0.0</FileVersion>
+    <InformationalVersion>3.0.0</InformationalVersion>
     <Authors>Developers of LACSED</Authors>
     <Company>LACSED | UFMG</Company>
-    <Description>UltraDES is a library for modeling, analysis and control of Discrete Event Systems.</Description>
-    <PackageLicenseExpression></PackageLicenseExpression>
+    <Copyright>Copyright (c) LACSED | UFMG</Copyright>
+    <Description>UltraDES is a library for modeling, analysis and control of discrete-event systems: automata, Petri nets, Ramadge–Wonham supervisory control, compositional and symbolic (BDD) synthesis, CIF import, opacity, diagnosability, detectability and bisimulation.</Description>
     <PackageProjectUrl>https://github.com/lacsed/UltraDES</PackageProjectUrl>
-    <PackageIconUrl>https://raw.githubusercontent.com/lacsed/UltraDES/refs/heads/master/imgs/ultrades_white.png</PackageIconUrl>
-    <PackageTags>linqpad-samples</PackageTags>
-    <NeutralLanguage>en</NeutralLanguage>
-    <PackageReleaseNotes>- Bug fixes</PackageReleaseNotes>
-    <PackageLicenseFile>LICENSE</PackageLicenseFile>
-    <AssemblyVersion>2.2.5.3</AssemblyVersion>
-    <FileVersion>2.2.5.3</FileVersion>
     <RepositoryUrl>https://github.com/lacsed/UltraDES</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageTags>discrete-event-systems;supervisory-control;automata;DES;Ramadge-Wonham;Petri-nets;BDD;CIF;opacity;diagnosability;detectability;bisimulation;linqpad-samples</PackageTags>
+    <NeutralLanguage>en</NeutralLanguage>
+    <PackageReleaseNotes>3.0.0 is a major feature release. The public API is additive, but two existing methods change behaviour: SerializeAutomaton writes the ULDS v1 format (DeserializeAutomaton still reads legacy BinaryFormatter files; obsolete SerializeAutomatonLegacy / DeserializeAutomatonLegacy keep the old writer/reader), and opacity (and detectability) default X0 is the automaton's initial state (pass initialStates for an explicit set). New: compositional and symbolic (BDD) supervisor synthesis, CIF import and data-based synthesis, detectability, bisimulation, and XML documentation. Fixes include Product, Determinize/Projection, controllability, I/O, Petri nets, opacity estimators, diagnosability and minimization. New dependency System.Formats.Nrbf 10.0.15; Microsoft.Bcl.HashCode is now 6.0.0. See CHANGELOG.md for the full list and migration notes.</PackageReleaseNotes>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
+    <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
+    <PackageReadmeFile>PACKAGE.md</PackageReadmeFile>
+    <PackageIcon>ultrades_nuget.png</PackageIcon>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
   </PropertyGroup>
 
   <ItemGroup>
     <Content Include="..\linqpad-samples\**">
       <Pack>true</Pack>
-      <PackagePath>\linqpad-samples\</PackagePath>
+      <PackagePath>linqpad-samples</PackagePath>
     </Content>
   </ItemGroup>
 
@@ -40,6 +48,18 @@
 
   <ItemGroup>
     <None Include="..\LICENSE">
+      <Pack>True</Pack>
+      <PackagePath></PackagePath>
+    </None>
+    <None Include="PACKAGE.md">
+      <Pack>True</Pack>
+      <PackagePath></PackagePath>
+    </None>
+    <None Include="..\imgs\ultrades_nuget.png">
+      <Pack>True</Pack>
+      <PackagePath></PackagePath>
+    </None>
+    <None Include="..\CHANGELOG.md">
       <Pack>True</Pack>
       <PackagePath></PackagePath>
     </None>

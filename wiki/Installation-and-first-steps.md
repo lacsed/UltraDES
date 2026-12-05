@@ -6,10 +6,12 @@
 - a C# IDE or editor, such as Visual Studio, VS Code, Rider, or LINQPad;
 - either the UltraDES NuGet package or a reference to `UltraDES/UltraDES.csproj`.
 
-Install the package in an existing project:
+The library is published on NuGet as [`UltraDES`](https://www.nuget.org/packages/UltraDES). The current version is **3.0.0** (see [CHANGELOG.md](../CHANGELOG.md) for behaviour changes and migration notes, including the ULDS serialization format and the opacity default initial set).
+
+Install or update the package in an existing project:
 
 ```bash
-dotnet add package UltraDES
+dotnet add package UltraDES --version 3.0.0
 ```
 
 To work from this repository instead:
@@ -50,6 +52,8 @@ The constructor receives the transitions, initial state, and model name. The sta
 | `Opacity and Diagnosability` | Observers, diagnosability, and opacity |
 | `Petri Nets` | Petri-net construction and coverability |
 | `linqpad-samples` | Interactive introductory and control examples |
+| `UltraDES.Tests` | xUnit test suite |
+| `CifBenchmark`, `SymbolicBenchmark`, `CompositionalBenchmark`, `SynthesisBenchmark`, `UltraDES.Benchmarks`, `AdjacencyMatrix Benchmark` | Performance harnesses (under the *Benchmarks* solution folder) |
 
 ## Large-model settings
 

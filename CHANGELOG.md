@@ -1,0 +1,84 @@
+# Changelog
+
+All notable changes to the UltraDES library are documented in this file.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+The package published on [nuget.org](https://www.nuget.org/packages/UltraDES) is `UltraDES`. The latest published version before this release is **2.2.5.3** (11 August 2026). This repository historically used a four-part version (`2.2.5.3`); from 3.0.0 onwards the package uses a three-part SemVer version.
+
+## [3.0.0] - 2026-12-05
+
+A major feature release. The public and protected API is **additive only** (no existing signature was removed or changed). A major version is used because two existing methods change their observable behaviour in a way that can affect callers, and because several corrected algorithms now return textbook-correct results that differ from 2.2.5.3. See [Migration](#migration-from-2253).
+
+### Added
+
+- Compositional nonblocking verification (`IsConflictingCompositional`) and exact modular supervisor synthesis (`CompositionalModularSupervisor`), with `CompositionalSynthesisStatistics`.
+- Symbolic (BDD) supervisor synthesis: a dependency-free `BddManager`, `SymbolicMonolithicSupervisor`, `CompositionalModularSymbolicSupervisor`, reachability algorithms (Legacy / Chaining / Saturation; default Chaining), DSM-based variable-order heuristics including DCSH, edge orders (default Model), state exclusions, and `ComputeReachableStates`.
+- CIF importer for a finite-domain subset of Eclipse ESCET CIF (`CifImporter`) and data-based symbolic synthesis (`CifSynthesis`, `CifSymbolicSupervisor`). The 17 models of Table 1 of Thuijsman, Hendriks and Reniers (DEDS 34, 2024) are included as test fixtures.
+- Detectability (strong, weak, and periodic) and Paige–Tarjan bisimulation / observation equivalence.
+- Overloads of the state-based opacity (and detectability) methods that take an explicit set of possible initial states (`initialStates`).
+- `SerializeAutomatonLegacy` and `DeserializeAutomatonLegacy`: the pre-ULDS `BinaryFormatter` writer and reader, marked `[Obsolete]` (warning, not error). Prefer `SerializeAutomaton` / `DeserializeAutomaton`.
+- Transparent reading of legacy `BinaryFormatter` files in `DeserializeAutomaton`, through the safe MS-NRBF reader (`System.Formats.Nrbf`) and an allow-list materializer. No `BinaryFormatter` and no compatibility switch is required on .NET 8 or .NET 9 for this path.
+- Detailed XML documentation on every public and protected member (summary, param, typeparam, returns, exception, and remarks with complexity and bibliographic references where an algorithm is involved). `GenerateDocumentationFile` is enabled and the documentation file is included in the NuGet package. The bibliography is listed in `wiki/References.md`.
+- xUnit test project `UltraDES.Tests`, additional example and benchmark projects, and wiki pages for symbolic synthesis, CIF, compositional methods, and references.
+
+### Changed
+
+- **Binary serialization (breaking).** `SerializeAutomaton` writes the UltraDES binary format (`ULDS` v1) and no longer uses `BinaryFormatter`. `DeserializeAutomaton` auto-detects the format and reads both ULDS v1 and legacy `BinaryFormatter` files. Re-save a legacy file with `SerializeAutomaton` to migrate it.
+- **Opacity default initial set (breaking).** The existing overloads of `CurrentStepOpacity`, `InitialStateOpacity`, `InitialFinalStateOpacity` and `KStepsOpacity` now start from `X0 = { automaton.InitialState }` (with unobservable closure), instead of treating every state as a possible initial state. Pass `automaton.States` to the new `initialStates` overload to keep the previous convention. Detectability methods follow the same default.
+- `Product` / `ProductWith` now compute the textbook product (language intersection; private events are not added as self-loops).
+- `CoaccessiblePart` returns the empty DFA when a component has no marked state, instead of throwing.
+- `Isomorphism` is an exact bijection check.
+- `SimplifyStatesName` preserves the alphabet.
+- `Symbol.Empty.ToDFA` has no events and accepts nothing (the empty language).
+- `Determinize` / `Projection` use subset construction with epsilon-closure (marked iff the subset contains a marked state).
+- `IsControllable` and related methods explore (plant, supervisor) pairs; events outside the plant alphabet are not treated as plant self-loops; the `"Plant is invalid."` exception was removed.
+- I/O: `ToXML` flushes the writer; FSM/ADS string APIs no longer close the underlying stream; the ADS reader accepts TCT-style marker lists; `ToAdsFile` no longer mutates its inputs; `FromXML*` validates structure; `FromJsonString` is eager.
+- Petri nets: incidence matrix is `Post − Pre`; `IsSiphon` and `IsTrap` use the standard definitions (they were swapped); arc weights, `Fire` and coverability were corrected.
+- Minimization uses Hopcroft partition refinement.
+- `IsConflicting` uses an on-the-fly product (same predicate, different algorithm).
+- Diagnosability uses a twin-plant verifier (Jiang et al. / Yoo–Lafortune) for observers built by `CreateObserver`.
+- Opacity estimators use the unobservable reach `UR(δ(X, σ))`; K-step and initial-and-final-state checks follow Saboori–Hadjicostis and Wu–Lafortune.
+- `Microsoft.Bcl.HashCode` is referenced at 6.0.0 (was 1.1.1 in 2.2.5.3), as required by `System.Formats.Nrbf`.
+- Package metadata: description and tags, a package README, a packed 512×512 icon, and a symbol package (`.snupkg`).
+
+### Deprecated
+
+- `SerializeAutomatonLegacy` and `DeserializeAutomatonLegacy`. They will be removed in a future version. Use `SerializeAutomaton` and `DeserializeAutomaton` instead. `DeserializeAutomaton` already reads legacy files without `BinaryFormatter`.
+  - On .NET 8, the Legacy methods require `<EnableUnsafeBinaryFormatterSerialization>true</EnableUnsafeBinaryFormatterSerialization>`.
+  - On .NET 9 and later, they also require a reference to the `System.Runtime.Serialization.Formatters` compatibility package. Never call `DeserializeAutomatonLegacy` on untrusted files.
+
+### Fixed
+
+- The incorrect core algorithms listed under Changed (product, coaccessibility, isomorphism, determinization, controllability, I/O, Petri nets, opacity, diagnosability, minimization).
+- `MonolithicSupervisor` now returns the empty DFA when the initial state is eliminated, instead of leaving an orphan initial state.
+- Cached string hash codes of `Event` and `CompoundState` stored in a legacy `BinaryFormatter` file (they belong to the writing process on .NET Core) are recomputed when the file is read through `DeserializeAutomaton`.
+
+### Migration from 2.2.5.3
+
+**Serialization.** Code that called `SerializeAutomaton` and then loaded the file with `BinaryFormatter` (or another MS-NRBF reader) must switch to `DeserializeAutomaton`, or write with `SerializeAutomatonLegacy` for as long as that obsolete method remains. Files written by 2.2.5.3 and earlier still load with `DeserializeAutomaton`. To migrate a file:
+
+```csharp
+var dfa = DeterministicFiniteAutomaton.DeserializeAutomaton("old-model.bin");
+dfa.SerializeAutomaton("model.ulds");
+```
+
+**Opacity and detectability.** Results can differ for automata that have states unreachable from the initial state, or when a secret contains the initial state (initial-state and initial-and-final-state opacity with the default `X0 = {x0}` are never opaque if `x0` is secret). To restore the 2.2.5.3 convention of “every state may be initial”:
+
+```csharp
+bool opaque = automaton.CurrentStepOpacity(unobservable, secret, automaton.States, out var estimator);
+```
+
+### Dependencies
+
+Target framework is unchanged: `netstandard2.1`.
+
+| Package | 2.2.5.3 | 3.0.0 |
+|---|---|---|
+| Microsoft.Bcl.AsyncInterfaces | 8.0.0 | 8.0.0 |
+| Microsoft.Bcl.HashCode | 1.1.1 | **6.0.0** |
+| Newtonsoft.Json | 13.0.3 | 13.0.3 |
+| System.Text.Encoding.CodePages | 8.0.0 | 8.0.0 |
+| System.Numerics.Vectors | 4.6.0 | 4.6.0 |
+| System.Formats.Nrbf | — | **10.0.15** (new) |
+
+[3.0.0]: https://github.com/lacsed/UltraDES/blob/master/CHANGELOG.md

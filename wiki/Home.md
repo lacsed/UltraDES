@@ -1,6 +1,6 @@
 # UltraDES Wiki
 
-**UltraDES** is a .NET library for modeling, analysis, and supervisory control of Discrete Event Systems (DES). This wiki groups the public features by task and illustrates them with small C# examples.
+**UltraDES** is a .NET library for modeling, analysis, and supervisory control of Discrete Event Systems (DES). This wiki groups the public features by task and illustrates them with small C# examples. The current library version is 3.0.0; behaviour changes and migration notes are in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Suggested reading order
 

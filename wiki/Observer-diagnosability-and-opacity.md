@@ -54,7 +54,7 @@ bool currentStateOpaque = OpacityAlgorithms.CurrentStepOpacity(
 
 ### Initial states (X0)
 
-By default the state-based checks start from the automaton's own initial state: `X0 = { automaton.InitialState }` (closed under unobservable events). Every method also has an overload that receives the set of possible initial states explicitly, placed just before the `out estimator` parameter:
+By default (since UltraDES 3.0.0) the state-based checks start from the automaton's own initial state: `X0 = { automaton.InitialState }` (closed under unobservable events). In 2.2.5.3 the default was every state of the automaton; pass `automaton.States` to recover that convention. Every method also has an overload that receives the set of possible initial states explicitly, placed just before the `out estimator` parameter:
 
 ```csharp
 // default: X0 = { system.InitialState }

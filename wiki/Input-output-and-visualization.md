@@ -57,7 +57,7 @@ Formatting overloads accept `(Transition, SVGColors, GraphVizStyle)` to style in
 
 ## Binary serialization and legacy files
 
-`SerializeAutomaton` writes the UltraDES binary format (`ULDS`, version 1), a compact and safe format that does not use `BinaryFormatter`.
+`SerializeAutomaton` writes the UltraDES binary format (`ULDS`, version 1), a compact and safe format that does not use `BinaryFormatter`. This has been the default since UltraDES 3.0.0; files written by 2.2.5.3 and earlier still load as described below.
 
 `DeserializeAutomaton` detects the format of the file:
 
