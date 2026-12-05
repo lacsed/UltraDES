@@ -6,27 +6,30 @@ using System.Numerics;
 namespace UltraDES.Cif;
 
 /// <summary>
-/// Supervisory control role of a CIF automaton or invariant.
+/// Supervisory control role of an elaborated CIF automaton or invariant.
 /// </summary>
 public enum CifComponentKind
 {
-    /// <summary>Plant behavior (unconstrained physical/system dynamics).</summary>
+    /// <summary>Plant component describing uncontrolled physical or system dynamics.</summary>
     Plant,
 
-    /// <summary>Requirement specification constraining allowed behavior.</summary>
+    /// <summary>Requirement component specifying constraints on allowed controlled behavior.</summary>
     Requirement,
 
-    /// <summary>Supervisor specification (treated like a requirement for synthesis state-space accounting).</summary>
+    /// <summary>
+    /// Supervisor component; treated identically to <see cref="Requirement"/> during synthesis
+    /// and explicit specification construction.
+    /// </summary>
     Supervisor
 }
 
 /// <summary>
-/// Immutable elaborated CIF event.
+/// Immutable elaborated CIF event with an absolute dotted name, controllability flag, and dense model index.
 /// </summary>
 public sealed class CifEvent
 {
     /// <summary>
-    /// Gets the absolute dotted name of the event (e.g., <c>"pad_N.S1.u_open_on"</c>).
+    /// Gets the absolute dotted name of the event (for example, <c>"pad_N.S1.u_open_on"</c>).
     /// </summary>
     public string Name { get; }
 
@@ -48,61 +51,69 @@ public sealed class CifEvent
     }
 
     /// <summary>
-    /// Returns the absolute name of the event.
+    /// Returns the absolute dotted name of this event (<see cref="Name"/>).
     /// </summary>
-    /// <returns>The event name.</returns>
+    /// <returns>The value of <see cref="Name"/>.</returns>
     public override string ToString() => Name;
 }
 
 /// <summary>
-/// Immutable finite-domain variable in an elaborated CIF model (either an automaton's implicit location variable
-/// or a discrete variable).
+/// Immutable finite-domain variable in an elaborated <see cref="CifModel"/>, representing either an automaton's
+/// implicit location variable or an explicit discrete variable (<c>disc</c>).
 /// </summary>
+/// <remarks>
+/// Every variable takes integer values in the inclusive range <c>[Lower, Upper]</c>. Boolean variables use <c>0</c>
+/// (<c>false</c>) and <c>1</c> (<c>true</c>), while location and enumeration variables map their symbolic names
+/// in <see cref="ValueNames"/> to contiguous integer codes starting at <see cref="Lower"/>.
+/// </remarks>
 public sealed class CifVariable
 {
     /// <summary>
-    /// Gets the absolute dotted name of the variable.
-    /// For an implicit location variable, this is the absolute name of the declaring automaton.
+    /// Gets the absolute dotted name of the variable; for an implicit location variable, this is the absolute
+    /// dotted name of the declaring automaton.
     /// </summary>
     public string Name { get; }
 
     /// <summary>
-    /// Gets the 0-based index of this variable in <see cref="CifModel.Variables"/>.
+    /// Gets the 0-based index of this variable in <see cref="CifModel.Variables"/> and in flat valuation arrays.
     /// </summary>
     public int Index { get; }
 
     /// <summary>
-    /// Gets a value indicating whether this variable is the implicit location variable of an automaton.
+    /// Gets a value indicating whether this variable is the implicit location variable of an automaton (<c>true</c>)
+    /// or an explicit discrete variable (<c>false</c>).
     /// </summary>
     public bool IsLocationVariable { get; }
 
     /// <summary>
-    /// Gets a value indicating whether this variable has CIF boolean type (<c>disc bool</c>).
+    /// Gets a value indicating whether this variable has CIF boolean type (<c>disc bool</c>), encoded as <c>0</c>
+    /// (<c>false</c>) or <c>1</c> (<c>true</c>).
     /// </summary>
     public bool IsBoolean { get; }
 
     /// <summary>
-    /// Gets the inclusive lower bound of the variable's finite integer domain.
+    /// Gets the inclusive lower bound of this variable's finite integer domain.
     /// </summary>
     public int Lower { get; }
 
     /// <summary>
-    /// Gets the inclusive upper bound of the variable's finite integer domain.
+    /// Gets the inclusive upper bound of this variable's finite integer domain.
     /// </summary>
     public int Upper { get; }
 
     /// <summary>
-    /// Gets the number of distinct values in the variable's domain (<c>Upper - Lower + 1</c>).
+    /// Gets the number of distinct values in this variable's domain, equal to <c>Upper - Lower + 1</c>.
     /// </summary>
     public int DomainSize => Upper - Lower + 1;
 
     /// <summary>
-    /// Gets the symbolic names of values (location names or enum literal names), or <c>null</c> for <c>int</c> and <c>bool</c>.
+    /// Gets the ordered symbolic names of the variable's values (location names for location variables, or enumeration
+    /// literal names for <c>enum</c> variables), or <c>null</c> for <c>int</c> and <c>bool</c> variables.
     /// </summary>
     public IReadOnlyList<string> ValueNames { get; }
 
     /// <summary>
-    /// Gets the absolute dotted name of the declaring automaton, or <c>null</c> if not owned by an automaton.
+    /// Gets the absolute dotted name of the declaring automaton, or <c>null</c> if the variable is not owned by an automaton.
     /// </summary>
     public string AutomatonName { get; }
 
@@ -134,15 +145,19 @@ public sealed class CifVariable
     }
 
     /// <summary>
-    /// Returns the absolute name of the variable.
+    /// Returns the absolute dotted name of this variable (<see cref="Name"/>).
     /// </summary>
-    /// <returns>The variable name.</returns>
+    /// <returns>The value of <see cref="Name"/>.</returns>
     public override string ToString() => Name;
 }
 
 /// <summary>
-/// Immutable variable assignment executed when an edge is taken.
+/// Immutable discrete variable assignment (<c>var := expr</c>) executed when a <see cref="CifEdge"/> is taken.
 /// </summary>
+/// <remarks>
+/// Under CIF synchronous transition semantics, every update on a synchronizing transition evaluates its right-hand-side
+/// <see cref="Value"/> expression against the pre-transition valuation before any variable changes value.
+/// </remarks>
 public sealed class CifUpdate
 {
     /// <summary>
@@ -151,7 +166,8 @@ public sealed class CifUpdate
     public CifVariable Variable { get; }
 
     /// <summary>
-    /// Gets the right-hand-side expression evaluated before applying the update.
+    /// Gets the right-hand-side expression evaluated against the current-state valuation to compute the next value of
+    /// <see cref="Variable"/>.
     /// </summary>
     public CifExpression Value { get; }
 
@@ -162,19 +178,19 @@ public sealed class CifUpdate
     }
 
     /// <summary>
-    /// Formats this update in CIF syntax.
+    /// Formats this update in CIF assignment syntax (<c>var := expr</c>).
     /// </summary>
-    /// <returns>The update in <c>var := expr</c> form.</returns>
+    /// <returns>The assignment formatted as <c>"{Variable.Name} := {Value}"</c>.</returns>
     public override string ToString() => $"{Variable.Name} := {Value}";
 }
 
 /// <summary>
-/// Immutable transition edge of an elaborated CIF automaton.
+/// Immutable elaborated transition edge belonging to a <see cref="CifAutomaton"/>.
 /// </summary>
 public sealed class CifEdge
 {
     /// <summary>
-    /// Gets the event labeling this edge.
+    /// Gets the synchronizing event labeling this edge.
     /// </summary>
     public CifEvent Event { get; }
 
@@ -185,17 +201,18 @@ public sealed class CifEdge
 
     /// <summary>
     /// Gets the 0-based index of the target location in <see cref="CifAutomaton.Locations"/>
-    /// (equal to <see cref="Source"/> for self-loops without <c>goto</c>).
+    /// (equal to <see cref="Source"/> for self-loops declared without a <c>goto</c> clause).
     /// </summary>
     public int Target { get; }
 
     /// <summary>
-    /// Gets the guard predicate (conjunction of all edge guards, or <see cref="CifBoolConstant.True"/> if none).
+    /// Gets the boolean guard predicate that must hold for this edge to be enabled (the conjunction of all
+    /// <c>when</c> clauses on the edge, or <see cref="CifBoolConstant.True"/> if unguarded).
     /// </summary>
     public CifExpression Guard { get; }
 
     /// <summary>
-    /// Gets the list of discrete variable updates executed on this edge.
+    /// Gets the read-only list of discrete variable updates executed atomically when this edge is taken.
     /// </summary>
     public IReadOnlyList<CifUpdate> Updates { get; }
 
@@ -215,8 +232,15 @@ public sealed class CifEdge
 }
 
 /// <summary>
-/// Immutable elaborated CIF automaton.
+/// Immutable elaborated CIF automaton with a finite set of locations, local discrete variables, synchronizing alphabet,
+/// monitored events, transition edges, and initial/marked predicates.
 /// </summary>
+/// <remarks>
+/// Each automaton owns an implicit finite-domain <see cref="LocationVariable"/> whose values
+/// <c>0 .. Locations.Count - 1</c> index <see cref="Locations"/>. Events in <see cref="Alphabet"/> synchronize with all
+/// other automata containing those events; events also present in <see cref="Monitors"/> self-loop without changing the
+/// automaton's state whenever no edge for that event is enabled.
+/// </remarks>
 public sealed class CifAutomaton
 {
     /// <summary>
@@ -225,48 +249,50 @@ public sealed class CifAutomaton
     public string Name { get; }
 
     /// <summary>
-    /// Gets the supervisory control kind of the automaton.
+    /// Gets the supervisory control kind (<see cref="CifComponentKind"/>) of the automaton.
     /// </summary>
     public CifComponentKind Kind { get; }
 
     /// <summary>
-    /// Gets the implicit finite-domain variable tracking the active location of this automaton.
+    /// Gets the implicit finite-domain variable tracking the active location index of this automaton.
     /// </summary>
     public CifVariable LocationVariable { get; }
 
     /// <summary>
-    /// Gets the ordered list of location names (an empty string represents a nameless single location).
+    /// Gets the ordered, read-only list of location names in this automaton (an empty string denotes an unnamed single location).
     /// </summary>
     public IReadOnlyList<string> Locations { get; }
 
     /// <summary>
-    /// Gets the discrete variables declared inside this automaton, in declaration order.
+    /// Gets the read-only list of discrete variables declared inside this automaton, in declaration order.
     /// </summary>
     public IReadOnlyList<CifVariable> DiscreteVariables { get; }
 
     /// <summary>
-    /// Gets the alphabet of this automaton (explicit alphabet if declared, otherwise the events appearing on its edges
-    /// together with any monitored events).
+    /// Gets the read-only alphabet of this automaton (its explicit <c>alphabet</c> declaration if present; otherwise
+    /// the union of events appearing on <see cref="Edges"/> and in <see cref="Monitors"/>).
     /// </summary>
     public IReadOnlyList<CifEvent> Alphabet { get; }
 
     /// <summary>
-    /// Gets the events monitored by this automaton (never disabled by it).
+    /// Gets the read-only list of events monitored by this automaton (events that self-loop when no edge is enabled
+    /// instead of blocking synchronization).
     /// </summary>
     public IReadOnlyList<CifEvent> Monitors { get; }
 
     /// <summary>
-    /// Gets all transition edges of this automaton.
+    /// Gets the read-only list of all transition edges declared in this automaton.
     /// </summary>
     public IReadOnlyList<CifEdge> Edges { get; }
 
     /// <summary>
-    /// Gets the initial state predicate over this automaton's location variable and discrete variables.
+    /// Gets the boolean initial-state predicate constraining this automaton's <see cref="LocationVariable"/> and
+    /// <see cref="DiscreteVariables"/>.
     /// </summary>
     public CifExpression InitialPredicate { get; }
 
     /// <summary>
-    /// Gets the marked state predicate over this automaton's locations.
+    /// Gets the boolean marked-state predicate characterizing the marked states of this automaton.
     /// </summary>
     public CifExpression MarkedPredicate { get; }
 
@@ -295,39 +321,41 @@ public sealed class CifAutomaton
     }
 
     /// <summary>
-    /// Returns the absolute name of the automaton.
+    /// Returns the absolute dotted name of this automaton (<see cref="Name"/>).
     /// </summary>
-    /// <returns>The automaton name.</returns>
+    /// <returns>The value of <see cref="Name"/>.</returns>
     public override string ToString() => Name;
 }
 
 /// <summary>
-/// Immutable state invariant or state-event exclusion invariant in an elaborated CIF model.
+/// Immutable state invariant or state-event exclusion invariant in an elaborated <see cref="CifModel"/>.
 /// </summary>
 /// <remarks>
-/// For a state invariant (<see cref="Event"/> is <c>null</c>), <see cref="Predicate"/> must always hold.
-/// For a state-event invariant (<see cref="Event"/> is non-<c>null</c>), <see cref="Event"/> may only occur
-/// when <see cref="Predicate"/> holds; <c>P disables e</c> is normalized to <c>e needs not P</c>.
+/// For a state invariant (<see cref="Event"/> is <c>null</c>), <see cref="Predicate"/> must hold in every state
+/// governed by <see cref="Kind"/>. For a state-event exclusion invariant (<see cref="Event"/> is non-<c>null</c>),
+/// <see cref="Event"/> may only occur in states where <see cref="Predicate"/> holds; CIF <c>P disables e</c>
+/// declarations are normalized during elaboration to <c>e needs not P</c>.
 /// </remarks>
 public sealed class CifInvariant
 {
     /// <summary>
-    /// Gets the supervisory control kind of the invariant.
+    /// Gets the supervisory control kind (<see cref="CifComponentKind"/>) of this invariant.
     /// </summary>
     public CifComponentKind Kind { get; }
 
     /// <summary>
-    /// Gets the invariant boolean predicate.
+    /// Gets the boolean predicate expression of this invariant.
     /// </summary>
     public CifExpression Predicate { get; }
 
     /// <summary>
-    /// Gets the constrained event for a state-event invariant, or <c>null</c> for a state invariant.
+    /// Gets the constrained event for a state-event exclusion invariant, or <c>null</c> for a state invariant.
     /// </summary>
     public CifEvent Event { get; }
 
     /// <summary>
-    /// Gets the source location string (e.g., <c>"file.cif:123"</c>).
+    /// Gets the source location string from which this invariant was elaborated (for example, <c>"file.cif:123"</c>),
+    /// or an empty string if unavailable.
     /// </summary>
     public string Source { get; }
 
@@ -340,9 +368,10 @@ public sealed class CifInvariant
     }
 
     /// <summary>
-    /// Formats this invariant in CIF syntax.
+    /// Formats this invariant in CIF syntax (<c>"{kind} invariant {Predicate};"</c> or
+    /// <c>"{kind} invariant {Event.Name} needs {Predicate};"</c>).
     /// </summary>
-    /// <returns>A string representation of the invariant.</returns>
+    /// <returns>A CIF-syntax string representation of this invariant.</returns>
     public override string ToString()
     {
         string kindStr = Kind switch
@@ -359,9 +388,22 @@ public sealed class CifInvariant
 }
 
 /// <summary>
-/// Immutable flat, finite-domain representation of an elaborated CIF specification,
-/// suitable for symbolic (BDD) supervisor synthesis.
+/// Immutable, flat, finite-domain representation of an elaborated Eclipse ESCET CIF specification,
+/// ready for symbolic (<see cref="CifSynthesis"/>) or explicit (<see cref="CifExplicit"/>) supervisor synthesis.
 /// </summary>
+/// <remarks>
+/// <para>
+/// Instances are created by <see cref="CifImporter.FromFile(string)"/> or
+/// <see cref="CifImporter.FromString(string, string, Func{string, string})"/> after expanding imports, groups, and
+/// parameterized definitions into flat absolute dotted names.
+/// </para>
+/// <para>
+/// All exposed collections are read-only and the object graph is immutable and safe for concurrent read access.
+/// Name lookups (<see cref="FindAutomaton(string)"/>, <see cref="FindEvent(string)"/>, and
+/// <see cref="FindVariable(string)"/>) use exact <see cref="StringComparer.Ordinal"/> matching in <c>O(1)</c>
+/// expected time.
+/// </para>
+/// </remarks>
 public sealed class CifModel
 {
     private readonly Dictionary<string, CifAutomaton> _automataByName;
@@ -369,43 +411,45 @@ public sealed class CifModel
     private readonly Dictionary<string, CifVariable> _variablesByName;
 
     /// <summary>
-    /// Gets all elaborated events in order of first declaration in the import-expanded source text.
+    /// Gets the read-only list of all elaborated events in order of first declaration in the import-expanded source text.
     /// </summary>
     public IReadOnlyList<CifEvent> Events { get; }
 
     /// <summary>
-    /// Gets all elaborated variables (location and discrete) in declaration order.
+    /// Gets the read-only list of all elaborated variables (both location and discrete) in declaration order;
+    /// each variable's position matches its <see cref="CifVariable.Index"/>.
     /// </summary>
     public IReadOnlyList<CifVariable> Variables { get; }
 
     /// <summary>
-    /// Gets all elaborated automata in order of first declaration in the import-expanded source text.
+    /// Gets the read-only list of all elaborated automata in order of first declaration in the import-expanded source text.
     /// </summary>
     public IReadOnlyList<CifAutomaton> Automata { get; }
 
     /// <summary>
-    /// Gets all elaborated state and state-event invariants.
+    /// Gets the read-only list of all elaborated state invariants and state-event exclusion invariants.
     /// </summary>
     public IReadOnlyList<CifInvariant> Invariants { get; }
 
     /// <summary>
-    /// Gets additional component-level initialization predicates (<c>initial expr;</c>).
+    /// Gets the read-only list of additional component-level initialization predicates (<c>initial expr;</c>).
     /// </summary>
     public IReadOnlyList<CifExpression> AdditionalInitialPredicates { get; }
 
     /// <summary>
-    /// Gets additional component-level marking predicates (<c>marked expr;</c>).
+    /// Gets the read-only list of additional component-level marking predicates (<c>marked expr;</c>).
     /// </summary>
     public IReadOnlyList<CifExpression> AdditionalMarkedPredicates { get; }
 
     /// <summary>
-    /// Gets the product of the domain sizes of all variables (location and discrete) belonging to
-    /// <see cref="CifComponentKind.Plant"/> automata only.
+    /// Gets the Cartesian product of <see cref="CifVariable.DomainSize"/> across all variables belonging to
+    /// <see cref="CifComponentKind.Plant"/> automata only (or <c>1</c> if there are no plant variables).
     /// </summary>
     public BigInteger PlantStateSpaceSize { get; }
 
     /// <summary>
-    /// Gets the product of the domain sizes of all variables across all automata in the model.
+    /// Gets the Cartesian product of <see cref="CifVariable.DomainSize"/> across all variables in
+    /// <see cref="Variables"/> (or <c>1</c> if <see cref="Variables"/> is empty).
     /// </summary>
     public BigInteger StateSpaceSize { get; }
 
@@ -449,10 +493,12 @@ public sealed class CifModel
     }
 
     /// <summary>
-    /// Finds an automaton by its absolute dotted name.
+    /// Finds an elaborated automaton by its exact absolute dotted name using ordinal string comparison.
     /// </summary>
-    /// <param name="name">The absolute dotted name of the automaton.</param>
-    /// <returns>The matching <see cref="CifAutomaton"/>, or <c>null</c> if not found.</returns>
+    /// <param name="name">The absolute dotted name of the automaton, or <c>null</c>.</param>
+    /// <returns>
+    /// The matching <see cref="CifAutomaton"/>, or <c>null</c> if <paramref name="name"/> is <c>null</c> or not found.
+    /// </returns>
     public CifAutomaton FindAutomaton(string name)
     {
         if (name == null)
@@ -461,10 +507,12 @@ public sealed class CifModel
     }
 
     /// <summary>
-    /// Finds an event by its absolute dotted name.
+    /// Finds an elaborated event by its exact absolute dotted name using ordinal string comparison.
     /// </summary>
-    /// <param name="name">The absolute dotted name of the event.</param>
-    /// <returns>The matching <see cref="CifEvent"/>, or <c>null</c> if not found.</returns>
+    /// <param name="name">The absolute dotted name of the event, or <c>null</c>.</param>
+    /// <returns>
+    /// The matching <see cref="CifEvent"/>, or <c>null</c> if <paramref name="name"/> is <c>null</c> or not found.
+    /// </returns>
     public CifEvent FindEvent(string name)
     {
         if (name == null)
@@ -473,10 +521,12 @@ public sealed class CifModel
     }
 
     /// <summary>
-    /// Finds a variable by its absolute dotted name.
+    /// Finds an elaborated variable (location or discrete) by its exact absolute dotted name using ordinal string comparison.
     /// </summary>
-    /// <param name="name">The absolute dotted name of the variable.</param>
-    /// <returns>The matching <see cref="CifVariable"/>, or <c>null</c> if not found.</returns>
+    /// <param name="name">The absolute dotted name of the variable, or <c>null</c>.</param>
+    /// <returns>
+    /// The matching <see cref="CifVariable"/>, or <c>null</c> if <paramref name="name"/> is <c>null</c> or not found.
+    /// </returns>
     public CifVariable FindVariable(string name)
     {
         if (name == null)

@@ -8,23 +8,40 @@ namespace UltraDES.Cif;
 
 /// <summary>
 /// Explicit (enumerative) state-space construction for small elaborated <see cref="CifModel"/> instances,
-/// intended for validation and comparison against explicit supervisory control algorithms.
+/// intended for validation and comparison against explicit supervisory control algorithms in
+/// <see cref="DeterministicFiniteAutomaton"/>.
 /// </summary>
+/// <remarks>
+/// <para>
+/// Global states are expanded over full variable valuations and formatted into <see cref="State"/> aliases.
+/// A process-wide, thread-safe event cache (<see cref="ToEvent(CifEvent)"/>) is shared with
+/// <see cref="CifSymbolicSupervisor.ToDeterministicFiniteAutomaton(int)"/> so explicit and symbolic outputs use
+/// identical <see cref="AbstractEvent"/> object instances.
+/// </para>
+/// <para>
+/// Reference: Eclipse ESCET documentation, "CIF language reference" and "CIF data-based synthesis tool",
+/// https://eclipse.dev/escet/cif/ (version 0.9).
+/// </para>
+/// </remarks>
 public static class CifExplicit
 {
     private static readonly ConcurrentDictionary<(string Name, bool IsControllable), Event> EventCache = new();
 
     /// <summary>
-    /// Converts a <see cref="CifEvent"/> to its cached UltraDES <see cref="AbstractEvent"/> instance.
+    /// Converts a <see cref="CifEvent"/> to its cached UltraDES <see cref="AbstractEvent"/> (<see cref="Event"/>) instance.
     /// </summary>
     /// <remarks>
-    /// The cache is keyed by event name and controllability, so the same <see cref="CifEvent"/> (and any two
-    /// events sharing name and controllability across <see cref="CifExplicit"/> and
-    /// <see cref="CifSymbolicSupervisor.ToDeterministicFiniteAutomaton(int)"/>) always map to the same
-    /// <see cref="Event"/> object.
+    /// Backed by a thread-safe static <see cref="ConcurrentDictionary{TKey, TValue}"/> keyed by
+    /// <c>(e.Name, e.IsControllable)</c>, so any two events sharing name and controllability across
+    /// <see cref="CifExplicit"/> and <see cref="CifSymbolicSupervisor.ToDeterministicFiniteAutomaton(int)"/> resolve
+    /// to the same <see cref="Event"/> instance in <c>O(1)</c> amortized time. Cached entries live for the lifetime
+    /// of the process.
     /// </remarks>
-    /// <param name="e">The CIF event to convert.</param>
-    /// <returns>The cached UltraDES <see cref="Event"/> instance.</returns>
+    /// <param name="e">The elaborated CIF event to convert. Must not be <c>null</c>.</param>
+    /// <returns>
+    /// The cached UltraDES <see cref="Event"/> instance whose alias is <see cref="CifEvent.Name"/> and whose
+    /// controllability matches <see cref="CifEvent.IsControllable"/>.
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="e"/> is <c>null</c>.</exception>
     public static AbstractEvent ToEvent(CifEvent e)
     {
@@ -37,37 +54,69 @@ public static class CifExplicit
     }
 
     /// <summary>
-    /// Builds explicit <see cref="DeterministicFiniteAutomaton"/> representations of the plant and specification
-    /// over full variable valuations for a small <see cref="CifModel"/>.
+    /// Enumerates the reachable global state space of a small elaborated <see cref="CifModel"/> and builds explicit
+    /// <see cref="DeterministicFiniteAutomaton"/> representations of its plant and specification over full variable valuations.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>Plant</b> is the synchronous product of all automata in <paramref name="model"/> (both plant and
-    /// requirement/supervisor automata, with requirement/supervisor automata acting as plants that monitor their
-    /// entire alphabet so they never block), restricted by plant state and state-event invariants only.
-    /// Transitions whose variable updates overflow the target variable's domain transition to an unmarked sink
-    /// state omitted from the specification.
+    /// <b>Algorithm.</b> First, initial valuations satisfying all automaton <see cref="CifAutomaton.InitialPredicate"/>,
+    /// <see cref="CifModel.AdditionalInitialPredicates"/>, and plant state invariants are found by flattening top-level
+    /// conjunctions, pruning single-variable domains, and backtracking until at most two solutions are discovered
+    /// (models with multiple initial valuations are rejected). Two breadth-first searches then build the reachable
+    /// global DFAs for <c>Plant</c> and (if the unique initial valuation also satisfies all requirement/supervisor
+    /// state invariants) <c>Specification</c>.
     /// </para>
     /// <para>
-    /// <b>Specification</b> is the same product with all requirements enforced: requirement/supervisor automata
-    /// block events in their alphabet that they do not monitor, requirement/supervisor state-event invariants
-    /// restrict their events, and states violating requirement/supervisor state invariants or integer-range bounds
-    /// are omitted together with all transitions into them.
+    /// <b>Plant</b> is the synchronous product of all automata in <paramref name="model"/> (with requirement and
+    /// supervisor automata treated as monitoring their entire alphabet so they track state without blocking events),
+    /// restricted by plant state invariants and plant state-event invariants only. Transitions whose discrete-variable
+    /// updates evaluate outside a variable's domain (or raise <see cref="CifEvaluationException"/>) are redirected to
+    /// a shared unmarked sink state named <c>"&lt;out_of_range&gt;"</c>, which is omitted from the specification.
     /// </para>
     /// <para>
-    /// Both automata share the same marking predicate (all automaton marked predicates and
-    /// <see cref="CifModel.AdditionalMarkedPredicates"/>) and the same cached <see cref="AbstractEvent"/> objects
-    /// produced by <see cref="ToEvent(CifEvent)"/>.
+    /// <b>Specification</b> is the same synchronous product with all requirements enforced: requirement and supervisor
+    /// automata block events in their alphabet that they do not explicitly monitor, requirement/supervisor state-event
+    /// invariants restrict their events, and states violating requirement/supervisor state invariants or update
+    /// integer-range bounds are omitted together with transitions leading to them.
+    /// </para>
+    /// <para>
+    /// Both automata share the same marking predicate (conjunction of all automaton <see cref="CifAutomaton.MarkedPredicate"/>
+    /// and <see cref="CifModel.AdditionalMarkedPredicates"/>), format global states as <c>"|"</c>-separated variable
+    /// valuations, and share the cached <see cref="AbstractEvent"/> objects produced by <see cref="ToEvent(CifEvent)"/>.
+    /// Neither <paramref name="model"/> nor its components are mutated.
+    /// </para>
+    /// <para>
+    /// <b>Complexity.</b> Initial-state backtracking takes worst-case <c>O(Prod_v |D_v|)</c> time over the pruned
+    /// variable domains. Each breadth-first search visits at most <c>|Q| &lt;= maxStates</c> states in
+    /// <c>O(|Q| * |Sigma| * (|A| + |E_avg| + |I|))</c> time (excluding expression-tree depth) and
+    /// <c>O(|Q| * |V| + |delta|)</c> space, where <c>|V|</c> is the number of variables, <c>|Sigma|</c> is the number
+    /// of events, <c>|A|</c> is the number of automata, <c>|E_avg|</c> is the average number of candidate edges per
+    /// event, <c>|I|</c> is the number of invariants, and <c>|delta|</c> is the number of discovered transitions.
     /// </para>
     /// </remarks>
-    /// <param name="model">The elaborated CIF model.</param>
-    /// <param name="maxStates">Maximum number of reachable states permitted in either DFA.</param>
-    /// <returns>A tuple containing the explicit <c>Plant</c> and <c>Specification</c> DFAs.</returns>
+    /// <param name="model">The elaborated CIF model to expand. Must not be <c>null</c>.</param>
+    /// <param name="maxStates">
+    /// Maximum number of reachable states permitted in either returned DFA (including the <c>"&lt;out_of_range&gt;"</c>
+    /// sink state in <c>Plant</c>, if created). Must be strictly positive; defaults to <c>1_000_000</c>.
+    /// </param>
+    /// <returns>
+    /// A tuple containing newly constructed <c>Plant</c> and <c>Specification</c> DFAs named <c>"Plant"</c> and
+    /// <c>"Specification"</c>. If no valid initial valuation exists, both DFAs are empty; if the unique initial
+    /// valuation violates a requirement/supervisor state invariant, <c>Specification</c> is empty while <c>Plant</c>
+    /// is still constructed.
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="model"/> is <c>null</c>.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxStates"/> is not positive.</exception>
-    /// <exception cref="NotSupportedException">The model has multiple initial valuations.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxStates"/> is less than or equal to zero.</exception>
+    /// <exception cref="NotSupportedException">
+    /// More than one initial valuation satisfies the model's initial predicates and plant state invariants.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// The model is nondeterministic, or the reachable state count exceeds <paramref name="maxStates"/>.
+    /// An automaton has nondeterministic transitions on an event from a reachable state, an update targets a variable
+    /// not owned by its declaring automaton, or the reachable state count in either DFA exceeds <paramref name="maxStates"/>.
+    /// </exception>
+    /// <exception cref="CifEvaluationException">
+    /// Evaluating an initial predicate, marked predicate, edge guard, or invariant fails at runtime (for example, due to
+    /// division by zero or signed 32-bit integer overflow).
     /// </exception>
     public static (DeterministicFiniteAutomaton Plant, DeterministicFiniteAutomaton Specification)
         ToPlantAndSpecification(CifModel model, int maxStates = 1_000_000)

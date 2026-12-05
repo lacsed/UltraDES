@@ -6,8 +6,32 @@ using UltraDES.Symbolic;
 namespace UltraDES.Cif;
 
 /// <summary>
-/// Represents a data-based symbolically synthesized supervisor for a <see cref="CifModel"/>, backed by ROBDDs.
+/// Represents a data-based symbolically synthesized supervisor for an elaborated <see cref="CifModel"/>,
+/// backed by reduced ordered binary decision diagrams (ROBDDs).
 /// </summary>
+/// <remarks>
+/// <para>
+/// Created by <see cref="CifSynthesis.Synthesize(CifModel, SymbolicSynthesisOptions)"/>, this object retains the
+/// final controlled-behavior predicate <c>N</c>, per-event controllable guards <c>G_e = N AND pre_e(N)</c>,
+/// partitioned transition relations <c>T(e)</c>, initial/marked predicates, and (eagerly or lazily) the
+/// forward-reachable controlled state set.
+/// </para>
+/// <para>
+/// All valuation-based query methods accept an integer list of length
+/// <see cref="Model"/>.<see cref="CifModel.Variables"/>.<see cref="IReadOnlyCollection{T}.Count"/> indexed by
+/// <see cref="CifVariable.Index"/>, where location and enumeration variables use their 0-based codes and boolean
+/// variables use <c>0</c> (<c>false</c>) or <c>1</c> (<c>true</c>).
+/// </para>
+/// <para>
+/// <b>Thread safety.</b> Not thread-safe for concurrent query calls because the underlying <see cref="BddManager"/>
+/// is not thread-safe (in particular, on-demand reachability computation mutates the manager's node table and caches,
+/// even though lazy initialization itself is guarded by an internal lock).
+/// </para>
+/// <para>
+/// Reference: S. B. Thuijsman, D. Hendriks and M. A. Reniers, "Reducing the computational effort of symbolic supervisor synthesis",
+/// Discrete Event Dynamic Systems 34, 689-732, 2024. doi:10.1007/s10626-024-00403-4
+/// </para>
+/// </remarks>
 public sealed class CifSymbolicSupervisor
 {
     private readonly BddManager _bdd;
@@ -103,24 +127,28 @@ public sealed class CifSymbolicSupervisor
     public CifModel Model { get; }
 
     /// <summary>
-    /// Gets a value indicating whether the synthesized supervisor has no allowed initial state.
+    /// Gets a value indicating whether the synthesized supervisor has no allowed initial state
+    /// (that is, <c>X0 AND N</c> is unsatisfiable).
     /// </summary>
     public bool IsEmpty { get; }
 
     /// <summary>
-    /// Gets the number of valid variable valuations satisfying the final controlled-behavior predicate <c>N</c>
-    /// (the upper bound reported without forward reachability, as in CIF's "Controlled system: at most X states").
+    /// Gets the exact number of valid variable valuations satisfying the final controlled-behavior predicate <c>N</c>,
+    /// without restricting to forward-reachable states (matching ESCET's "Controlled system: at most X states" bound).
     /// </summary>
     public BigInteger ControlledBehaviorStates { get; }
 
     /// <summary>
     /// Gets the exact number of states reachable from the allowed initial states (<c>X0 AND N</c>) in the
-    /// controlled system, or <c>0</c> if <see cref="IsEmpty"/> is <c>true</c>.
-    /// <para>
-    /// If the supervisor was synthesized with <see cref="SymbolicSynthesisOptions.ComputeReachableStates"/> set to
-    /// <c>false</c>, the first access computes the reachable set (this can be expensive); later accesses reuse it.
-    /// </para>
+    /// controlled system, or <see cref="BigInteger.Zero"/> if <see cref="IsEmpty"/> is <c>true</c>.
     /// </summary>
+    /// <remarks>
+    /// If the supervisor was synthesized with <see cref="SymbolicSynthesisOptions.ComputeReachableStates"/> set to
+    /// <c>false</c>, the first access runs symbolic forward reachability on demand and caches both the reachable-state
+    /// BDD and its state count; subsequent accesses return the cached count in <c>O(1)</c> time. This deferred step
+    /// can be expensive when the forward-reachable BDD is much larger than <c>N</c>, and does not update
+    /// <see cref="Statistics"/>.
+    /// </remarks>
     public BigInteger ReachableStates
     {
         get
@@ -153,21 +181,38 @@ public sealed class CifSymbolicSupervisor
     }
 
     /// <summary>
-    /// Gets the synthesis statistics collected during BDD construction, fixpoint computation, and reachability.
+    /// Gets the synthesis statistics collected during BDD encoding, fixpoint computation, and (when
+    /// <see cref="SymbolicSynthesisOptions.ComputeReachableStates"/> is <c>true</c>) forward reachability.
     /// </summary>
+    /// <remarks>
+    /// When synthesized with <see cref="SymbolicSynthesisOptions.ComputeReachableStates"/> set to <c>false</c>,
+    /// <see cref="SymbolicSynthesisStatistics.ReachableStates"/> is <c>0</c> and node/operation counters cover
+    /// synthesis only, excluding any later on-demand reachability computation.
+    /// </remarks>
     public SymbolicSynthesisStatistics Statistics { get; }
 
     /// <summary>
     /// Determines whether the given variable valuation satisfies the final controlled-behavior predicate <c>N</c>.
     /// </summary>
     /// <param name="valuation">
-    /// Variable values indexed by <see cref="CifVariable.Index"/> (for location variables, the 0-based location index).
+    /// Variable values indexed by <see cref="CifVariable.Index"/> (0-based index for location and enumeration
+    /// variables; <c>0</c> or <c>1</c> for boolean variables). Must not be <c>null</c>.
     /// </param>
     /// <returns><c>true</c> if <paramref name="valuation"/> is allowed by <c>N</c>; otherwise, <c>false</c>.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="valuation"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">
-    /// <paramref name="valuation"/> has the wrong length or contains a value outside a variable's domain.
+    /// <paramref name="valuation"/>.<see cref="IReadOnlyCollection{T}.Count"/> does not equal
+    /// <see cref="Model"/>.<see cref="CifModel.Variables"/>.<see cref="IReadOnlyCollection{T}.Count"/>.
     /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// Any value in <paramref name="valuation"/> lies outside the inclusive <c>[Lower, Upper]</c> domain of its
+    /// corresponding <see cref="CifVariable"/>.
+    /// </exception>
+    /// <remarks>
+    /// Encodes <paramref name="valuation"/> into a Boolean assignment vector and evaluates a single root-to-terminal
+    /// path in the BDD for <c>N</c> in <c>O(B)</c> time and <c>O(B)</c> temporary space, where
+    /// <c>B = Statistics.BddVariables</c>.
+    /// </remarks>
     public bool IsAllowed(IReadOnlyList<int> valuation)
     {
         var assignment = new bool[_bdd.VariableCount];
@@ -176,17 +221,27 @@ public sealed class CifSymbolicSupervisor
     }
 
     /// <summary>
-    /// Determines whether the given variable valuation is reachable from an allowed initial state in the
-    /// controlled system.
+    /// Determines whether the given variable valuation is reachable from an allowed initial state (<c>X0 AND N</c>)
+    /// in the controlled system.
     /// </summary>
     /// <param name="valuation">
-    /// Variable values indexed by <see cref="CifVariable.Index"/> (for location variables, the 0-based location index).
+    /// Variable values indexed by <see cref="CifVariable.Index"/> (0-based index for location and enumeration
+    /// variables; <c>0</c> or <c>1</c> for boolean variables). Must not be <c>null</c>.
     /// </param>
     /// <returns><c>true</c> if <paramref name="valuation"/> is reachable under supervision; otherwise, <c>false</c>.</returns>
-    /// <remarks>With <see cref="SymbolicSynthesisOptions.ComputeReachableStates"/> <c>false</c>, the first call computes the reachable set.</remarks>
+    /// <remarks>
+    /// Once the reachable-state BDD is available, evaluates membership in <c>O(B)</c> time and space, where
+    /// <c>B = Statistics.BddVariables</c>. When synthesized with
+    /// <see cref="SymbolicSynthesisOptions.ComputeReachableStates"/> set to <c>false</c>, the first call computes and
+    /// caches the reachable-state BDD on demand.
+    /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="valuation"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">
-    /// <paramref name="valuation"/> has the wrong length or contains a value outside a variable's domain.
+    /// <paramref name="valuation"/>.<see cref="IReadOnlyCollection{T}.Count"/> does not equal
+    /// <see cref="Model"/>.<see cref="CifModel.Variables"/>.<see cref="IReadOnlyCollection{T}.Count"/>.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// Any value in <paramref name="valuation"/> lies outside its variable's inclusive <c>[Lower, Upper]</c> domain.
     /// </exception>
     public bool IsReachable(IReadOnlyList<int> valuation)
     {
@@ -197,18 +252,33 @@ public sealed class CifSymbolicSupervisor
 
     /// <summary>
     /// Determines whether event <paramref name="e"/> is enabled in the controlled system at <paramref name="valuation"/>.
-    /// Returns <c>false</c> if <paramref name="valuation"/> is not allowed by <c>N</c> or if <paramref name="e"/> does
-    /// not belong to <see cref="Model"/>.
     /// </summary>
     /// <param name="valuation">
-    /// Variable values indexed by <see cref="CifVariable.Index"/> (for location variables, the 0-based location index).
+    /// Variable values indexed by <see cref="CifVariable.Index"/> (0-based index for location and enumeration
+    /// variables; <c>0</c> or <c>1</c> for boolean variables). Must not be <c>null</c>.
     /// </param>
-    /// <param name="e">The event to query.</param>
-    /// <returns><c>true</c> if <paramref name="e"/> is enabled at <paramref name="valuation"/>; otherwise, <c>false</c>.</returns>
+    /// <param name="e">The CIF event to query. Must not be <c>null</c>.</param>
+    /// <returns>
+    /// <c>true</c> if <paramref name="valuation"/> satisfies <c>N</c>, <paramref name="e"/> belongs to
+    /// <see cref="Model"/>, and at least one valid controlled transition labeled with <paramref name="e"/> is enabled
+    /// at <paramref name="valuation"/>; otherwise, <c>false</c>.
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="valuation"/> or <paramref name="e"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">
-    /// <paramref name="valuation"/> has the wrong length or contains a value outside a variable's domain.
+    /// <paramref name="valuation"/>.<see cref="IReadOnlyCollection{T}.Count"/> does not equal
+    /// <see cref="Model"/>.<see cref="CifModel.Variables"/>.<see cref="IReadOnlyCollection{T}.Count"/>.
     /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// Any value in <paramref name="valuation"/> lies outside its variable's inclusive <c>[Lower, Upper]</c> domain.
+    /// </exception>
+    /// <exception cref="CifEvaluationException">
+    /// For an uncontrollable event, evaluating a state-event invariant, edge guard, or plant state invariant fails at runtime.
+    /// </exception>
+    /// <remarks>
+    /// For controllable events, checks <c>N</c> and the precomputed guard BDD <c>G_e</c> in <c>O(B)</c> time, where
+    /// <c>B = Statistics.BddVariables</c>. For uncontrollable events, searches for at least one valid successor
+    /// valuation inside <c>N</c> satisfying <c>T(e)</c> and stops at the first match.
+    /// </remarks>
     public bool IsEnabled(IReadOnlyList<int> valuation, CifEvent e)
     {
         if (e == null) throw new ArgumentNullException(nameof(e));
@@ -222,17 +292,32 @@ public sealed class CifSymbolicSupervisor
     }
 
     /// <summary>
-    /// Returns all events enabled in the controlled system at <paramref name="valuation"/>.
-    /// Returns an empty list if <paramref name="valuation"/> is not allowed by <c>N</c>.
+    /// Returns all events enabled in the controlled system at <paramref name="valuation"/>, ordered as in
+    /// <see cref="CifModel.Events"/>.
     /// </summary>
     /// <param name="valuation">
-    /// Variable values indexed by <see cref="CifVariable.Index"/> (for location variables, the 0-based location index).
+    /// Variable values indexed by <see cref="CifVariable.Index"/> (0-based index for location and enumeration
+    /// variables; <c>0</c> or <c>1</c> for boolean variables). Must not be <c>null</c>.
     /// </param>
-    /// <returns>The list of enabled events at <paramref name="valuation"/>.</returns>
+    /// <returns>
+    /// A newly allocated read-only list of enabled <see cref="CifEvent"/> instances in model declaration order, or an
+    /// empty list if <paramref name="valuation"/> is not allowed by <c>N</c> or no event is enabled.
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="valuation"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">
-    /// <paramref name="valuation"/> has the wrong length or contains a value outside a variable's domain.
+    /// <paramref name="valuation"/>.<see cref="IReadOnlyCollection{T}.Count"/> does not equal
+    /// <see cref="Model"/>.<see cref="CifModel.Variables"/>.<see cref="IReadOnlyCollection{T}.Count"/>.
     /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// Any value in <paramref name="valuation"/> lies outside its variable's inclusive <c>[Lower, Upper]</c> domain.
+    /// </exception>
+    /// <exception cref="CifEvaluationException">
+    /// Evaluating a state-event invariant, edge guard, or plant state invariant for an uncontrollable event fails at runtime.
+    /// </exception>
+    /// <remarks>
+    /// Encodes <paramref name="valuation"/> once, verifies membership in <c>N</c>, and evaluates every event in
+    /// <see cref="CifModel.Events"/> using the same check as <see cref="IsEnabled(IReadOnlyList{int}, CifEvent)"/>.
+    /// </remarks>
     public IReadOnlyList<CifEvent> EnabledEvents(IReadOnlyList<int> valuation)
     {
         var assignment = new bool[_bdd.VariableCount];
@@ -252,21 +337,40 @@ public sealed class CifSymbolicSupervisor
     }
 
     /// <summary>
-    /// Computes all successor valuations inside <c>N</c> reachable from <paramref name="valuation"/> by a single
-    /// controlled transition labeled with <paramref name="e"/>.
+    /// Computes all distinct successor valuations inside <c>N</c> reachable from <paramref name="valuation"/> by a
+    /// single controlled transition labeled with <paramref name="e"/>.
     /// </summary>
     /// <param name="valuation">
-    /// Variable values indexed by <see cref="CifVariable.Index"/> (for location variables, the 0-based location index).
+    /// Current variable values indexed by <see cref="CifVariable.Index"/> (0-based index for location and enumeration
+    /// variables; <c>0</c> or <c>1</c> for boolean variables). Must not be <c>null</c>.
     /// </param>
-    /// <param name="e">The event to execute.</param>
+    /// <param name="e">The CIF event to execute. Must not be <c>null</c>.</param>
     /// <returns>
-    /// A list of distinct successor valuations inside <c>N</c>, or an empty list if <paramref name="valuation"/> is not
-    /// allowed or <paramref name="e"/> is not enabled.
+    /// A newly allocated list of distinct successor valuations (each a fresh integer list indexed by
+    /// <see cref="CifVariable.Index"/>), or an empty list if <paramref name="valuation"/> is not allowed by <c>N</c>,
+    /// <paramref name="e"/> does not belong to <see cref="Model"/>, or <paramref name="e"/> is not enabled.
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="valuation"/> or <paramref name="e"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">
-    /// <paramref name="valuation"/> has the wrong length or contains a value outside a variable's domain.
+    /// <paramref name="valuation"/>.<see cref="IReadOnlyCollection{T}.Count"/> does not equal
+    /// <see cref="Model"/>.<see cref="CifModel.Variables"/>.<see cref="IReadOnlyCollection{T}.Count"/>.
     /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// Any value in <paramref name="valuation"/> lies outside its variable's inclusive <c>[Lower, Upper]</c> domain.
+    /// </exception>
+    /// <exception cref="CifEvaluationException">
+    /// Evaluating a state-event invariant, edge guard, or plant state invariant fails at runtime (out-of-range or
+    /// failing update right-hand sides are instead treated as range violations that disable the event).
+    /// </exception>
+    /// <remarks>
+    /// Checks <c>N</c>, the controllable guard <c>G_e</c> (when <paramref name="e"/> is controllable), plant and
+    /// requirement state-event invariants, and all participating automata's enabled edges (applying monitor self-loops
+    /// when no edge is enabled for a monitored event). Forms the Cartesian product of local nondeterministic edge
+    /// choices, filters candidate successors by plant state invariants, <c>N</c>, and <c>T(e)</c>, and deduplicates
+    /// the results. Time and space are <c>O(K * (|V| + B))</c> where <c>K</c> is the number of combined local edge
+    /// choices (<c>K = 1</c> for deterministic transitions), <c>|V|</c> is the number of variables, and
+    /// <c>B = Statistics.BddVariables</c>.
+    /// </remarks>
     public IReadOnlyList<IReadOnlyList<int>> Successors(IReadOnlyList<int> valuation, CifEvent e)
     {
         if (e == null) throw new ArgumentNullException(nameof(e));
@@ -282,16 +386,41 @@ public sealed class CifSymbolicSupervisor
     }
 
     /// <summary>
-    /// Materializes the reachable controlled system as an explicit <see cref="DeterministicFiniteAutomaton"/>
-    /// via breadth-first search.
+    /// Materializes the reachable controlled system as an explicit <see cref="DeterministicFiniteAutomaton"/> named
+    /// <c>"CifSup"</c> via breadth-first search from the unique allowed initial state.
     /// </summary>
-    /// <param name="maxStates">Maximum number of reachable states permitted for explicit enumeration.</param>
-    /// <returns>An explicit <see cref="DeterministicFiniteAutomaton"/> representing the reachable controlled system.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxStates"/> is not positive.</exception>
+    /// <param name="maxStates">
+    /// Maximum number of reachable states permitted for explicit enumeration. Must be strictly positive; defaults to
+    /// <c>1_000_000</c>.
+    /// </param>
+    /// <returns>
+    /// A newly constructed <see cref="DeterministicFiniteAutomaton"/> representing the reachable controlled system,
+    /// using the cached <see cref="AbstractEvent"/> instances from <see cref="CifExplicit.ToEvent(CifEvent)"/> and
+    /// formatted valuation states marked according to the model's marking predicates.
+    /// </returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxStates"/> is less than or equal to zero.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The supervisor is empty, there are multiple allowed initial states, the controlled transition relation is
-    /// nondeterministic, or the number of reachable states exceeds <paramref name="maxStates"/>.
+    /// <see cref="IsEmpty"/> is <c>true</c>, <see cref="ReachableStates"/> exceeds <paramref name="maxStates"/>,
+    /// there are multiple allowed initial states, the controlled transition relation is nondeterministic at a reachable
+    /// state, or explicit enumeration exceeds <paramref name="maxStates"/>.
     /// </exception>
+    /// <exception cref="CifEvaluationException">
+    /// Evaluating an invariant, edge guard, or marking predicate fails at runtime during exploration.
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// First queries <see cref="ReachableStates"/> (which triggers on-demand symbolic forward reachability when
+    /// synthesized with <see cref="SymbolicSynthesisOptions.ComputeReachableStates"/> set to <c>false</c>) to verify
+    /// the <paramref name="maxStates"/> bound, then extracts the unique initial valuation from <c>X0 AND N</c> and
+    /// performs explicit breadth-first search over all events in <see cref="CifModel.Events"/>.
+    /// </para>
+    /// <para>
+    /// Excluding any deferred symbolic reachability step, explicit BFS runs in <c>O(|Q| * |Sigma| * (|V| + B))</c>
+    /// time (for deterministic transitions) and <c>O(|Q| * |V| + |delta|)</c> space, where <c>|Q| &lt;= maxStates</c>
+    /// is the number of reachable states, <c>|Sigma|</c> is the number of events, <c>|V|</c> is the number of
+    /// variables, <c>B = Statistics.BddVariables</c>, and <c>|delta|</c> is the number of transitions.
+    /// </para>
+    /// </remarks>
     public DeterministicFiniteAutomaton ToDeterministicFiniteAutomaton(int maxStates = 1_000_000)
     {
         if (maxStates <= 0)
