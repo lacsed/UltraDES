@@ -1,0 +1,31 @@
+using UltraDES;
+using DFA = UltraDES.DeterministicFiniteAutomaton;
+var outDir = args[0]; Directory.CreateDirectory(outDir);
+var s0 = new State("idle", Marking.Marked); var s1 = new State("busy"); var s2 = new State("down");
+var a = new Event("a", Controllability.Controllable); var b = new Event("b", Controllability.Uncontrollable); var c = new Event("c", Controllability.Controllable);
+var g1 = new DFA(new[] { new Transition(s0, a, s1), new Transition(s1, b, s0), new Transition(s1, c, s2), new Transition(s2, a, s0) }, s0, "G1");
+g1.SerializeAutomaton(Path.Combine(outDir, "g1.bin"));
+var t0 = new State("x", Marking.Marked); var t1 = new State("y");
+var g2 = new DFA(new[] { new Transition(t0, a, t1), new Transition(t1, c, t0) }, t0, "G2");
+g2.SerializeAutomaton(Path.Combine(outDir, "g2.bin"));
+var par = DFA.ParallelComposition(new[] { g1, g2 });
+par.SerializeAutomaton(Path.Combine(outDir, "par.bin"));
+var lazyPar = g1.ParallelCompositionWith(g2);
+lazyPar.SerializeAutomaton(Path.Combine(outDir, "par_with.bin"));
+var sup = DFA.MonolithicSupervisor(new[] { g1, g2 }, new[] { new DFA(new[] { new Transition(new State("r0", Marking.Marked), a, new State("r1")), new Transition(new State("r1", Marking.Marked), c, new State("r0", Marking.Marked)) }, new State("r0", Marking.Marked), "E") }, false);
+sup.SerializeAutomaton(Path.Combine(outDir, "sup.bin"));
+var ep = new DFA(new[] { new Transition(s0, Epsilon.EpsilonEvent, s1), new Transition(s1, a, s0) }, s0, "WithEps");
+ep.SerializeAutomaton(Path.Combine(outDir, "eps.bin"));
+var big = new DFA(Enumerable.Range(0, 40).Select(i => new Transition(new State("q"+i, i%5==0?Marking.Marked:Marking.Unmarked), i%2==0?a:b, new State("q"+((i+1)%40), (i+1)%5==0?Marking.Marked:Marking.Unmarked))), new State("q0", Marking.Marked), "ring");
+big.SerializeAutomaton(Path.Combine(outDir, "ring.bin"));
+foreach (var n in new[]{20,40,70}) {
+  var evs = Enumerable.Range(0,n).Select(i=>new Event("e"+i, i%3==0?Controllability.Uncontrollable:Controllability.Controllable)).ToArray();
+  var st = Enumerable.Range(0,6).Select(i=>new State("s"+i, i%2==0?Marking.Marked:Marking.Unmarked)).ToArray();
+  var trs = new List<Transition>(); for (int i=0;i<n;i++) trs.Add(new Transition(st[i%6], evs[i], st[(i*7+1)%6]));
+  var d = new DFA(trs, st[0], "ev"+n); d.SerializeAutomaton(Path.Combine(outDir, $"ev{n}.bin"));
+}
+var cpl = new DFA(new[]{ new Transition(new State("p",Marking.Marked), a, new State("q")), new Transition(new State("q"), b, new State("p",Marking.Marked)) }, new State("p",Marking.Marked), "comp");
+var cpar = DFA.ParallelComposition(new[]{ cpl, g1 }); var cc = cpar.Trim; cc.SerializeAutomaton(Path.Combine(outDir, "trim.bin"));
+// a one-state DFA with no transitions
+var one = new DFA(new Transition[0], s0, "single"); try { one.SerializeAutomaton(Path.Combine(outDir, "single.bin")); } catch (Exception e) { Console.WriteLine("single failed: " + e.Message); }
+foreach (var f in Directory.GetFiles(outDir)) Console.WriteLine(Path.GetFileName(f) + " " + new FileInfo(f).Length);

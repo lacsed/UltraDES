@@ -7,7 +7,8 @@
 | ADS | `FromAdsFile`, `FromAdsString` | `ToAdsFile` | Import/export ADS automata |
 | FSM | `FromFsmFile`, `FromFsmString` | `ToFsmFile`, `ToFsm` | Exchange textual finite-state machines |
 | WMod | `FromWmodFile`, `FromWmodString` | `ToWmodFile`, `ToWmodString` | Exchange plants and specifications with Supremica-style modules |
-| XML | `FromXMLFile`, `FromXMLString`, `DeserializeAutomaton` | `ToXMLFile`, `ToXML`, `SerializeAutomaton` | Persist one automaton in XML |
+| XML | `FromXMLFile`, `FromXMLString` | `ToXMLFile`, `ToXML` | Persist one automaton in XML |
+| Binary (ULDS) | `DeserializeAutomaton` | `SerializeAutomaton` | Compact binary persistence of one automaton (default binary format; also reads legacy files) |
 | JSON | `FromJsonFile`, `FromJsonString` | `ToJsonFile`, `ToJsonString` | Persist a collection of automata |
 | FM | — | `ToFmFile` | Export the FM representation (`ToFM` is a legacy alias) |
 
@@ -53,3 +54,25 @@ supervisor.ShowFormattedAutomaton(states, name: "Highlighted supervisor");
 ```
 
 Formatting overloads accept `(Transition, SVGColors, GraphVizStyle)` to style individual transitions, or `(AbstractEvent, SVGColors)` to style every transition triggered by an event. `SVGColors` supplies named colors and `GraphVizStyle` selects line styles.
+
+## Binary serialization and legacy files
+
+`SerializeAutomaton` writes the UltraDES binary format (`ULDS`, version 1), a compact and safe format that does not use `BinaryFormatter`.
+
+`DeserializeAutomaton` detects the format of the file:
+
+- `ULDS` files are read directly.
+- Files written by older versions of UltraDES, which used `BinaryFormatter`, are read transparently. They are parsed with the safe MS-NRBF reader (`System.Formats.Nrbf`) and the automaton is rebuilt only from an allow-list of UltraDES and BCL types, so no `BinaryFormatter` and no compatibility switch is needed on .NET 8 or .NET 9. Malformed files, or files that mention any other type, throw `InvalidDataException`.
+
+Re-save a legacy file with `SerializeAutomaton` to migrate it:
+
+```csharp
+var dfa = DFA.DeserializeAutomaton("old-model.bin"); // legacy BinaryFormatter file
+dfa.SerializeAutomaton("model.ulds");                // ULDS v1
+```
+
+`SerializeAutomatonLegacy` and `DeserializeAutomatonLegacy` keep the exact behavior of the old methods (they use `BinaryFormatter`). They are `[Obsolete]` and will be removed in a future version; use `SerializeAutomaton` and `DeserializeAutomaton` instead. Requirements:
+
+- .NET 8: set `<EnableUnsafeBinaryFormatterSerialization>true</EnableUnsafeBinaryFormatterSerialization>` in the application project, otherwise `NotSupportedException` is thrown.
+- .NET 9 and later: the runtime no longer contains `BinaryFormatter`; reference the `System.Runtime.Serialization.Formatters` package and set the same property.
+- Never call `DeserializeAutomatonLegacy` on untrusted files.

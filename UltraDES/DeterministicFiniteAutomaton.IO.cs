@@ -3,6 +3,8 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Formatters.Binary;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
@@ -75,22 +77,29 @@ partial class DeterministicFiniteAutomaton
     private static readonly UTF8Encoding BinaryUtf8Encoding = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     /// <summary>
-    /// Deserializes an automaton from a binary file written in the UltraDES binary format (<c>ULDS</c> v1).
+    /// Deserializes an automaton from a binary file. The format is detected automatically: files written by
+    /// <see cref="SerializeAutomaton(string)"/> use the UltraDES binary format (<c>ULDS</c> v1), and files written by
+    /// older versions of UltraDES with <c>BinaryFormatter</c> are read transparently.
     /// </summary>
     /// <remarks>
-    /// Files produced by older versions of UltraDES using <c>BinaryFormatter</c> are no longer supported
-    /// because <c>BinaryFormatter</c> is insecure and was removed in .NET 9. If a legacy <c>BinaryFormatter</c>
-    /// stream is detected, a <see cref="NotSupportedException"/> is thrown with migration guidance.
+    /// <para>
+    /// Legacy files are never deserialized with <c>BinaryFormatter</c>, which is insecure and unavailable by default
+    /// in .NET 8 and removed from .NET 9: the stream is parsed with the safe MS-NRBF reader
+    /// (<c>System.Formats.Nrbf.NrbfDecoder</c>) and the automaton is rebuilt only from an allow-list of types, so
+    /// reading works on every supported runtime without any compatibility switch. See [MS-NRBF]: .NET Remoting:
+    /// Binary Format Data Structure (Microsoft Open Specifications) and the .NET "BinaryFormatter migration guide".
+    /// </para>
+    /// <para>Time and memory are linear in the file size.</para>
     /// </remarks>
     /// <param name="filepath">The path of the file to deserialize.</param>
     /// <returns>A new instance of <see cref="DeterministicFiniteAutomaton"/> loaded from the file.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="filepath"/> is <c>null</c>.</exception>
-    /// <exception cref="NotSupportedException">
-    /// Thrown when the file is a legacy <c>BinaryFormatter</c> stream or uses an unsupported <c>ULDS</c> format version.
-    /// </exception>
+    /// <exception cref="NotSupportedException">Thrown when the file uses an unsupported <c>ULDS</c> format version.</exception>
     /// <exception cref="InvalidDataException">
-    /// Thrown when the file does not contain a valid <c>ULDS</c> header or is truncated or corrupted.
+    /// Thrown when the file does not contain a valid <c>ULDS</c> or legacy payload, is truncated or corrupted, or a
+    /// legacy payload refers to a type that is not allowed.
     /// </exception>
+    /// <exception cref="FileNotFoundException">Thrown when the file does not exist.</exception>
     public static DFA DeserializeAutomaton(string filepath)
     {
         if (filepath is null)
@@ -132,11 +141,8 @@ partial class DeterministicFiniteAutomaton
 
         if (LooksLikeBinaryFormatterStream(header, bytesRead))
         {
-            throw new NotSupportedException(
-                "This file appears to have been written by an older version of UltraDES using BinaryFormatter. " +
-                "BinaryFormatter format is no longer supported because it is insecure and was removed in .NET 9. " +
-                "Re-export the automaton from a previous version of UltraDES via XML, JSON, ADS, or FSM, " +
-                "or rewrite it using the current SerializeAutomaton method.");
+            stream.Seek(0, SeekOrigin.Begin);
+            return LegacyBinaryReader.ReadAutomaton(stream);
         }
 
         if (bytesRead < BinaryMagic.Length)
@@ -147,6 +153,88 @@ partial class DeterministicFiniteAutomaton
 
         throw new InvalidDataException(
             "Invalid automaton binary file: unrecognized format header (expected 'ULDS').");
+    }
+
+    /// <summary>
+    /// Serializes the automaton into a binary file using <c>BinaryFormatter</c>, exactly as versions of UltraDES
+    /// before the <c>ULDS</c> format did with <c>SerializeAutomaton</c>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <c>BinaryFormatter</c> is insecure and obsolete. On .NET 8 it is disabled unless the application sets
+    /// <c>EnableUnsafeBinaryFormatterSerialization</c> to <c>true</c>; on .NET 9 and later the runtime implementation
+    /// was removed, so this method throws <see cref="NotSupportedException"/> unless the application references the
+    /// <c>System.Runtime.Serialization.Formatters</c> compatibility package and enables the same switch.
+    /// Use <see cref="SerializeAutomaton(string)"/>; its files can be read back with
+    /// <see cref="DeserializeAutomaton(string)"/> on every runtime.
+    /// </para>
+    /// <para>Time and memory are linear in the size of the object graph of the automaton.</para>
+    /// </remarks>
+    /// <param name="filepath">The file path where the automaton will be saved.</param>
+    /// <exception cref="NotSupportedException"><c>BinaryFormatter</c> is disabled or not available on the current runtime.</exception>
+    [Obsolete("BinaryFormatter is insecure and unsupported on .NET 9 and later; SerializeAutomatonLegacy will be removed in a future version; use SerializeAutomaton instead.")]
+    public void SerializeAutomatonLegacy(string filepath)
+    {
+        if (filepath is null)
+            throw new ArgumentNullException(nameof(filepath));
+
+        IFormatter formatter = new BinaryFormatter();
+        using Stream stream = new FileStream(filepath, FileMode.Create, FileAccess.Write, FileShare.None);
+        formatter.Serialize(stream, this);
+    }
+
+    /// <summary>
+    /// Deserializes an automaton from a binary file with <c>BinaryFormatter</c>, exactly as versions of UltraDES
+    /// before the <c>ULDS</c> format did with <c>DeserializeAutomaton</c>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <c>BinaryFormatter</c> must never be used on untrusted data. On .NET 8 it is disabled unless the application
+    /// sets <c>EnableUnsafeBinaryFormatterSerialization</c> to <c>true</c>, and on .NET 9 and later it is only
+    /// available through the <c>System.Runtime.Serialization.Formatters</c> compatibility package.
+    /// <see cref="DeserializeAutomaton(string)"/> reads the same legacy files without <c>BinaryFormatter</c>, on
+    /// every runtime, and also reads <c>ULDS</c> files.
+    /// </para>
+    /// <para>Time and memory are linear in the file size.</para>
+    /// </remarks>
+    /// <param name="filepath">The path of the file to deserialize.</param>
+    /// <returns>A new instance of <see cref="DeterministicFiniteAutomaton"/> loaded from the file.</returns>
+    /// <exception cref="NotSupportedException"><c>BinaryFormatter</c> is disabled or not available on the current runtime.</exception>
+    /// <exception cref="System.Runtime.Serialization.SerializationException">The file is not a valid <c>BinaryFormatter</c> stream.</exception>
+    [Obsolete("BinaryFormatter is insecure and unsupported on .NET 9 and later; DeserializeAutomatonLegacy will be removed in a future version; use DeserializeAutomaton instead (it also reads legacy files).")]
+    public static DFA DeserializeAutomatonLegacy(string filepath)
+    {
+        if (filepath is null)
+            throw new ArgumentNullException(nameof(filepath));
+
+        IFormatter formatter = new BinaryFormatter();
+        using Stream stream = new FileStream(filepath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return (DFA)formatter.Deserialize(stream);
+    }
+
+    /// <summary>
+    /// Checks the invariants of an automaton restored from a legacy payload, so that a corrupt file fails here
+    /// instead of later in an unrelated operation.
+    /// </summary>
+    /// <exception cref="InvalidDataException">An internal structure is missing or inconsistent.</exception>
+    internal void ValidateRestoredStructure()
+    {
+        if (_statesList == null || _adjacencyList == null || _eventsList == null || _eventsUnion == null ||
+            _statesList.Count == 0 || _statesList.Count != _adjacencyList.Count || _statesList.Count != _eventsList.Count ||
+            _numberOfPlants < 1 || _numberOfPlants > _statesList.Count)
+            throw new InvalidDataException("Invalid automaton binary file: inconsistent automaton structure.");
+
+        for (var k = 0; k < _statesList.Count; k++)
+        {
+            var states = _statesList[k];
+            if (states == null || Array.IndexOf(states, null) >= 0 || _adjacencyList[k] == null ||
+                _adjacencyList[k].Length != states.Length || _eventsList[k] == null ||
+                _eventsList[k].Length != _eventsUnion.Length)
+                throw new InvalidDataException("Invalid automaton binary file: inconsistent automaton structure.");
+        }
+
+        if (Array.IndexOf(_eventsUnion, null) >= 0)
+            throw new InvalidDataException("Invalid automaton binary file: missing event.");
     }
 
     private static int ReadUpTo(Stream stream, byte[] buffer, int offset, int count)

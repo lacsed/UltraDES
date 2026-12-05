@@ -321,7 +321,7 @@ public class BinarySerializationTests
     }
 
     [Fact]
-    public void Deserialize_LegacyBinaryFormatterStream_ThrowsClearNotSupportedException()
+    public void Deserialize_TruncatedLegacyBinaryFormatterStream_ThrowsInvalidDataException()
     {
         // Standard 17-byte MS-NRBF SerializedStreamHeader:
         // RecordType=0x00, TopId=1, HeaderId=-1, MajorVersion=1, MinorVersion=0
@@ -339,9 +339,8 @@ public class BinarySerializationTests
         {
             File.WriteAllBytes(tmp.Path, fullNrbfHeader);
 
-            var ex = Assert.Throws<NotSupportedException>(() => DFA.DeserializeAutomaton(tmp.Path));
-            Assert.Contains("BinaryFormatter", ex.Message, StringComparison.OrdinalIgnoreCase);
-            Assert.Contains("no longer supported", ex.Message, StringComparison.OrdinalIgnoreCase);
+            var ex = Assert.Throws<InvalidDataException>(() => DFA.DeserializeAutomaton(tmp.Path));
+            Assert.Contains("legacy", ex.Message, StringComparison.OrdinalIgnoreCase);
         }
 
         // Minimal header fixture starting with 0x00 SerializedStreamHeader + root id 1.
@@ -350,9 +349,8 @@ public class BinarySerializationTests
         {
             File.WriteAllBytes(tmp.Path, minimalNrbfHeader);
 
-            var ex = Assert.Throws<NotSupportedException>(() => DFA.DeserializeAutomaton(tmp.Path));
-            Assert.Contains("BinaryFormatter", ex.Message, StringComparison.OrdinalIgnoreCase);
-            Assert.Contains("no longer supported", ex.Message, StringComparison.OrdinalIgnoreCase);
+            var ex = Assert.Throws<InvalidDataException>(() => DFA.DeserializeAutomaton(tmp.Path));
+            Assert.Contains("legacy", ex.Message, StringComparison.OrdinalIgnoreCase);
         }
     }
 
