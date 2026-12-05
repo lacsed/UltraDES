@@ -15,9 +15,9 @@ namespace UltraDES;
 using DFA = DeterministicFiniteAutomaton;
 
 /// <summary>
-/// Partial implementation of the <see cref="DeterministicFiniteAutomaton"/> class that handles
-/// serialization, deserialization, and conversion of automata to/from various formats (XML, ADS, FSM, Wmod, and JSON).
-/// This class cannot be inherited.
+/// Partial implementation of <see cref="DeterministicFiniteAutomaton"/> providing file and string serialization,
+/// deserialization, and format conversion across UltraDES binary (<c>ULDS</c> v1 and legacy <c>BinaryFormatter</c>),
+/// UltraDES XML, TCT/CTCT ADS, FSM, FM, Waters Wmod, and JSON formats.
 /// </summary>
 partial class DeterministicFiniteAutomaton
 {
@@ -27,8 +27,27 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Gets an XML string representation of the automaton.
+    /// Gets an indented XML string representation of this automaton in the UltraDES XML schema.
     /// </summary>
+    /// <value>
+    /// A newly generated XML document string (UTF-16 declaration, tab-indented, CRLF line endings) with root element
+    /// <c>&lt;Automaton&gt;</c> containing <c>&lt;States&gt;</c>, <c>&lt;InitialState&gt;</c>,
+    /// <c>&lt;Events&gt;</c>, and <c>&lt;Transitions&gt;</c> sections.
+    /// </value>
+    /// <remarks>
+    /// <para>
+    /// Not cached; regenerated on every access without mutating this automaton. States in <see cref="States"/> and
+    /// events in <see cref="Events"/> are assigned sequential zero-based integer <c>Id</c> attributes, and
+    /// <c>&lt;InitialState Id="0" /&gt;</c> is always emitted (assuming the initial state is yielded first by
+    /// <see cref="States"/>; for an empty automaton, <c>&lt;InitialState Id="0" /&gt;</c> is still emitted even though
+    /// <c>&lt;States&gt;</c> is empty).
+    /// </para>
+    /// <para>
+    /// Worst-case time complexity is O(|Q| * |Sigma| * n * log |Sigma|) across n components (dominated by enumerating
+    /// <see cref="Transitions"/>), and space complexity is O(|Q| + |Sigma| + |delta|) for the index dictionaries and
+    /// output string.
+    /// </para>
+    /// </remarks>
     public string ToXML
     {
         get
@@ -77,29 +96,56 @@ partial class DeterministicFiniteAutomaton
     private static readonly UTF8Encoding BinaryUtf8Encoding = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     /// <summary>
-    /// Deserializes an automaton from a binary file. The format is detected automatically: files written by
-    /// <see cref="SerializeAutomaton(string)"/> use the UltraDES binary format (<c>ULDS</c> v1), and files written by
-    /// older versions of UltraDES with <c>BinaryFormatter</c> are read transparently.
+    /// Deserializes an automaton from a binary file, automatically detecting both the UltraDES binary format
+    /// (<c>ULDS</c> v1) written by <see cref="SerializeAutomaton(string)"/> and legacy <c>BinaryFormatter</c> files
+    /// written by earlier versions of UltraDES.
     /// </summary>
+    /// <param name="filepath">The path of the binary file to read. Must not be <c>null</c>.</param>
+    /// <returns>
+    /// A new <see cref="DeterministicFiniteAutomaton"/> loaded from <paramref name="filepath"/>. For <c>ULDS</c> v1
+    /// files, returns an empty automaton when the stored state count is 0, or a single-component automaton otherwise;
+    /// for legacy files, restores the original internal (possibly multi-component) representation directly.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="filepath"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="filepath"/> is empty, whitespace-only, or contains invalid path characters.
+    /// </exception>
+    /// <exception cref="FileNotFoundException">Thrown when the file at <paramref name="filepath"/> does not exist.</exception>
+    /// <exception cref="DirectoryNotFoundException">
+    /// Thrown when a directory component of <paramref name="filepath"/> does not exist.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">
+    /// Thrown when read access is denied or <paramref name="filepath"/> refers to a directory.
+    /// </exception>
+    /// <exception cref="IOException">Thrown when an I/O error occurs while opening or reading the file.</exception>
+    /// <exception cref="NotSupportedException">
+    /// Thrown when a <c>ULDS</c> file specifies an unsupported format version (other than version <c>1</c>), or when
+    /// <paramref name="filepath"/> is in an invalid path format.
+    /// </exception>
+    /// <exception cref="InvalidDataException">
+    /// Thrown when the file is too short, has an unrecognized header, is truncated or contains invalid UTF-8 or
+    /// malformed string lengths, has negative or out-of-range counts or indices, contains unknown event/state kinds or
+    /// controllability/marking values, nests compound states deeper than 64 levels, or when a legacy payload is
+    /// malformed, references a type outside the allow-list, or fails structural validation.
+    /// </exception>
+    /// <exception cref="Exception">
+    /// Thrown when a non-empty <c>ULDS</c> v1 file defines nondeterministic transitions.
+    /// </exception>
     /// <remarks>
     /// <para>
-    /// Legacy files are never deserialized with <c>BinaryFormatter</c>, which is insecure and unavailable by default
-    /// in .NET 8 and removed from .NET 9: the stream is parsed with the safe MS-NRBF reader
-    /// (<c>System.Formats.Nrbf.NrbfDecoder</c>) and the automaton is rebuilt only from an allow-list of types, so
-    /// reading works on every supported runtime without any compatibility switch. See [MS-NRBF]: .NET Remoting:
-    /// Binary Format Data Structure (Microsoft Open Specifications) and the .NET "BinaryFormatter migration guide".
+    /// Inspects up to the first 17 bytes of the file to distinguish the 4-byte <c>ULDS</c> magic header from an
+    /// MS-NRBF <c>SerializedStreamHeader</c>. Legacy files are never passed to <c>BinaryFormatter</c> (which is
+    /// insecure, disabled by default on .NET 8, and removed in .NET 9): instead, the stream is decoded safely via
+    /// <c>System.Formats.Nrbf.NrbfDecoder</c>, reconstructed solely from an allow-list of UltraDES and BCL types, and
+    /// validated before returning.
     /// </para>
-    /// <para>Time and memory are linear in the file size.</para>
+    /// <para>
+    /// For legacy payloads, time and space complexity are linear in the file size. For <c>ULDS</c> v1 files, stream
+    /// decoding is linear in the file size, followed by constructing the single-component automaton in
+    /// O(|delta| * (|Q| + |Sigma|)) worst-case time (parallelized according to <see cref="Multicore"/>) and
+    /// O(|Q| + |Sigma| + |delta|) space (or O(|Q| * |Sigma|) when <see cref="UseDiskStorage"/> is <c>true</c>).
+    /// </para>
     /// </remarks>
-    /// <param name="filepath">The path of the file to deserialize.</param>
-    /// <returns>A new instance of <see cref="DeterministicFiniteAutomaton"/> loaded from the file.</returns>
-    /// <exception cref="ArgumentNullException">Thrown when <paramref name="filepath"/> is <c>null</c>.</exception>
-    /// <exception cref="NotSupportedException">Thrown when the file uses an unsupported <c>ULDS</c> format version.</exception>
-    /// <exception cref="InvalidDataException">
-    /// Thrown when the file does not contain a valid <c>ULDS</c> or legacy payload, is truncated or corrupted, or a
-    /// legacy payload refers to a type that is not allowed.
-    /// </exception>
-    /// <exception cref="FileNotFoundException">Thrown when the file does not exist.</exception>
     public static DFA DeserializeAutomaton(string filepath)
     {
         if (filepath is null)
@@ -156,22 +202,43 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Serializes the automaton into a binary file using <c>BinaryFormatter</c>, exactly as versions of UltraDES
-    /// before the <c>ULDS</c> format did with <c>SerializeAutomaton</c>.
+    /// Serializes this automaton into a binary file using <c>BinaryFormatter</c>, matching the legacy format produced
+    /// by UltraDES versions prior to <c>ULDS</c> v1.
     /// </summary>
+    /// <param name="filepath">
+    /// The destination file path. Must not be <c>null</c>; an existing file at this path is overwritten.
+    /// </param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="filepath"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="filepath"/> is empty, whitespace-only, or contains invalid path characters.
+    /// </exception>
+    /// <exception cref="NotSupportedException">
+    /// Thrown when <c>BinaryFormatter</c> is disabled or unavailable on the current runtime, or when
+    /// <paramref name="filepath"/> is in an invalid path format.
+    /// </exception>
+    /// <exception cref="SerializationException">
+    /// Thrown when <c>BinaryFormatter</c> fails to serialize this automaton's object graph.
+    /// </exception>
+    /// <exception cref="DirectoryNotFoundException">
+    /// Thrown when a directory component of <paramref name="filepath"/> does not exist.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">
+    /// Thrown when write access is denied or <paramref name="filepath"/> refers to a directory or read-only file.
+    /// </exception>
+    /// <exception cref="IOException">Thrown when an I/O error occurs while creating or writing the file.</exception>
     /// <remarks>
     /// <para>
-    /// <c>BinaryFormatter</c> is insecure and obsolete. On .NET 8 it is disabled unless the application sets
-    /// <c>EnableUnsafeBinaryFormatterSerialization</c> to <c>true</c>; on .NET 9 and later the runtime implementation
-    /// was removed, so this method throws <see cref="NotSupportedException"/> unless the application references the
-    /// <c>System.Runtime.Serialization.Formatters</c> compatibility package and enables the same switch.
-    /// Use <see cref="SerializeAutomaton(string)"/>; its files can be read back with
-    /// <see cref="DeserializeAutomaton(string)"/> on every runtime.
+    /// Obsolete. <c>BinaryFormatter</c> is insecure, disabled by default on .NET 8 (requiring
+    /// <c>EnableUnsafeBinaryFormatterSerialization</c>), and removed from .NET 9 and later (requiring the
+    /// <c>System.Runtime.Serialization.Formatters</c> compatibility package). Prefer
+    /// <see cref="SerializeAutomaton(string)"/>, whose <c>ULDS</c> v1 files can be read back on every runtime with
+    /// <see cref="DeserializeAutomaton(string)"/>.
     /// </para>
-    /// <para>Time and memory are linear in the size of the object graph of the automaton.</para>
+    /// <para>
+    /// Does not mutate this automaton. Time and auxiliary memory are linear in the size of the internal object graph
+    /// of this automaton.
+    /// </para>
     /// </remarks>
-    /// <param name="filepath">The file path where the automaton will be saved.</param>
-    /// <exception cref="NotSupportedException"><c>BinaryFormatter</c> is disabled or not available on the current runtime.</exception>
     [Obsolete("BinaryFormatter is insecure and unsupported on .NET 9 and later; SerializeAutomatonLegacy will be removed in a future version; use SerializeAutomaton instead.")]
     public void SerializeAutomatonLegacy(string filepath)
     {
@@ -184,23 +251,45 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Deserializes an automaton from a binary file with <c>BinaryFormatter</c>, exactly as versions of UltraDES
-    /// before the <c>ULDS</c> format did with <c>DeserializeAutomaton</c>.
+    /// Deserializes an automaton from a binary file using <c>BinaryFormatter</c>, matching the legacy behavior of
+    /// UltraDES versions prior to <c>ULDS</c> v1.
     /// </summary>
+    /// <param name="filepath">The path of the legacy binary file to read. Must not be <c>null</c>.</param>
+    /// <returns>
+    /// A new <see cref="DeterministicFiniteAutomaton"/> restored directly from the <c>BinaryFormatter</c> payload.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="filepath"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="filepath"/> is empty, whitespace-only, or contains invalid path characters.
+    /// </exception>
+    /// <exception cref="FileNotFoundException">Thrown when the file at <paramref name="filepath"/> does not exist.</exception>
+    /// <exception cref="DirectoryNotFoundException">
+    /// Thrown when a directory component of <paramref name="filepath"/> does not exist.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">
+    /// Thrown when read access is denied or <paramref name="filepath"/> refers to a directory.
+    /// </exception>
+    /// <exception cref="IOException">Thrown when an I/O error occurs while opening or reading the file.</exception>
+    /// <exception cref="NotSupportedException">
+    /// Thrown when <c>BinaryFormatter</c> is disabled or unavailable on the current runtime, or when
+    /// <paramref name="filepath"/> is in an invalid path format.
+    /// </exception>
+    /// <exception cref="SerializationException">
+    /// Thrown when the file is not a valid <c>BinaryFormatter</c> stream or deserialization fails.
+    /// </exception>
+    /// <exception cref="InvalidCastException">
+    /// Thrown when the deserialized root object is not a <see cref="DeterministicFiniteAutomaton"/>.
+    /// </exception>
     /// <remarks>
     /// <para>
-    /// <c>BinaryFormatter</c> must never be used on untrusted data. On .NET 8 it is disabled unless the application
-    /// sets <c>EnableUnsafeBinaryFormatterSerialization</c> to <c>true</c>, and on .NET 9 and later it is only
-    /// available through the <c>System.Runtime.Serialization.Formatters</c> compatibility package.
-    /// <see cref="DeserializeAutomaton(string)"/> reads the same legacy files without <c>BinaryFormatter</c>, on
-    /// every runtime, and also reads <c>ULDS</c> files.
+    /// Obsolete and unsafe on untrusted input. On .NET 8 <c>BinaryFormatter</c> is disabled unless
+    /// <c>EnableUnsafeBinaryFormatterSerialization</c> is enabled, and on .NET 9 and later it requires the
+    /// <c>System.Runtime.Serialization.Formatters</c> compatibility package. Use
+    /// <see cref="DeserializeAutomaton(string)"/> instead, which reads both legacy files and <c>ULDS</c> v1 files
+    /// safely on every runtime without invoking <c>BinaryFormatter</c>.
     /// </para>
-    /// <para>Time and memory are linear in the file size.</para>
+    /// <para>Time and memory are linear in the size of the serialized file and restored object graph.</para>
     /// </remarks>
-    /// <param name="filepath">The path of the file to deserialize.</param>
-    /// <returns>A new instance of <see cref="DeterministicFiniteAutomaton"/> loaded from the file.</returns>
-    /// <exception cref="NotSupportedException"><c>BinaryFormatter</c> is disabled or not available on the current runtime.</exception>
-    /// <exception cref="System.Runtime.Serialization.SerializationException">The file is not a valid <c>BinaryFormatter</c> stream.</exception>
     [Obsolete("BinaryFormatter is insecure and unsupported on .NET 9 and later; DeserializeAutomatonLegacy will be removed in a future version; use DeserializeAutomaton instead (it also reads legacy files).")]
     public static DFA DeserializeAutomatonLegacy(string filepath)
     {
@@ -469,11 +558,51 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Reads an automaton from an ADS file.
+    /// Loads a single-component automaton from a TCT/CTCT ADS text file.
     /// </summary>
-    /// <param name="adsStr">The file path of the ADS file.</param>
-    /// <returns>A new instance of <see cref="DeterministicFiniteAutomaton"/> loaded from the ADS file.</returns>
-    /// <exception cref="Exception">Thrown if the file is not in ADS format.</exception>
+    /// <param name="adsStr">The path of the ADS file to read. Must not be <c>null</c>.</param>
+    /// <returns>
+    /// A new single-component <see cref="DeterministicFiniteAutomaton"/> whose initial state is state <c>"0"</c>.
+    /// When the file omits a name line before <c>State size</c>, <see cref="Name"/> is set to the file name without
+    /// its extension.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="adsStr"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="adsStr"/> is empty, whitespace-only, or contains invalid path characters.
+    /// </exception>
+    /// <exception cref="FileNotFoundException">Thrown when the file at <paramref name="adsStr"/> does not exist.</exception>
+    /// <exception cref="DirectoryNotFoundException">
+    /// Thrown when a directory component of <paramref name="adsStr"/> does not exist.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">
+    /// Thrown when read access is denied or <paramref name="adsStr"/> refers to a directory.
+    /// </exception>
+    /// <exception cref="IOException">Thrown when an I/O error occurs while opening or reading the file.</exception>
+    /// <exception cref="Exception">
+    /// Thrown when the file does not conform to ADS format (missing <c>State size</c>, <c>Marker states</c>,
+    /// <c>Vocal states</c>, or <c>Transitions</c> sections; non-positive state size; out-of-range marker or
+    /// transition state indices; malformed transition lines) or defines nondeterministic transitions.
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// Strips <c>#</c> line comments and blank lines, accepts both standard TCT/CTCT layout (no name line, one marker
+    /// state per line, or <c>*</c> to mark all states) and older UltraDES ADS layout (optional name line before
+    /// <c>State size</c>, multiple marker states per line). The <c>Vocal states</c> section is skipped.
+    /// </para>
+    /// <para>
+    /// States are created as <see cref="State"/> instances named <c>"0"</c> through <c>"N-1"</c>, with <c>"0"</c> as
+    /// the initial state. Event labels are integers following the TCT convention: odd integers produce
+    /// <see cref="UltraDES.Controllability.Controllable"/> events and even integers produce
+    /// <see cref="UltraDES.Controllability.Uncontrollable"/> events. Because the resulting automaton is built via the
+    /// transition-based constructor, non-initial states with no incident transitions are omitted from the state set.
+    /// </para>
+    /// <para>
+    /// Parsing runs in O(L + |Q| + |delta|) time and space (where L is the character length of the file), and
+    /// constructing the automaton takes O(|delta| * (|Q| + |Sigma|)) worst-case time (parallelized according to
+    /// <see cref="Multicore"/>) and O(|Q| + |Sigma| + |delta|) space (or O(|Q| * |Sigma|) when
+    /// <see cref="UseDiskStorage"/> is <c>true</c>).
+    /// </para>
+    /// </remarks>
     public static DFA FromAdsFile(string adsStr)
     {
         using var reader = File.OpenText(adsStr);
@@ -481,11 +610,34 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Reads an automaton from an ADS string.
+    /// Parses a single-component automaton from a TCT/CTCT ADS-formatted string.
     /// </summary>
-    /// <param name="adsStr">A string containing ADS formatted automaton data.</param>
-    /// <returns>A new instance of <see cref="DeterministicFiniteAutomaton"/> loaded from the string.</returns>
-    /// <exception cref="Exception">Thrown if the string is not in ADS format.</exception>
+    /// <param name="adsStr">A string containing ADS-formatted automaton data. Must not be <c>null</c>.</param>
+    /// <returns>
+    /// A new single-component <see cref="DeterministicFiniteAutomaton"/> whose initial state is state <c>"0"</c>.
+    /// When <paramref name="adsStr"/> omits a name line before <c>State size</c>, <see cref="Name"/> defaults to
+    /// <c>"ADS"</c>.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="adsStr"/> is <c>null</c>.</exception>
+    /// <exception cref="Exception">
+    /// Thrown when <paramref name="adsStr"/> does not conform to ADS format (missing required sections, non-positive
+    /// state size, out-of-range marker or transition states, or malformed transitions) or defines nondeterministic
+    /// transitions.
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// Uses the same parser as <see cref="FromAdsFile(string)"/>: strips <c>#</c> comments and blank lines, ignores
+    /// the <c>Vocal states</c> section, interprets <c>*</c> as marking all states, assigns odd integer event labels as
+    /// <see cref="UltraDES.Controllability.Controllable"/> and even integer labels as
+    /// <see cref="UltraDES.Controllability.Uncontrollable"/>, and sets state <c>"0"</c> as the initial state. Non-initial
+    /// states with no incident transitions are omitted by the transition-based constructor.
+    /// </para>
+    /// <para>
+    /// Worst-case time complexity is O(L + |Q| + |delta| * (|Q| + |Sigma|)) (where L is the length of
+    /// <paramref name="adsStr"/>), and space complexity is O(L + |Q| + |Sigma| + |delta|) (or O(L + |Q| * |Sigma|)
+    /// when <see cref="UseDiskStorage"/> is <c>true</c>).
+    /// </para>
+    /// </remarks>
     public static DFA FromAdsString(string adsStr)
     {
         if (adsStr == null) throw new ArgumentNullException(nameof(adsStr));
@@ -619,11 +771,45 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Reads an automaton from a FSM file.
+    /// Loads a single-component automaton from an FSM text file.
     /// </summary>
-    /// <param name="fileName">The FSM file path.</param>
-    /// <returns>A new instance of <see cref="DeterministicFiniteAutomaton"/> loaded from the file.</returns>
-    /// <exception cref="Exception">Thrown if the file does not exist or has an invalid format.</exception>
+    /// <param name="fileName">
+    /// The path of the FSM file to read. Must not be <c>null</c> and must refer to an existing file.
+    /// </param>
+    /// <returns>
+    /// A new single-component <see cref="DeterministicFiniteAutomaton"/> loaded from <paramref name="fileName"/>.
+    /// Its <see cref="Name"/> is derived from the substring after the last <c>'/'</c> and before the first <c>'.'</c>
+    /// in <paramref name="fileName"/>.
+    /// </returns>
+    /// <exception cref="Exception">
+    /// Thrown when <paramref name="fileName"/> is <c>null</c>, the file does not exist, or the file defines
+    /// nondeterministic transitions.
+    /// </exception>
+    /// <exception cref="FormatException">
+    /// Thrown when the file violates FSM syntax (missing or invalid state count, missing or malformed state or
+    /// transition lines, duplicate state names, negative transition counts, or transitions targeting undeclared states).
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">Thrown when read access to the file is denied.</exception>
+    /// <exception cref="IOException">Thrown when an I/O error occurs while opening or reading the file.</exception>
+    /// <remarks>
+    /// <para>
+    /// Parses the file in a single pass, skipping blank lines. Expects the state count on the first non-blank line,
+    /// followed by one block per state consisting of a 3-field header (<c>name</c>, <c>marked</c> where <c>"1"</c>
+    /// means marked, and outgoing transition count) and that many 4-field transition lines (<c>event</c>,
+    /// <c>destination</c>, <c>controllability</c> where <c>"c"</c> means controllable, and an observability token
+    /// that is validated for presence and ignored). Fields are split on tabs, falling back to arbitrary whitespace.
+    /// </para>
+    /// <para>
+    /// The first declared state becomes <see cref="InitialState"/>. The controllability of each event name is fixed
+    /// by its first occurrence in the file. Non-initial states with no incident transitions are omitted by the
+    /// transition-based constructor.
+    /// </para>
+    /// <para>
+    /// Single-pass parsing takes O(L + |Q| + |delta|) time and space (where L is the file length), and constructing
+    /// the automaton takes O(|delta| * (|Q| + |Sigma|)) worst-case time and O(|Q| + |Sigma| + |delta|) space (or
+    /// O(|Q| * |Sigma|) when <see cref="UseDiskStorage"/> is <c>true</c>).
+    /// </para>
+    /// </remarks>
     public static DFA FromFsmFile(string fileName)
     {
         if (fileName == null)
@@ -638,11 +824,37 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Reads an automaton from a FSM string.
+    /// Parses a single-component automaton from an FSM-formatted string.
     /// </summary>
-    /// <param name="fsmStr">A string containing FSM formatted automaton data.</param>
-    /// <param name="name">The name to assign to the automaton.</param>
-    /// <returns>A new instance of <see cref="DeterministicFiniteAutomaton"/> loaded from the string.</returns>
+    /// <param name="fsmStr">A string containing FSM-formatted automaton data. Must not be <c>null</c>.</param>
+    /// <param name="name">The display name to assign to <see cref="Name"/>. May be <c>null</c> or empty.</param>
+    /// <returns>
+    /// A new single-component <see cref="DeterministicFiniteAutomaton"/> with the first declared state as
+    /// <see cref="InitialState"/>.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="fsmStr"/> is <c>null</c>.</exception>
+    /// <exception cref="FormatException">
+    /// Thrown when <paramref name="fsmStr"/> violates FSM syntax (missing or invalid state count, missing or
+    /// malformed state or transition lines, duplicate state names, negative transition counts, or transitions
+    /// targeting undeclared states).
+    /// </exception>
+    /// <exception cref="Exception">
+    /// Thrown when <paramref name="fsmStr"/> defines nondeterministic transitions.
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// Uses the same single-pass parser as <see cref="FromFsmFile(string)"/>: expects a state count followed by
+    /// 3-field state headers (<c>name</c>, <c>1</c>/<c>0</c> marking, transition count) and 4-field transition lines
+    /// (<c>event</c>, <c>destination</c>, <c>c</c>/<c>uc</c> controllability, and an ignored fourth field). The first
+    /// occurrence of each event determines its controllability, and non-initial states with no incident transitions
+    /// are omitted by the transition-based constructor.
+    /// </para>
+    /// <para>
+    /// Worst-case time complexity is O(L + |Q| + |delta| * (|Q| + |Sigma|)) (where L is the length of
+    /// <paramref name="fsmStr"/>), and space complexity is O(|Q| + |Sigma| + |delta|) (or O(|Q| * |Sigma|) when
+    /// <see cref="UseDiskStorage"/> is <c>true</c>).
+    /// </para>
+    /// </remarks>
     public static DFA FromFsmString(string fsmStr, string name)
     {
         if (fsmStr == null) throw new ArgumentNullException(nameof(fsmStr));
@@ -740,11 +952,60 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Reads automata from a Wmod file.
+    /// Loads plant and specification automata from a Waters/Supremica Wmod XML file.
     /// </summary>
-    /// <param name="filename">The path of the Wmod file.</param>
-    /// <param name="plants">Output list of plant automata.</param>
-    /// <param name="specs">Output list of specification automata.</param>
+    /// <param name="filename">The path of the Wmod XML file to read. Must not be <c>null</c>.</param>
+    /// <param name="plants">
+    /// When this method returns, contains a new <see cref="List{T}"/> of all <c>SimpleComponent</c> automata declared
+    /// with <c>Kind="PLANT"</c>, in document order (empty if none are present).
+    /// </param>
+    /// <param name="specs">
+    /// When this method returns, contains a new <see cref="List{T}"/> of all other <c>SimpleComponent</c> automata
+    /// (such as <c>Kind="SPEC"</c>), in document order (empty if none are present).
+    /// </param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="filename"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="filename"/> is empty or invalid, or when the Wmod document declares duplicate event
+    /// names or duplicate node names within a component.
+    /// </exception>
+    /// <exception cref="FileNotFoundException">Thrown when the file at <paramref name="filename"/> does not exist.</exception>
+    /// <exception cref="DirectoryNotFoundException">
+    /// Thrown when a directory component of <paramref name="filename"/> does not exist.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">
+    /// Thrown when read access is denied or <paramref name="filename"/> refers to a directory.
+    /// </exception>
+    /// <exception cref="IOException">Thrown when an I/O error occurs while opening or reading the file.</exception>
+    /// <exception cref="XmlException">Thrown when the file does not contain well-formed XML.</exception>
+    /// <exception cref="FormatException">
+    /// Thrown when a <c>SimpleNode</c> <c>Initial</c> attribute cannot be parsed as a boolean.
+    /// </exception>
+    /// <exception cref="KeyNotFoundException">
+    /// Thrown when a component lacks an initial node or an edge references an undeclared source node, target node, or
+    /// event name.
+    /// </exception>
+    /// <exception cref="Exception">
+    /// Thrown when required sections (<c>&lt;EventDeclList&gt;</c>, <c>&lt;ComponentList&gt;</c>,
+    /// <c>&lt;NodeList&gt;</c>, or <c>&lt;EdgeList&gt;</c>) are missing, or when a component contains nondeterministic
+    /// transitions.
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// Parses the Wmod XML stream in a single forward pass: <c>EventDecl</c> elements with
+    /// <c>Kind="PROPOSITION"</c> are skipped, <c>Kind="CONTROLLABLE"</c> maps to
+    /// <see cref="UltraDES.Controllability.Controllable"/>, and all other event kinds map to
+    /// <see cref="UltraDES.Controllability.Uncontrollable"/>. Within each <c>SimpleComponent</c>, a <c>SimpleNode</c> is
+    /// marked if its <c>&lt;EventList&gt;</c> starts with a <c>&lt;SimpleIdentifier Name=":accepting" /&gt;</c>, and
+    /// each <c>&lt;Edge&gt;</c> creates one transition per <c>&lt;SimpleIdentifier&gt;</c> label. Non-initial nodes
+    /// with no incident edges are omitted by the transition-based constructor.
+    /// </para>
+    /// <para>
+    /// Worst-case time complexity across all components is
+    /// O(|Sigma| + sum_i (|Q_i| + |delta_i| * (|Q_i| + |Sigma_i|))), and space complexity is
+    /// O(|Sigma| + sum_i (|Q_i| + |delta_i|)) (or O(|Sigma| + sum_i |Q_i| * |Sigma_i|) when
+    /// <see cref="UseDiskStorage"/> is <c>true</c>).
+    /// </para>
+    /// </remarks>
     public static void FromWmodFile(string filename, out List<DFA> plants, out List<DFA> specs)
     {
         using var reader = XmlReader.Create(filename, new XmlReaderSettings());
@@ -752,11 +1013,39 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Reads automata from a Wmod string.
+    /// Parses plant and specification automata from a Waters/Supremica Wmod XML string.
     /// </summary>
-    /// <param name="wmodStr">A string containing Wmod formatted data.</param>
-    /// <param name="plants">Output list of plant automata.</param>
-    /// <param name="specs">Output list of specification automata.</param>
+    /// <param name="wmodStr">A string containing Wmod XML data. Must not be <c>null</c>.</param>
+    /// <param name="plants">
+    /// When this method returns, contains a new <see cref="List{T}"/> of all <c>SimpleComponent</c> automata declared
+    /// with <c>Kind="PLANT"</c>, in document order (empty if none are present).
+    /// </param>
+    /// <param name="specs">
+    /// When this method returns, contains a new <see cref="List{T}"/> of all other <c>SimpleComponent</c> automata
+    /// (such as <c>Kind="SPEC"</c>), in document order (empty if none are present).
+    /// </param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="wmodStr"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when the Wmod document declares duplicate event names or duplicate node names within a component.
+    /// </exception>
+    /// <exception cref="XmlException">Thrown when <paramref name="wmodStr"/> is not well-formed XML.</exception>
+    /// <exception cref="FormatException">
+    /// Thrown when a <c>SimpleNode</c> <c>Initial</c> attribute cannot be parsed as a boolean.
+    /// </exception>
+    /// <exception cref="KeyNotFoundException">
+    /// Thrown when a component lacks an initial node or an edge references an undeclared source node, target node, or
+    /// event name.
+    /// </exception>
+    /// <exception cref="Exception">
+    /// Thrown when required sections (<c>&lt;EventDeclList&gt;</c>, <c>&lt;ComponentList&gt;</c>,
+    /// <c>&lt;NodeList&gt;</c>, or <c>&lt;EdgeList&gt;</c>) are missing, or when a component contains nondeterministic
+    /// transitions.
+    /// </exception>
+    /// <remarks>
+    /// Uses the same streaming Wmod parser and mapping rules as <see cref="FromWmodFile"/>. Worst-case time
+    /// complexity across all components is O(|Sigma| + sum_i (|Q_i| + |delta_i| * (|Q_i| + |Sigma_i|))), and space
+    /// complexity is O(|Sigma| + sum_i (|Q_i| + |delta_i|)).
+    /// </remarks>
     public static void FromWmodString(string wmodStr, out List<DFA> plants, out List<DFA> specs)
     {
         using var reader = XmlReader.Create(new StringReader(wmodStr), new XmlReaderSettings());
@@ -865,24 +1154,83 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Reads an automaton from an XML file.
+    /// Loads a single-component automaton from an UltraDES XML file.
     /// </summary>
-    /// <param name="filePath">The XML file path.</param>
+    /// <param name="filePath">The path of the XML file to read. Must not be <c>null</c>.</param>
     /// <param name="stateName">
-    /// If true, the state names will be loaded from the file; otherwise, state IDs are used.
+    /// <c>true</c> (default) to name each created <see cref="State"/> using the <c>Name</c> attribute of its
+    /// <c>&lt;State&gt;</c> element; <c>false</c> to use its <c>Id</c> attribute instead.
     /// </param>
-    /// <returns>A new instance of <see cref="DeterministicFiniteAutomaton"/> loaded from the XML file.</returns>
+    /// <returns>
+    /// A new single-component <see cref="DeterministicFiniteAutomaton"/> loaded from <paramref name="filePath"/>.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="filePath"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="filePath"/> is empty, whitespace-only, or contains invalid path characters.
+    /// </exception>
+    /// <exception cref="FileNotFoundException">Thrown when the file at <paramref name="filePath"/> does not exist.</exception>
+    /// <exception cref="DirectoryNotFoundException">
+    /// Thrown when a directory component of <paramref name="filePath"/> does not exist.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">
+    /// Thrown when read access is denied or <paramref name="filePath"/> refers to a directory.
+    /// </exception>
+    /// <exception cref="IOException">Thrown when an I/O error occurs while opening or reading the file.</exception>
+    /// <exception cref="XmlException">Thrown when the file does not contain well-formed XML.</exception>
+    /// <exception cref="FormatException">
+    /// Thrown when the XML document violates the UltraDES schema (root element is not <c>&lt;Automaton&gt;</c>;
+    /// missing required sections or attributes; duplicate state or event <c>Id</c>; missing or multiple
+    /// <c>&lt;InitialState&gt;</c> elements; or initial state or transition referencing an unknown state or event
+    /// <c>Id</c>).
+    /// </exception>
+    /// <exception cref="Exception">
+    /// Thrown when the XML transitions are nondeterministic.
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// Loads the XML document via <see cref="XDocument.Load(string)"/> and validates the root
+    /// <c>&lt;Automaton Name="..."&gt;</c> structure produced by <see cref="ToXML"/> and
+    /// <see cref="ToXMLFile(string)"/>. A state is marked if and only if <c>Marking="Marked"</c>; an event is
+    /// controllable if and only if <c>Controllability="Controllable"</c>. Non-initial states with no incident
+    /// transitions are omitted by the transition-based constructor.
+    /// </para>
+    /// <para>
+    /// Worst-case time complexity is O(|Q| + |Sigma| + |delta| * (|Q| + |Sigma|)), and space complexity is
+    /// O(|Q| + |Sigma| + |delta|) (plus the XML DOM tree, or O(|Q| * |Sigma|) when <see cref="UseDiskStorage"/> is
+    /// <c>true</c>).
+    /// </para>
+    /// </remarks>
     public static DFA FromXMLFile(string filePath, bool stateName = true) =>
         XMLtoAutomaton(stateName, XDocument.Load(filePath));
 
     /// <summary>
-    /// Reads an automaton from an XML string.
+    /// Parses a single-component automaton from an UltraDES XML string.
     /// </summary>
-    /// <param name="xmlStr">A string containing XML formatted automaton data.</param>
+    /// <param name="xmlStr">A string containing XML-formatted automaton data. Must not be <c>null</c>.</param>
     /// <param name="stateName">
-    /// If true, the state names will be loaded from the XML; otherwise, state IDs are used.
+    /// <c>true</c> (default) to name each created <see cref="State"/> using the <c>Name</c> attribute of its
+    /// <c>&lt;State&gt;</c> element; <c>false</c> to use its <c>Id</c> attribute instead.
     /// </param>
-    /// <returns>A new instance of <see cref="DeterministicFiniteAutomaton"/> loaded from the XML string.</returns>
+    /// <returns>
+    /// A new single-component <see cref="DeterministicFiniteAutomaton"/> parsed from <paramref name="xmlStr"/>.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="xmlStr"/> is <c>null</c>.</exception>
+    /// <exception cref="XmlException">Thrown when <paramref name="xmlStr"/> is not well-formed XML.</exception>
+    /// <exception cref="FormatException">
+    /// Thrown when the XML document violates the UltraDES schema (wrong root element, missing required sections or
+    /// attributes, duplicate state or event IDs, missing or multiple <c>&lt;InitialState&gt;</c> elements, or
+    /// references to unknown state or event IDs).
+    /// </exception>
+    /// <exception cref="Exception">
+    /// Thrown when the XML transitions are nondeterministic.
+    /// </exception>
+    /// <remarks>
+    /// Parses <paramref name="xmlStr"/> via <see cref="XDocument.Parse(string)"/> using the same schema and
+    /// construction rules as <see cref="FromXMLFile(string, bool)"/>. Non-initial states with no incident transitions
+    /// are omitted by the transition-based constructor. Worst-case time complexity is
+    /// O(|Q| + |Sigma| + |delta| * (|Q| + |Sigma|)), and space complexity is O(|Q| + |Sigma| + |delta|) plus the XML
+    /// DOM tree.
+    /// </remarks>
     public static DFA FromXMLString(string xmlStr, bool stateName = true) =>
         XMLtoAutomaton(stateName, XDocument.Parse(xmlStr));
 
@@ -960,16 +1308,42 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Serializes the automaton into a binary file using the UltraDES little-endian binary format (<c>ULDS</c> v1).
+    /// Serializes this automaton to a binary file in the UltraDES little-endian binary format (<c>ULDS</c> v1),
+    /// readable on all supported runtimes via <see cref="DeserializeAutomaton(string)"/>.
     /// </summary>
-    /// <remarks>
-    /// This method writes a custom little-endian binary format starting with the 4-byte ASCII magic
-    /// <c>ULDS</c> and a 16-bit version header (currently <c>1</c>), storing the automaton name, UTF-8 events
-    /// and controllability, simple and nested compound states with markings, initial state index, and transitions.
-    /// It does not use <c>BinaryFormatter</c> (which is insecure and was removed in .NET 9).
-    /// </remarks>
-    /// <param name="filepath">The file path where the automaton will be saved.</param>
+    /// <param name="filepath">
+    /// The destination file path. Must not be <c>null</c>; an existing file at this path is overwritten.
+    /// </param>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="filepath"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="filepath"/> is empty, whitespace-only, or contains invalid path characters.
+    /// </exception>
+    /// <exception cref="DirectoryNotFoundException">
+    /// Thrown when a directory component of <paramref name="filepath"/> does not exist.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">
+    /// Thrown when write access is denied or <paramref name="filepath"/> refers to a directory or read-only file.
+    /// </exception>
+    /// <exception cref="NotSupportedException">
+    /// Thrown when <paramref name="filepath"/> is in an invalid path format.
+    /// </exception>
+    /// <exception cref="IOException">Thrown when an I/O error occurs while creating or writing the file.</exception>
+    /// <remarks>
+    /// <para>
+    /// Writes a custom little-endian binary layout beginning with the 4-byte ASCII magic <c>ULDS</c> and a 16-bit
+    /// version number (<c>1</c>), followed by the UTF-8 automaton name, the deduplicated event table (standard
+    /// <see cref="Event"/> with controllability, <see cref="Epsilon"/>, and <see cref="Empty"/>), the deduplicated
+    /// state table (preserving simple <see cref="State"/> and recursively nested <see cref="AbstractCompoundState"/>
+    /// hierarchies together with markings), the initial state index (<c>-1</c> if empty), and the transition index
+    /// triples. Does not use <c>BinaryFormatter</c> and does not mutate this automaton.
+    /// </para>
+    /// <para>
+    /// Multi-component automata are serialized via their explicit enumerated <see cref="States"/>,
+    /// <see cref="Events"/>, and <see cref="Transitions"/> rather than their internal component arrays. Worst-case
+    /// time complexity is O(|Q| * |Sigma| * n * log |Sigma| + |delta| + B) across n components (where B is the total
+    /// serialized string and compound-state payload size), and space complexity is O(|Q| + |Sigma| + |delta|).
+    /// </para>
+    /// </remarks>
     public void SerializeAutomaton(string filepath)
     {
         if (filepath is null)
@@ -1063,26 +1437,90 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Converts the automaton to an ADS file and writes it to the specified file path.
+    /// Exports this automaton to a TCT/CTCT ADS text file at the specified path.
     /// </summary>
-    /// <param name="filepath">The file path to write the ADS file.</param>
-    /// <param name="odd">The starting odd number for controllable events.</param>
-    /// <param name="even">The starting even number for uncontrollable events.</param>
+    /// <param name="filepath">
+    /// The destination file path. Must not be <c>null</c>; an existing file at this path is overwritten.
+    /// </param>
+    /// <param name="odd">
+    /// The starting integer label assigned to controllable events, incremented by 2 for each distinct controllable
+    /// event. Should be an odd integer (default <c>1</c>) to satisfy the TCT/CTCT controllability convention.
+    /// </param>
+    /// <param name="even">
+    /// The starting integer label assigned to uncontrollable events, incremented by 2 for each distinct
+    /// uncontrollable event. Should be an even integer (default <c>2</c>) to satisfy the TCT/CTCT controllability
+    /// convention.
+    /// </param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="filepath"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="filepath"/> is empty, whitespace-only, or contains invalid path characters.
+    /// </exception>
+    /// <exception cref="DirectoryNotFoundException">
+    /// Thrown when a directory component of <paramref name="filepath"/> does not exist.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">
+    /// Thrown when write access is denied or <paramref name="filepath"/> refers to a directory or read-only file.
+    /// </exception>
+    /// <exception cref="IOException">Thrown when an I/O error occurs while creating or writing the file.</exception>
+    /// <remarks>
+    /// Delegates to
+    /// <see cref="ToAdsFile(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{string}, int, int)"/>. Clones and
+    /// flattens this automaton internally without mutating the receiver; this automaton must be non-empty
+    /// (<see cref="Size"/> &gt; 0). Written as UTF-8 without BOM.
+    /// </remarks>
     public void ToAdsFile(string filepath, int odd = 1, int even = 2) =>
         ToAdsFile(new[] { this }, new[] { filepath }, odd, even);
 
     /// <summary>
-    /// (Obsolete) Converts the automaton to an FM file.
-    /// Use <see cref="ToFmFile(string)"/> instead.
+    /// Obsolete alias for <see cref="ToFmFile(string)"/>. Exports this automaton in FM text format to disk.
     /// </summary>
-    /// <param name="filepath">The file path for the FM file.</param>
+    /// <param name="filepath">
+    /// The destination file path. Must not be <c>null</c>; <c>".fm"</c> is appended if not already present.
+    /// </param>
+    /// <exception cref="NullReferenceException">Thrown when <paramref name="filepath"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="filepath"/> is invalid.
+    /// </exception>
+    /// <exception cref="DirectoryNotFoundException">
+    /// Thrown when a directory component of <paramref name="filepath"/> does not exist.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">
+    /// Thrown when write access is denied or the resolved path refers to a directory or read-only file.
+    /// </exception>
+    /// <exception cref="IOException">Thrown when an I/O error occurs while creating or writing the file.</exception>
     [Obsolete("Method ToFM is obsolete and will be removed, use ToFmFile instead.")]
     public void ToFM(string filepath) => ToFmFile(filepath);
 
     /// <summary>
-    /// Converts the automaton to an FM file and writes it to disk.
+    /// Exports this automaton in Grail/FM text format and writes it to disk.
     /// </summary>
-    /// <param name="filepath">The file path to write the FM file.</param>
+    /// <param name="filepath">
+    /// The destination file path. Must not be <c>null</c>; if it does not already end with <c>".fm"</c>
+    /// (case-sensitive), <c>".fm"</c> is appended automatically. An existing file at the resolved path is overwritten.
+    /// </param>
+    /// <exception cref="NullReferenceException">Thrown when <paramref name="filepath"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when the resolved file path contains invalid path characters.
+    /// </exception>
+    /// <exception cref="DirectoryNotFoundException">
+    /// Thrown when a directory component of <paramref name="filepath"/> does not exist.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">
+    /// Thrown when write access is denied or the resolved path refers to a directory or read-only file.
+    /// </exception>
+    /// <exception cref="IOException">Thrown when an I/O error occurs while creating or writing the file.</exception>
+    /// <remarks>
+    /// <para>
+    /// Writes <c>(START) |- &lt;InitialState&gt;</c>, followed by one <c>&lt;Origin&gt; &lt;Trigger&gt; &lt;Destination&gt;</c>
+    /// line for each transition in <see cref="Transitions"/>, followed by one <c>&lt;State&gt; -| (FINAL)</c> line for
+    /// each state in <see cref="MarkedStates"/>. Does not mutate this automaton. For an empty automaton, only
+    /// <c>(START) |- </c> is written.
+    /// </para>
+    /// <para>
+    /// Worst-case time complexity is O(|Q| * |Sigma| * n * log |Sigma|) across n components (streaming directly to the
+    /// file), with O(n + |Sigma_u|) auxiliary space.
+    /// </para>
+    /// </remarks>
     public void ToFmFile(string filepath)
     {
         var G = this;
@@ -1097,12 +1535,60 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Converts the automaton to an ADS file and writes it to disk.
+    /// Exports a sequence of automata to TCT/CTCT ADS text files using a single shared integer event numbering across
+    /// all exported automata.
     /// </summary>
-    /// <param name="automata">The collection of automata to convert.</param>
-    /// <param name="filepaths">The file paths where each ADS file will be written.</param>
-    /// <param name="odd">The starting odd number for controllable events.</param>
-    /// <param name="even">The starting even number for uncontrollable events.</param>
+    /// <param name="automata">
+    /// The non-empty automata to export, matched positionally with <paramref name="filepaths"/>. Must not be
+    /// <c>null</c> and must not contain <c>null</c> or empty (<see cref="Size"/> == 0) automata.
+    /// </param>
+    /// <param name="filepaths">
+    /// The destination file paths corresponding to each automaton in <paramref name="automata"/>. Must not be
+    /// <c>null</c>, must have the same length as <paramref name="automata"/>, and must not contain <c>null</c> paths.
+    /// Existing files are overwritten.
+    /// </param>
+    /// <param name="odd">
+    /// The starting integer label assigned to controllable events across all automata, incremented by 2 per distinct
+    /// controllable event (default <c>1</c>).
+    /// </param>
+    /// <param name="even">
+    /// The starting integer label assigned to uncontrollable events across all automata, incremented by 2 per distinct
+    /// uncontrollable event (default <c>2</c>).
+    /// </param>
+    /// <exception cref="ArgumentNullException">
+    /// Thrown when <paramref name="automata"/>, <paramref name="filepaths"/>, or any file path element is <c>null</c>.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="automata"/> and <paramref name="filepaths"/> have different counts, or when any
+    /// file path is empty or contains invalid path characters.
+    /// </exception>
+    /// <exception cref="NullReferenceException">
+    /// Thrown when an element of <paramref name="automata"/> is <c>null</c>.
+    /// </exception>
+    /// <exception cref="DirectoryNotFoundException">
+    /// Thrown when a directory component of an output file path does not exist.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">
+    /// Thrown when write access is denied or a path refers to a directory or read-only file.
+    /// </exception>
+    /// <exception cref="IOException">Thrown when an I/O error occurs while creating or writing an output file.</exception>
+    /// <remarks>
+    /// <para>
+    /// Clones and flattens each input automaton into a single-component copy so the input instances are never mutated.
+    /// Distinct events across all automata receive consistent integer labels in encounter order (controllable events
+    /// from <paramref name="odd"/> in steps of 2; uncontrollable events from <paramref name="even"/> in steps of 2).
+    /// Each file is written in UTF-8 without BOM using the TCT ADS layout: header comment, automaton name,
+    /// <c>State size</c>, one-per-line <c>Marker states</c>, empty <c>Vocal states</c>, and <c>Transitions</c> triples
+    /// using zero-based state indices (with state <c>0</c> as the initial state). Original state and event names are
+    /// replaced by integers.
+    /// </para>
+    /// <para>
+    /// Worst-case time complexity is O(sum_i (|Q_i| * |Sigma_i| * n_i * log |Sigma_i| + |delta_i|)) (flattening is
+    /// parallelized per state when <see cref="Multicore"/> is <c>true</c>), and auxiliary space complexity is
+    /// O(sum_i (|Q_i| + |delta_i|) + |Sigma_total|) (or O(sum_i |Q_i| * |Sigma_i|) when <see cref="UseDiskStorage"/>
+    /// is <c>true</c>).
+    /// </para>
+    /// </remarks>
     public static void ToAdsFile(IEnumerable<DFA> automata, IEnumerable<string> filepaths, int odd = 1, int even = 2)
     {
         if (automata == null) throw new ArgumentNullException(nameof(automata));
@@ -1174,9 +1660,39 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Converts the automaton to an FSM file and writes it to disk.
+    /// Exports this automaton in FSM text format and writes it to disk.
     /// </summary>
-    /// <param name="fileName">The file name to write the FSM file.</param>
+    /// <param name="fileName">
+    /// The destination file path, or <c>null</c> to use <see cref="Name"/>. Any <c>'|'</c> character in the path is
+    /// replaced with <c>'_'</c>, and <c>".fsm"</c> is appended if not already present (case-sensitive). An existing
+    /// file at the resolved path is overwritten.
+    /// </param>
+    /// <exception cref="NullReferenceException">
+    /// Thrown when both <paramref name="fileName"/> and <see cref="Name"/> are <c>null</c>.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when the resolved file path contains invalid path characters.
+    /// </exception>
+    /// <exception cref="DirectoryNotFoundException">
+    /// Thrown when a directory component of the resolved file path does not exist.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">
+    /// Thrown when write access is denied or the resolved path refers to a directory or read-only file.
+    /// </exception>
+    /// <exception cref="IOException">Thrown when an I/O error occurs while creating or writing the file.</exception>
+    /// <remarks>
+    /// <para>
+    /// Writes <see cref="Size"/> followed by a blank line, then one block per state starting with
+    /// <see cref="InitialState"/>: a tab-separated header (<c>state</c>, <c>1</c>/<c>0</c> marking, outgoing
+    /// transition count) and one tab-separated line per transition (<c>trigger</c>, <c>destination</c>,
+    /// <c>c</c>/<c>uc</c> controllability, and <c>o</c> for observability), separated by blank lines with <c>\n</c>
+    /// line endings. For an empty automaton, only <c>0\n\n</c> is written. Does not mutate this automaton.
+    /// </para>
+    /// <para>
+    /// Worst-case time complexity is O(|Q| * |Sigma| * n * log |Sigma|) across n components, and auxiliary space
+    /// complexity is O(n + |Sigma|) because states are streamed directly to the file.
+    /// </para>
+    /// </remarks>
     public void ToFsmFile(string fileName = null)
     {
         fileName ??= Name;
@@ -1190,8 +1706,19 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Gets an FSM formatted string representation of the automaton.
+    /// Gets an FSM-formatted string representation of this automaton.
     /// </summary>
+    /// <value>
+    /// A newly built FSM string starting with <see cref="Size"/> and a blank line, followed by tab-separated state and
+    /// transition blocks using <c>\n</c> line endings with <see cref="InitialState"/> emitted first (or <c>"0\n\n"</c>
+    /// if this automaton is empty).
+    /// </value>
+    /// <remarks>
+    /// Not cached; regenerated on every access without mutating this automaton. Uses the same layout as
+    /// <see cref="ToFsmFile(string)"/>, always emitting <c>"o"</c> as the fourth (observability) transition field.
+    /// Worst-case time complexity is O(|Q| * |Sigma| * n * log |Sigma|) across n components, and space complexity is
+    /// O(|Q| + |delta|) for the resulting string.
+    /// </remarks>
     public string ToFsm
     {
         get
@@ -1248,12 +1775,59 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Converts the automaton to a Wmod file and writes it to disk.
+    /// Exports plant and specification automata into a Waters/Supremica Wmod XML file.
     /// </summary>
-    /// <param name="filename">The output file path.</param>
-    /// <param name="plants">A collection of plant automata.</param>
-    /// <param name="specifications">A collection of specification automata.</param>
-    /// <param name="moduleName">The module name to assign.</param>
+    /// <param name="filename">
+    /// The destination file path. Must not be <c>null</c>; an existing file at this path is overwritten.
+    /// </param>
+    /// <param name="plants">
+    /// The plant automata to write as <c>SimpleComponent</c> elements with <c>Kind="PLANT"</c>. Must not be
+    /// <c>null</c> and must not contain <c>null</c> elements; enumerated twice.
+    /// </param>
+    /// <param name="specifications">
+    /// The specification automata to write as <c>SimpleComponent</c> elements with <c>Kind="SPEC"</c>. Must not be
+    /// <c>null</c> and must not contain <c>null</c> elements; enumerated twice.
+    /// </param>
+    /// <param name="moduleName">
+    /// The value written to the <c>Name</c> attribute of the root <c>&lt;Module&gt;</c> element (default
+    /// <c>"UltraDES"</c>).
+    /// </param>
+    /// <exception cref="ArgumentNullException">
+    /// Thrown when <paramref name="filename"/>, <paramref name="plants"/>, or <paramref name="specifications"/> is
+    /// <c>null</c>.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="filename"/> is empty, whitespace-only, or contains invalid path characters.
+    /// </exception>
+    /// <exception cref="NullReferenceException">
+    /// Thrown when an element of <paramref name="plants"/> or <paramref name="specifications"/> is <c>null</c>.
+    /// </exception>
+    /// <exception cref="DirectoryNotFoundException">
+    /// Thrown when a directory component of <paramref name="filename"/> does not exist.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">
+    /// Thrown when write access is denied or <paramref name="filename"/> refers to a directory or read-only file.
+    /// </exception>
+    /// <exception cref="IOException">Thrown when an I/O error occurs while creating or writing the file.</exception>
+    /// <remarks>
+    /// <para>
+    /// Writes a standalone, tab-indented, CRLF-delimited UTF-8 XML document in the Waters module namespace
+    /// (<c>http://waters.sourceforge.net/xsd/module</c>), declaring <c>:accepting</c> and <c>:forbidden</c>
+    /// propositions together with the union of events across all plants and specifications, followed by each
+    /// automaton's nodes (marking initial states with <c>Initial="true"</c> and marked states with
+    /// <c>:accepting</c>) and edges. Does not mutate the input automata.
+    /// </para>
+    /// <para>
+    /// <b>Side effect:</b> Calls <see cref="GC.Collect()"/> after closing the output file. Both
+    /// <paramref name="plants"/> and <paramref name="specifications"/> are iterated twice (once to build the event
+    /// union and once to emit components).
+    /// </para>
+    /// <para>
+    /// Worst-case time complexity across M total automata is
+    /// O(M * |Sigma_total| + sum_i |Q_i| * |Sigma_i| * n_i * log |Sigma_i|), and auxiliary space complexity is
+    /// O(|Sigma_total| + max_i (n_i + |Sigma_{u,i}|)).
+    /// </para>
+    /// </remarks>
     public static void ToWmodFile(string filename, IEnumerable<DFA> plants, IEnumerable<DFA> specifications, string moduleName = "UltraDES")
     {
         var settings = new XmlWriterSettings
@@ -1270,12 +1844,37 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Converts the automata to a Wmod formatted string.
+    /// Serializes plant and specification automata into a Waters/Supremica Wmod XML string.
     /// </summary>
-    /// <param name="plants">A collection of plant automata.</param>
-    /// <param name="specifications">A collection of specification automata.</param>
-    /// <param name="moduleName">The module name to assign.</param>
-    /// <returns>A string containing the Wmod formatted data.</returns>
+    /// <param name="plants">
+    /// The plant automata to emit with <c>Kind="PLANT"</c>. Must not be <c>null</c> and must not contain <c>null</c>
+    /// elements; enumerated twice.
+    /// </param>
+    /// <param name="specifications">
+    /// The specification automata to emit with <c>Kind="SPEC"</c>. Must not be <c>null</c> and must not contain
+    /// <c>null</c> elements; enumerated twice.
+    /// </param>
+    /// <param name="moduleName">
+    /// The value written to the <c>Name</c> attribute of the root <c>&lt;Module&gt;</c> element (default
+    /// <c>"UltraDES"</c>).
+    /// </param>
+    /// <returns>
+    /// A newly constructed, tab-indented, CRLF-delimited Wmod XML string (with a UTF-16 XML declaration) representing
+    /// the module.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">
+    /// Thrown when <paramref name="plants"/> or <paramref name="specifications"/> is <c>null</c>.
+    /// </exception>
+    /// <exception cref="NullReferenceException">
+    /// Thrown when an element of <paramref name="plants"/> or <paramref name="specifications"/> is <c>null</c>.
+    /// </exception>
+    /// <remarks>
+    /// Uses the same Wmod XML structure as <see cref="ToWmodFile"/> without mutating the input automata.
+    /// <b>Side effect:</b> Invokes <see cref="GC.Collect()"/> before returning, and enumerates both
+    /// <paramref name="plants"/> and <paramref name="specifications"/> twice. Worst-case time complexity across M
+    /// total automata is O(M * |Sigma_total| + sum_i |Q_i| * |Sigma_i| * n_i * log |Sigma_i|), and space complexity is
+    /// O(|Sigma_total| + sum_i (|Q_i| + |delta_i|)) for the output string.
+    /// </remarks>
     public static string ToWmodString(IEnumerable<DFA> plants, IEnumerable<DFA> specifications, string moduleName = "UltraDES")
     {
         var settings = new XmlWriterSettings
@@ -1393,9 +1992,34 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Writes the XML representation of the automaton to the specified file.
+    /// Writes this automaton to an XML file in the UltraDES XML schema.
     /// </summary>
-    /// <param name="filepath">The file path where the XML file will be saved.</param>
+    /// <param name="filepath">
+    /// The destination file path. Must not be <c>null</c>; an existing file at this path is overwritten.
+    /// </param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="filepath"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="filepath"/> is empty, whitespace-only, or contains invalid path characters.
+    /// </exception>
+    /// <exception cref="DirectoryNotFoundException">
+    /// Thrown when a directory component of <paramref name="filepath"/> does not exist.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">
+    /// Thrown when write access is denied or <paramref name="filepath"/> refers to a directory or read-only file.
+    /// </exception>
+    /// <exception cref="IOException">Thrown when an I/O error occurs while creating or writing the file.</exception>
+    /// <remarks>
+    /// <para>
+    /// Writes a UTF-8, tab-indented, CRLF-delimited XML document using the same schema and
+    /// <c>&lt;InitialState Id="0" /&gt;</c> convention as <see cref="ToXML"/>, readable back via
+    /// <see cref="FromXMLFile(string, bool)"/>. Does not mutate this automaton.
+    /// </para>
+    /// <para>
+    /// <b>Side effect:</b> Invokes <see cref="GC.Collect()"/> twice after closing the output file. Worst-case time
+    /// complexity is O(|Q| * |Sigma| * n * log |Sigma|) across n components, and auxiliary space complexity is
+    /// O(|Q| + |Sigma|) for the state and event ID dictionaries.
+    /// </para>
+    /// </remarks>
     public void ToXMLFile(string filepath)
     {
         var settings = new XmlWriterSettings
@@ -1468,18 +2092,65 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Writes the automata in JSON format to a file.
+    /// Serializes one or more automata as a JSON array and writes the result to a file.
     /// </summary>
-    /// <param name="filepath">The file path where the JSON will be saved.</param>
-    /// <param name="automata">A collection of automata to write.</param>
+    /// <param name="filepath">
+    /// The destination file path. Must not be <c>null</c>; an existing file at this path is overwritten.
+    /// </param>
+    /// <param name="automata">
+    /// The automata to serialize. Must not be <c>null</c> and must not contain <c>null</c> elements; an empty array
+    /// writes <c>"[]"</c>.
+    /// </param>
+    /// <exception cref="NullReferenceException">
+    /// Thrown when <paramref name="automata"/> is <c>null</c> or contains a <c>null</c> element.
+    /// </exception>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="filepath"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="filepath"/> is empty, whitespace-only, or contains invalid path characters.
+    /// </exception>
+    /// <exception cref="DirectoryNotFoundException">
+    /// Thrown when a directory component of <paramref name="filepath"/> does not exist.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">
+    /// Thrown when write access is denied or <paramref name="filepath"/> refers to a directory or read-only file.
+    /// </exception>
+    /// <exception cref="IOException">Thrown when an I/O error occurs while creating or writing the file.</exception>
+    /// <remarks>
+    /// Delegates to <see cref="ToJsonFile(string, IEnumerable{DeterministicFiniteAutomaton})"/>.
+    /// </remarks>
     public static void ToJsonFile(string filepath, params DFA[] automata) =>
         ToJsonFile(filepath, (IEnumerable<DFA>)automata);
 
     /// <summary>
-    /// Writes the automata in JSON format to a file.
+    /// Serializes a sequence of automata as an indented JSON array and writes it to a file.
     /// </summary>
-    /// <param name="filepath">The file path where the JSON will be saved.</param>
-    /// <param name="automata">A collection of automata to write.</param>
+    /// <param name="filepath">
+    /// The destination file path. Must not be <c>null</c>; an existing file at this path is overwritten.
+    /// </param>
+    /// <param name="automata">
+    /// The automata to serialize. Must not be <c>null</c> and must not contain <c>null</c> elements; an empty sequence
+    /// writes <c>"[]"</c>.
+    /// </param>
+    /// <exception cref="NullReferenceException">
+    /// Thrown when <paramref name="automata"/> is <c>null</c> or contains a <c>null</c> element.
+    /// </exception>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="filepath"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="filepath"/> is empty, whitespace-only, or contains invalid path characters.
+    /// </exception>
+    /// <exception cref="DirectoryNotFoundException">
+    /// Thrown when a directory component of <paramref name="filepath"/> does not exist.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">
+    /// Thrown when write access is denied or <paramref name="filepath"/> refers to a directory or read-only file.
+    /// </exception>
+    /// <exception cref="IOException">Thrown when an I/O error occurs while creating or writing the file.</exception>
+    /// <remarks>
+    /// Formats the full JSON text in memory via
+    /// <see cref="ToJsonString(IEnumerable{DeterministicFiniteAutomaton})"/> and writes it as UTF-8 without BOM. Does
+    /// not mutate the input automata. Complexity matches
+    /// <see cref="ToJsonString(IEnumerable{DeterministicFiniteAutomaton})"/>.
+    /// </remarks>
     public static void ToJsonFile(string filepath, IEnumerable<DFA> automata)
     {
         var json = ToJsonString(automata);
@@ -1488,18 +2159,55 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Converts the automata to a JSON string.
+    /// Serializes one or more automata into an indented JSON array string.
     /// </summary>
-    /// <param name="automata">A collection of automata.</param>
-    /// <returns>A JSON string representing the automata.</returns>
+    /// <param name="automata">
+    /// The automata to serialize. Must not be <c>null</c> and must not contain <c>null</c> elements; an empty array
+    /// produces <c>"[]"</c>.
+    /// </param>
+    /// <returns>
+    /// A formatted JSON array string containing one JSON object per automaton, readable back via
+    /// <see cref="FromJsonString(string)"/>.
+    /// </returns>
+    /// <exception cref="NullReferenceException">
+    /// Thrown when <paramref name="automata"/> is <c>null</c> or contains a <c>null</c> element.
+    /// </exception>
+    /// <remarks>
+    /// Delegates to <see cref="ToJsonString(IEnumerable{DeterministicFiniteAutomaton})"/>.
+    /// </remarks>
     public static string ToJsonString(params DFA[] automata) =>
         ToJsonString((IEnumerable<DFA>)automata);
 
     /// <summary>
-    /// Converts the automata to a JSON string.
+    /// Serializes a sequence of automata into an indented JSON array string in the UltraDES JSON schema.
     /// </summary>
-    /// <param name="automata">A collection of automata.</param>
-    /// <returns>A JSON string representing the automata.</returns>
+    /// <param name="automata">
+    /// The automata to serialize. Must not be <c>null</c> and must not contain <c>null</c> elements; an empty sequence
+    /// produces <c>"[]"</c>.
+    /// </param>
+    /// <returns>
+    /// A formatted JSON array string containing one object per automaton with properties <c>name</c>, <c>states</c>,
+    /// <c>initial_state</c>, <c>events</c>, and <c>transitions</c> (or <c>"[]"</c> if <paramref name="automata"/> is
+    /// empty).
+    /// </returns>
+    /// <exception cref="NullReferenceException">
+    /// Thrown when <paramref name="automata"/> is <c>null</c> or contains a <c>null</c> element.
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// For each automaton, assigns sequential zero-based integer IDs to materialized <see cref="States"/> and
+    /// <see cref="Events"/>, records <c>marking</c> as <c>"marked"</c>/<c>"unmarked"</c> and <c>controllability</c> as
+    /// <c>"controllable"</c>/<c>"uncontrollable"</c>, stores <c>initial_state</c> as the state index (<c>-1</c> if the
+    /// automaton is empty), and emits each transition by looking up its origin, trigger, and destination indices. Does
+    /// not mutate the input automata.
+    /// </para>
+    /// <para>
+    /// Because each transition resolves its origin, trigger, and destination indices via linear
+    /// <see cref="Array.IndexOf{T}(T[], T)"/> scans, worst-case time complexity is
+    /// O(sum_i (|Q_i| * |Sigma_i| * n_i * log |Sigma_i| + |delta_i| * (|Q_i| + |Sigma_i|))), and space complexity is
+    /// O(sum_i (|Q_i| + |Sigma_i| + |delta_i|)) for the JSON DOM and output string.
+    /// </para>
+    /// </remarks>
     public static string ToJsonString(IEnumerable<DFA> automata)
     {
         var elements = new JArray();
@@ -1559,10 +2267,41 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Reads automata from a JSON formatted string.
+    /// Eagerly parses a sequence of single-component automata from an UltraDES JSON array string.
     /// </summary>
-    /// <param name="jsonStr">A JSON string containing automata data.</param>
-    /// <returns>An enumerable collection of automata.</returns>
+    /// <param name="jsonStr">
+    /// A JSON string whose root value is an array of automaton objects as produced by
+    /// <see cref="ToJsonString(IEnumerable{DeterministicFiniteAutomaton})"/>. Must not be <c>null</c>.
+    /// </param>
+    /// <returns>
+    /// A newly materialized <see cref="List{T}"/> (returned as <see cref="IEnumerable{T}"/>) of single-component
+    /// <see cref="DeterministicFiniteAutomaton"/> instances in array order, or an empty collection if
+    /// <paramref name="jsonStr"/> is <c>"[]"</c>. Execution is eager, not deferred.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="jsonStr"/> is <c>null</c>.</exception>
+    /// <exception cref="Newtonsoft.Json.JsonReaderException">
+    /// Thrown when <paramref name="jsonStr"/> is not valid JSON or its root token is not a JSON array.
+    /// </exception>
+    /// <exception cref="FormatException">
+    /// Thrown when any automaton object is missing a required property (<c>name</c>, <c>states</c>, <c>events</c>,
+    /// <c>initial_state</c>, <c>transitions</c>, or element fields), has a non-array collection property, has a
+    /// non-integer ID, or references an unknown state or event ID.
+    /// </exception>
+    /// <exception cref="Exception">
+    /// Thrown when any parsed automaton defines nondeterministic transitions.
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// Parses and validates the entire JSON input immediately before returning. A state is marked if and only if its
+    /// <c>marking</c> value is <c>"marked"</c>; an event is controllable if and only if its <c>controllability</c>
+    /// value is <c>"controllable"</c>. Duplicate state or event IDs within an automaton overwrite earlier entries;
+    /// non-initial states with no incident transitions are omitted by the transition-based constructor.
+    /// </para>
+    /// <para>
+    /// Worst-case time complexity is O(L + sum_i |delta_i| * (|Q_i| + |Sigma_i|)) (where L is the length of
+    /// <paramref name="jsonStr"/>), and space complexity is O(L + sum_i (|Q_i| + |Sigma_i| + |delta_i|)).
+    /// </para>
+    /// </remarks>
     public static IEnumerable<DFA> FromJsonString(string jsonStr)
     {
         // Eager: the whole text is parsed and validated here, not lazily during enumeration.
@@ -1619,10 +2358,40 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Reads automata from a JSON file.
+    /// Loads and eagerly parses a sequence of single-component automata from an UltraDES JSON file.
     /// </summary>
-    /// <param name="filepath">The JSON file path.</param>
-    /// <returns>An enumerable collection of automata loaded from the file.</returns>
+    /// <param name="filepath">The path of the JSON file to read. Must not be <c>null</c>.</param>
+    /// <returns>
+    /// A newly materialized <see cref="List{T}"/> (returned as <see cref="IEnumerable{T}"/>) of single-component
+    /// <see cref="DeterministicFiniteAutomaton"/> instances in array order, or an empty collection if the file contains
+    /// <c>"[]"</c>. Execution is eager, not deferred.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="filepath"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="filepath"/> is empty, whitespace-only, or contains invalid path characters.
+    /// </exception>
+    /// <exception cref="FileNotFoundException">Thrown when the file at <paramref name="filepath"/> does not exist.</exception>
+    /// <exception cref="DirectoryNotFoundException">
+    /// Thrown when a directory component of <paramref name="filepath"/> does not exist.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">
+    /// Thrown when read access is denied or <paramref name="filepath"/> refers to a directory.
+    /// </exception>
+    /// <exception cref="IOException">Thrown when an I/O error occurs while opening or reading the file.</exception>
+    /// <exception cref="Newtonsoft.Json.JsonReaderException">
+    /// Thrown when the file does not contain valid JSON or its root token is not a JSON array.
+    /// </exception>
+    /// <exception cref="FormatException">
+    /// Thrown when any automaton entry violates the UltraDES JSON schema or references an unknown state or event ID.
+    /// </exception>
+    /// <exception cref="Exception">
+    /// Thrown when any parsed automaton defines nondeterministic transitions.
+    /// </exception>
+    /// <remarks>
+    /// Reads the entire file into memory and delegates to <see cref="FromJsonString(string)"/>. Worst-case time
+    /// complexity is O(L + sum_i |delta_i| * (|Q_i| + |Sigma_i|)) (where L is the file length), and space complexity
+    /// is O(L + sum_i (|Q_i| + |Sigma_i| + |delta_i|)).
+    /// </remarks>
     public static IEnumerable<DFA> FromJsonFile(string filepath)
     {
         using var sr = new StreamReader(filepath);
