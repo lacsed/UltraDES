@@ -12,3 +12,4 @@
 - [Observer, diagnosability, and opacity](Observer-diagnosability-and-opacity.md)
 - [Petri nets](Petri-nets.md)
 - [Graph algorithms](Graph-algorithms.md)
+- [References](References.md)

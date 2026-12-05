@@ -13,6 +13,7 @@
 7. [Observer, diagnosability, and opacity](Observer-diagnosability-and-opacity.md)
 8. [Petri nets](Petri-nets.md)
 9. [Graph algorithms](Graph-algorithms.md)
+10. [References](References.md)
 
 ## Conventions used in this wiki
 
