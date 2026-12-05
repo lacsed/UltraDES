@@ -15,9 +15,13 @@ namespace UltraDES
 {
     
     /// <summary>
-    /// (Serializable)a kleene star.
+    /// Represents the Kleene closure (<c>a*</c>) of a regular expression, denoting zero or more repetitions of strings
+    /// from the inner expression.
     /// </summary>
-    /// <remarks>Lucas Alves, 15/01/2016.</remarks>
+    /// <remarks>
+    /// Instances are immutable expression tree nodes and can also be created via
+    /// <see cref="RegularExpression.Kleene"/>.
+    /// </remarks>
     
 
     [Serializable]
@@ -28,15 +32,27 @@ namespace UltraDES
         /// </summary>
         private readonly RegularExpression _a;
 
+        /// <summary>
+        /// Computes the natural projection of this Kleene closure by projecting its inner expression onto events not in
+        /// <paramref name="unobservableEvents"/>.
+        /// </summary>
+        /// <param name="unobservableEvents">
+        /// The set of unobservable events to erase (replace with <see cref="Symbol.Epsilon"/>). Must not be <c>null</c>.
+        /// </param>
+        /// <returns>A new <see cref="KleeneStar"/> wrapping the projected inner expression.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Thrown when <paramref name="unobservableEvents"/> is <c>null</c> and a leaf <see cref="Symbol"/> is visited.
+        /// </exception>
         public override RegularExpression Projection(HashSet<AbstractEvent> unobservableEvents) =>
             new KleeneStar(_a.Projection(unobservableEvents));
 
 
         /// <summary>
-        /// Constructor.
+        /// Initializes a new <see cref="KleeneStar"/> representing zero or more repetitions of <paramref name="a"/>.
         /// </summary>
-        /// <param name="a">The RegularExpression to process.</param>
-        /// <remarks>Lucas Alves, 15/01/2016.</remarks>
+        /// <param name="a">
+        /// The inner regular expression to close under Kleene star. Must not be <c>null</c> for subsequent operations.
+        /// </param>
 
 
         public KleeneStar(RegularExpression a)
@@ -46,9 +62,17 @@ namespace UltraDES
 
         
         /// <summary>
-        /// Gets the step simplify.
+        /// Gets the result of one algebraic simplification pass on this Kleene closure.
         /// </summary>
-        /// <value>The step simplify.</value>
+        /// <value>
+        /// <see cref="Symbol.Epsilon"/> if the inner expression is <see cref="Symbol.Empty"/> or
+        /// <see cref="Symbol.Epsilon"/>; otherwise, a new <see cref="KleeneStar"/> wrapping the inner expression's
+        /// <see cref="RegularExpression.StepSimplify"/>.
+        /// </value>
+        /// <remarks>
+        /// Implements the identities <c>∅* = ε</c> and <c>ε* = ε</c>. Nested stars such as <c>(a*)*</c> are not
+        /// collapsed by this rule.
+        /// </remarks>
         
 
         public override RegularExpression StepSimplify
@@ -63,10 +87,9 @@ namespace UltraDES
 
         
         /// <summary>
-        /// Serves as the default hash function.
+        /// Returns the hash code of the inner regular expression.
         /// </summary>
-        /// <returns>A hash code for the current object.</returns>
-        /// <remarks>Lucas Alves, 15/01/2016.</remarks>
+        /// <returns>The 32-bit signed integer hash code of the inner operand.</returns>
         
 
         public override int GetHashCode()
@@ -76,10 +99,9 @@ namespace UltraDES
 
         
         /// <summary>
-        /// Returns a string that represents the current object.
+        /// Returns the string representation of this Kleene closure in the form <c>"({a})*"</c>.
         /// </summary>
-        /// <returns>A string that represents the current object.</returns>
-        /// <remarks>Lucas Alves, 15/01/2016.</remarks>
+        /// <returns>The parenthesized inner expression followed by <c>*</c>.</returns>
         
 
         public override string ToString()
@@ -89,11 +111,14 @@ namespace UltraDES
 
         
         /// <summary>
-        /// Determines whether the specified object is equal to the current object.
+        /// Determines whether <paramref name="obj"/> is a <see cref="KleeneStar"/> with a structurally equal inner
+        /// expression.
         /// </summary>
-        /// <param name="obj">The object to compare with the current object.</param>
-        /// <returns>true if the specified object  is equal to the current object; otherwise, false.</returns>
-        /// <remarks>Lucas Alves, 15/01/2016.</remarks>
+        /// <param name="obj">The object to compare with this instance, or <c>null</c>.</param>
+        /// <returns>
+        /// <c>true</c> if <paramref name="obj"/> is a <see cref="KleeneStar"/> whose inner operand equals this
+        /// instance's operand; otherwise, <c>false</c>.
+        /// </returns>
         
 
         public override bool Equals(object obj)
@@ -102,6 +127,20 @@ namespace UltraDES
             return _a == ((KleeneStar) obj)._a;
         }
 
+        /// <summary>
+        /// Builds the epsilon-NFA fragment for this Kleene closure by adding a feedback
+        /// <see cref="Epsilon.EpsilonEvent"/> transition from the inner fragment's final state back to its initial
+        /// state.
+        /// </summary>
+        /// <value>
+        /// A tuple whose <c>initial</c> and <c>final</c> states are both the inner fragment's initial state, together
+        /// with the inner transitions plus the feedback epsilon transition.
+        /// </value>
+        /// <remarks>
+        /// Unlike textbook Thompson construction (Thompson, 1968), which allocates dedicated outer entry and exit
+        /// wrapper states, this implementation reuses the inner fragment's initial state as both the start and
+        /// accepting state of the closure.
+        /// </remarks>
         protected internal override (AbstractState initial, AbstractState final, IEnumerable<Transition> trans) AutomatonTransitions
         {
             get

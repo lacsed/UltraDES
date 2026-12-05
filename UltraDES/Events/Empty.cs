@@ -11,9 +11,13 @@ namespace UltraDES
 {
     
     /// <summary>
-    /// (Serializable)a empty.
+    /// Represents the singleton empty-language symbol (∅) used in regular expressions and formal language operations.
     /// </summary>
-    /// <remarks>Lucas Alves, 11/01/2016.</remarks>
+    /// <remarks>
+    /// Accessed via <see cref="EmptyEvent"/>. Its <see cref="AbstractEvent.Controllability"/> is set to
+    /// <see cref="Controllability.Controllable"/>. All instances of <see cref="Empty"/> (including deserialized
+    /// copies) compare equal to one another.
+    /// </remarks>
     [Serializable]
     public sealed class Empty : AbstractEvent
     {
@@ -31,18 +35,17 @@ namespace UltraDES
 
         
         /// <summary>
-        /// Gets the empty event.
+        /// Gets the singleton instance of the <see cref="Empty"/> symbol.
         /// </summary>
-        /// <value>The empty event.</value>
+        /// <value>The shared <see cref="Empty"/> instance representing the empty language (∅).</value>
         public static Empty EmptyEvent => Instance;
 
 
         /// <summary>
-        /// Determines whether the specified object is equal to the current object.
+        /// Determines whether the specified object is an instance of <see cref="Empty"/>.
         /// </summary>
-        /// <param name="obj">The object to compare with the current object.</param>
-        /// <returns>true if the specified object  is equal to the current object; otherwise, false.</returns>
-        /// <remarks>Lucas Alves, 15/01/2016.</remarks>
+        /// <param name="obj">The object to compare with this instance, or <c>null</c>.</param>
+        /// <returns><c>true</c> if <paramref name="obj"/> is an <see cref="Empty"/> instance; otherwise, <c>false</c>.</returns>
         public override bool Equals(object obj)
         {
             if (ReferenceEquals(this, obj)) return true;
@@ -53,20 +56,18 @@ namespace UltraDES
 
         
         /// <summary>
-        /// Serves as the default hash function.
+        /// Returns a constant hash code shared by all <see cref="Empty"/> instances.
         /// </summary>
-        /// <returns>A hash code for the current object.</returns>
-        /// <remarks>Lucas Alves, 15/01/2016.</remarks>
+        /// <returns>The hash code of the literal string <c>"empty"</c>.</returns>
         
 
         public override int GetHashCode() => "empty".GetHashCode();
 
 
         /// <summary>
-        /// Returns a string that represents the current object.
+        /// Returns the Unicode empty-set symbol (<c>"∅"</c>, U+2205).
         /// </summary>
-        /// <returns>A string that represents the current object.</returns>
-        /// <remarks>Lucas Alves, 11/01/2016.</remarks>
+        /// <returns>The string <c>"\u2205"</c>.</returns>
         
 
         public override string ToString() => "\u2205";

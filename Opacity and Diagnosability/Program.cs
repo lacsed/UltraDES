@@ -182,6 +182,8 @@ static void TestISOOpacity()
     var unobservableEvents = new HashSet<AbstractEvent> { t };
 
 
+    // Default X0 = { initial state of G_iso }; with the secret [q0] the result is always "not opaque".
+    // For a meaningful ISO check pass the possible initial states explicitly, e.g. (..., [q0], G_iso.States, out var estimator).
     // Time Measurement for Initial-State Opacity Verification
     var timer = Stopwatch.StartNew();
     var isISOpaque = OpacityAlgorithms.InitialStateOpacity(G_iso, unobservableEvents, [q0], out var estimator);

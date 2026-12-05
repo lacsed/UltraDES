@@ -16,15 +16,19 @@ using static System.Math;
 namespace UltraDES
 {
     /// <summary>
-    /// Class Drawing.
+    /// Internal helper implementing a force-directed layout and SVG/LaTeX figure export for
+    /// <see cref="DeterministicFiniteAutomaton"/> instances.
     /// </summary>
     internal static class Drawing
     {
         /// <summary>
-        /// Rounds the vector.
+        /// Rounds both coordinates of <paramref name="v"/> to <see cref="Constants.NUMBER_OF_DIGITS_TO_ROUND"/>
+        /// decimal places.
         /// </summary>
-        /// <param name="v">The v.</param>
-        /// <returns>Vector.</returns>
+        /// <param name="v">The vector whose coordinates are to be rounded.</param>
+        /// <returns>
+        /// A new <see cref="Vector"/> with rounded <see cref="Vector.X"/> and <see cref="Vector.Y"/> components.
+        /// </returns>
         public static Vector RoundVector(Vector v)
         {
             double x = Round(v.X, Constants.NUMBER_OF_DIGITS_TO_ROUND);
@@ -33,11 +37,18 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Rounds the specified p.
+        /// Rounds <paramref name="p"/> to the specified number of fractional digits and formats it as an
+        /// invariant-culture decimal string using <c>'.'</c> as the decimal separator.
         /// </summary>
-        /// <param name="p">The p.</param>
-        /// <param name="precision">The precision.</param>
-        /// <returns>System.String.</returns>
+        /// <param name="p">The floating-point value to round and format.</param>
+        /// <param name="precision">
+        /// The number of fractional digits (<c>0</c> to <c>15</c>), or <c>-1</c> (the default) to use
+        /// <see cref="Constants.NUMBER_OF_DIGITS_TO_ROUND"/>.
+        /// </param>
+        /// <returns>The rounded number formatted with a dot decimal separator.</returns>
+        /// <exception cref="System.ArgumentOutOfRangeException">
+        /// Thrown when <paramref name="precision"/> is negative (other than <c>-1</c>) or greater than <c>15</c>.
+        /// </exception>
         public static string round(double p, int precision = -1)
         {
             if (precision == -1) precision = Constants.NUMBER_OF_DIGITS_TO_ROUND;
@@ -74,11 +85,16 @@ namespace UltraDES
 
         //Calcula o offset (com sinal) baseado em um angulo de inclinação (em radianos) entre dois estados
         /// <summary>
-        /// Gets the offset.
+        /// Computes a signed 2D offset vector perpendicular to a transition direction based on the inclination angle
+        /// <paramref name="theta"/> between two states.
         /// </summary>
-        /// <param name="offset">The offset.</param>
-        /// <param name="theta">The theta.</param>
-        /// <returns>Vector.</returns>
+        /// <param name="offset">The offset magnitude, in drawing units.</param>
+        /// <param name="theta">The inclination angle in radians, expected in <c>[0, 2π)</c>.</param>
+        /// <returns>
+        /// A <see cref="Vector"/> whose X and Y components are each <c>-offset</c>, <c>0</c>, or <c>+offset</c>
+        /// depending on the quadrant of <paramref name="theta"/> (with a <c>0.3</c>-radian deadband around cardinal
+        /// axes).
+        /// </returns>
         public static Vector getOffset(int offset, double theta)
         {
             double xd, yd;
@@ -128,11 +144,37 @@ namespace UltraDES
 
         //gera arquivo de desenho do autômato
         /// <summary>
-        /// Draws the SVG.
+        /// Computes a force-directed layout for automaton <paramref name="G"/>, writes an SVG diagram to
+        /// <paramref name="fileName"/>, and optionally opens the resulting file.
         /// </summary>
-        /// <param name="G">The g.</param>
-        /// <param name="fileName">Name of the file.</param>
-        /// <param name="openAfterFinish">if set to <c>true</c> [open after finish].</param>
+        /// <param name="G">The deterministic finite automaton to draw. Must not be <c>null</c>.</param>
+        /// <param name="fileName">
+        /// Output file path; <c>".svg"</c> is appended automatically if not already present. Must not be <c>null</c> or
+        /// empty.
+        /// </param>
+        /// <param name="openAfterFinish">
+        /// If <c>true</c> (the default), opens the saved SVG file via <see cref="Process.Start(string)"/> after
+        /// writing completes.
+        /// </param>
+        /// <exception cref="System.ArgumentNullException">
+        /// Thrown when <paramref name="fileName"/> is <c>null</c>.
+        /// </exception>
+        /// <exception cref="System.ArgumentException">
+        /// Thrown when <paramref name="fileName"/> is empty or invalid, or when two distinct states in
+        /// <paramref name="G"/> have identical <see cref="object.ToString()"/> representations.
+        /// </exception>
+        /// <exception cref="IOException">
+        /// Thrown if creating or writing the output SVG file fails.
+        /// </exception>
+        /// <remarks>
+        /// Places states on an initial circle (keeping the initial state fixed), annotates uncontrollable event labels
+        /// with a trailing apostrophe (<c>'</c>), and runs up to <see cref="Constants.MAX_ITERATIONS"/> iterations of
+        /// a spring-embedder (Hooke attraction and Coulomb repulsion) until the largest net force falls within
+        /// <see cref="Constants.STOP_CRITERION"/>. Coordinates are then shifted into the positive quadrant with margin
+        /// <see cref="Constants.AREA_LIMIT_OFFSET"/> and written via <see cref="FigureStream"/>. Time complexity is
+        /// O(I · (|Q|² + |δ|)) and space complexity is O(|Q| + |δ|), where I is at most
+        /// <see cref="Constants.MAX_ITERATIONS"/>, |Q| is the state count, and |δ| is the transition count.
+        /// </remarks>
         public static void drawSVG(DeterministicFiniteAutomaton G, string fileName, bool openAfterFinish = true)
         {
             var statesList = prepare(G);
@@ -166,11 +208,33 @@ namespace UltraDES
 
         //gera arquivo de desenho do autômato
         /// <summary>
-        /// Draws the latex figure.
+        /// Computes a force-directed layout for automaton <paramref name="G"/>, writes a LaTeX/TikZ
+        /// <c>tikzpicture</c> diagram to <paramref name="fileName"/>, and optionally opens the resulting file.
         /// </summary>
-        /// <param name="G">The g.</param>
-        /// <param name="fileName">Name of the file.</param>
-        /// <param name="openAfterFinish">if set to <c>true</c> [open after finish].</param>
+        /// <param name="G">The deterministic finite automaton to draw. Must not be <c>null</c>.</param>
+        /// <param name="fileName">
+        /// Output file path; <c>".txt"</c> is appended automatically unless it already ends with <c>".txt"</c> or
+        /// <c>".tex"</c>. Must not be <c>null</c> or empty.
+        /// </param>
+        /// <param name="openAfterFinish">
+        /// If <c>true</c> (the default), opens the saved file via <see cref="Process.Start(string)"/> after writing
+        /// completes.
+        /// </param>
+        /// <exception cref="System.ArgumentNullException">
+        /// Thrown when <paramref name="fileName"/> is <c>null</c>.
+        /// </exception>
+        /// <exception cref="System.ArgumentException">
+        /// Thrown when <paramref name="fileName"/> is empty or invalid, or when two distinct states in
+        /// <paramref name="G"/> have identical <see cref="object.ToString()"/> representations.
+        /// </exception>
+        /// <exception cref="IOException">
+        /// Thrown if creating or writing the output file fails.
+        /// </exception>
+        /// <remarks>
+        /// Runs the same O(I · (|Q|² + |δ|)) force-directed layout as
+        /// <see cref="drawSVG(DeterministicFiniteAutomaton, string, bool)"/>, then negates Y coordinates to match
+        /// TikZ's upward Y-axis convention before emitting TikZ commands via <see cref="FigureStream"/>.
+        /// </remarks>
         public static void drawLatexFigure(DeterministicFiniteAutomaton G, string fileName, bool openAfterFinish = true)
         {
             const string fontSize = "normalsize";

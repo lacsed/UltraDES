@@ -11,29 +11,37 @@ using System;
 namespace UltraDES.PetriNets
 {
     /// <summary>
-    /// Class Transition.
-    /// Implements the <see cref="UltraDES.PetriNets.Node" />
-    /// Implements the <see cref="System.IEquatable{UltraDES.PetriNets.Transition}" />
+    /// Represents a transition in a <see cref="PetriNet"/>, which consumes tokens from its input places and deposits
+    /// tokens into its output places when fired.
     /// </summary>
-    /// <seealso cref="UltraDES.PetriNets.Node" />
-    /// <seealso cref="System.IEquatable{UltraDES.PetriNets.Transition}" />
+    /// <remarks>
+    /// Equality and hashing are value-based on <see cref="Node.ALIAS"/>. Two <see cref="Transition"/> instances with
+    /// the same alias represent the same transition in a Petri net.
+    /// </remarks>
     [Serializable]
     public class Transition: Node, IEquatable<Transition>
     {
 
 
         /// <summary>
-        /// Initializes a new instance of the <see cref="Transition"/> class.
+        /// Initializes a new <see cref="Transition"/> with the specified alias.
         /// </summary>
-        /// <param name="alias">The alias.</param>
+        /// <param name="alias">
+        /// The identifier for this transition, used for equality comparison, hashing, and display in
+        /// <see cref="ToString()"/>.
+        /// </param>
         public Transition(string alias):base(alias)
         { }
 
         /// <summary>
-        /// Determines whether the specified <see cref="System.Object" /> is equal to this instance.
+        /// Determines whether the specified object is a <see cref="Transition"/> of the exact same runtime type with
+        /// the same alias.
         /// </summary>
-        /// <param name="obj">The object to compare with the current object.</param>
-        /// <returns><c>true</c> if the specified <see cref="System.Object" /> is equal to this instance; otherwise, <c>false</c>.</returns>
+        /// <param name="obj">The object to compare with this transition, or <c>null</c>.</param>
+        /// <returns>
+        /// <c>true</c> if <paramref name="obj"/> is non-null, has the same runtime type as this instance, and has an
+        /// equal alias; otherwise, <c>false</c>.
+        /// </returns>
         public override bool Equals(object obj)
         {
             if (ReferenceEquals(null, obj)) return false;
@@ -43,10 +51,13 @@ namespace UltraDES.PetriNets
         }
 
         /// <summary>
-        /// Indicates whether the current object is equal to another object of the same type.
+        /// Determines whether this transition has the same alias as <paramref name="other"/>.
         /// </summary>
-        /// <param name="other">An object to compare with this object.</param>
-        /// <returns>true if the current object is equal to the <paramref name="other">other</paramref> parameter; otherwise, false.</returns>
+        /// <param name="other">The other <see cref="Transition"/> to compare with, or <c>null</c>.</param>
+        /// <returns>
+        /// <c>true</c> if <paramref name="other"/> is non-null and has the same alias as this transition; otherwise,
+        /// <c>false</c>.
+        /// </returns>
         public bool Equals(Transition other)
         {
             if (ReferenceEquals(null, other)) return false;
@@ -55,33 +66,41 @@ namespace UltraDES.PetriNets
         }
 
         /// <summary>
-        /// Implements the == operator.
+        /// Determines whether two <see cref="Transition"/> instances have equal aliases.
         /// </summary>
-        /// <param name="t1">The t1.</param>
-        /// <param name="t2">The t2.</param>
-        /// <returns>The result of the operator.</returns>
+        /// <param name="t1">The first transition to compare, or <c>null</c>.</param>
+        /// <param name="t2">The second transition to compare, or <c>null</c>.</param>
+        /// <returns>
+        /// <c>true</c> if both references are <c>null</c>, refer to the same instance, or have equal aliases;
+        /// otherwise, <c>false</c>.
+        /// </returns>
         public static bool operator ==(Transition t1, Transition t2) => ReferenceEquals(t1, t2) || (!ReferenceEquals(t1, null) && t1.Equals(t2));
         /// <summary>
-        /// Implements the != operator.
+        /// Determines whether two <see cref="Transition"/> instances are not equal.
         /// </summary>
-        /// <param name="t1">The t1.</param>
-        /// <param name="t2">The t2.</param>
-        /// <returns>The result of the operator.</returns>
+        /// <param name="t1">The first transition to compare, or <c>null</c>.</param>
+        /// <param name="t2">The second transition to compare, or <c>null</c>.</param>
+        /// <returns>
+        /// <c>true</c> if <paramref name="t1"/> and <paramref name="t2"/> do not compare equal; otherwise,
+        /// <c>false</c>.
+        /// </returns>
         public static bool operator !=(Transition t1, Transition t2) => !(t1 == t2);
 
         /// <summary>
-        /// Returns a hash code for this instance.
+        /// Returns a hash code derived from this transition's alias.
         /// </summary>
-        /// <returns>A hash code for this instance, suitable for use in hashing algorithms and data structures like a hash table.</returns>
+        /// <returns>
+        /// The hash code of <see cref="Node.ALIAS"/>, or <c>0</c> if the alias is <c>null</c>.
+        /// </returns>
         public override int GetHashCode()
         {
             return (ALIAS != null ? ALIAS.GetHashCode() : 0);
         }
 
         /// <summary>
-        /// Returns a <see cref="System.String" /> that represents this instance.
+        /// Returns the alias of this transition.
         /// </summary>
-        /// <returns>A <see cref="System.String" /> that represents this instance.</returns>
+        /// <returns>The string alias supplied at construction.</returns>
         public override string ToString() => ALIAS;
 
     }

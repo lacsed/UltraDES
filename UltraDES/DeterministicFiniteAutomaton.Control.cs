@@ -8,9 +8,9 @@ namespace UltraDES;
 using DFA = DeterministicFiniteAutomaton;
 
 /// <summary>
-/// Represents a deterministic finite automaton (DFA) for supervisory control.
-/// This partial class implements methods for computing controllability, supervisor synthesis,
-/// state reduction, and various supervisory operations.
+/// Partial implementation of <see cref="DeterministicFiniteAutomaton"/> providing Ramadge-Wonham supervisory
+/// control operations: controllability and disabled-event analysis, conflict checking, monolithic and local
+/// modular supervisor synthesis, and experimental supervisor reduction and localization.
 /// </summary>
 partial class DeterministicFiniteAutomaton
 {
@@ -22,8 +22,16 @@ partial class DeterministicFiniteAutomaton
     /// <param name="numSup">The number of components in the supervisor.</param>
     /// <param name="stateArrPlant">The current state array of the plant.</param>
     /// <param name="stateArrSup">The current state array of the supervisor.</param>
-    /// <param name="evPlant">The index of the event in the plant's event list (-1 indicates no change).</param>
-    /// <param name="evSup">The index of the event in the supervisor's event list (-1 indicates no change).</param>
+    /// <param name="evPlant">
+    /// The index of the event in the plant's event list. <c>-1</c> means the event is not in the plant's alphabet;
+    /// a plant never generates an event outside its alphabet, so in that case the plant has no move
+    /// (<c>hasNextPlant</c> is <c>false</c>).
+    /// </param>
+    /// <param name="evSup">
+    /// The index of the event in the supervisor's event list. <c>-1</c> means the event is not in the supervisor's
+    /// alphabet; such an event is free for the supervisor (it does not constrain it), so the supervisor stays in its
+    /// current state and <c>hasNextSup</c> is <c>true</c>.
+    /// </param>
     /// <returns>
     /// A tuple containing:
     /// <list type="bullet">
@@ -40,6 +48,8 @@ partial class DeterministicFiniteAutomaton
         bool hasNextPlant = true, hasNextSup = true;
         if (evPlant == -1)
         {
+            // The event is outside the plant's alphabet: the plant can never generate it.
+            hasNextPlant = false;
             for (var p = 0; p < numPlant; ++p)
                 stateArrPlantNext[p] = stateArrPlant[p];
         }
@@ -88,50 +98,143 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Computes the controllability of the given plant DFAs by synthesizing a supervisor.
+    /// Determines whether this automaton (acting as a supervisor or specification) is controllable with respect to
+    /// the parallel composition of <paramref name="plants"/>.
     /// </summary>
-    /// <param name="plants">An array of plant DFAs.</param>
-    /// <returns>The controllability result.</returns>
+    /// <param name="plants">
+    /// One or more plant automata whose parallel composition defines the plant G. Must not be <c>null</c>, empty,
+    /// or contain <c>null</c> elements.
+    /// </param>
+    /// <returns>
+    /// <see cref="UltraDES.Controllability.Controllable"/> if no uncontrollable event enabled by the plant is
+    /// disabled by this automaton at any jointly reachable state pair; otherwise,
+    /// <see cref="UltraDES.Controllability.Uncontrollable"/>.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="plants"/> is <c>null</c>.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when <paramref name="plants"/> is empty.</exception>
+    /// <remarks>
+    /// Delegates to <see cref="Controllability(IEnumerable{DeterministicFiniteAutomaton})"/>, stopping as soon as a
+    /// controllability violation is encountered. See
+    /// <see cref="ControllabilityAndDisabledEvents(IEnumerable{DeterministicFiniteAutomaton}, bool)"/> for algorithm
+    /// details, thread-safety caveats, and complexity (Ramadge and Wonham, 1987).
+    /// </remarks>
     public Controllability Controllability(params DFA[] plants) =>
         Controllability((IEnumerable<DFA>)plants);
 
     /// <summary>
-    /// Computes the controllability of the given plant DFAs by synthesizing a supervisor.
+    /// Determines whether this automaton (acting as a supervisor or specification) is controllable with respect to
+    /// the parallel composition of <paramref name="plants"/>.
     /// </summary>
-    /// <param name="plants">An enumerable collection of plant DFAs.</param>
-    /// <returns>The controllability result.</returns>
+    /// <param name="plants">
+    /// A non-empty collection of plant automata whose parallel composition defines the plant G. Must not be
+    /// <c>null</c>, empty, or contain <c>null</c> elements.
+    /// </param>
+    /// <returns>
+    /// <see cref="UltraDES.Controllability.Controllable"/> if every uncontrollable event enabled by the plant at
+    /// every jointly reachable pair (g, s) is also enabled by this automaton; otherwise,
+    /// <see cref="UltraDES.Controllability.Uncontrollable"/>.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="plants"/> is <c>null</c>.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when <paramref name="plants"/> is empty.</exception>
+    /// <remarks>
+    /// Calls <see cref="ControllabilityAndDisabledEvents(IEnumerable{DeterministicFiniteAutomaton}, bool)"/> with
+    /// <c>getDisabledEvents</c> set to <c>false</c>, terminating immediately upon detecting an uncontrollable
+    /// violation (Ramadge and Wonham, 1987). Not thread-safe on a shared receiver instance.
+    /// </remarks>
     public Controllability Controllability(IEnumerable<DFA> plants) =>
         ControllabilityAndDisabledEvents(plants, false).Item1;
 
     /// <summary>
-    /// Computes both the controllability and the set of disabled events for the given plant DFAs.
+    /// Checks controllability of this automaton (as supervisor/specification) with respect to the parallel
+    /// composition of <paramref name="plants"/> and collects all events disabled at each reachable supervisor state.
     /// </summary>
-    /// <param name="plants">An array of plant DFAs.</param>
+    /// <param name="plants">
+    /// One or more plant automata whose parallel composition defines the plant G. Must not be <c>null</c>, empty,
+    /// or contain <c>null</c> elements.
+    /// </param>
     /// <returns>
-    /// A tuple containing:
-    /// <list type="bullet">
-    ///   <item><description>The controllability result.</description></item>
-    ///   <item><description>A dictionary mapping abstract states to lists of disabled events.</description></item>
-    /// </list>
+    /// A tuple whose first element is <see cref="UltraDES.Controllability.Controllable"/> or
+    /// <see cref="UltraDES.Controllability.Uncontrollable"/>, and whose second element maps every reachable state of
+    /// this automaton to the deduplicated list of plant-enabled events disabled at that state (empty list if none).
     /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="plants"/> is <c>null</c>.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when <paramref name="plants"/> is empty.</exception>
+    /// <remarks>
+    /// Delegates to <see cref="ControllabilityAndDisabledEvents(IEnumerable{DeterministicFiniteAutomaton}, bool)"/>
+    /// with <c>getDisabledEvents</c> set to <c>true</c> (Ramadge and Wonham, 1987).
+    /// </remarks>
     public (Controllability, Dictionary<AbstractState, List<AbstractEvent>>) ControllabilityAndDisabledEvents(params DFA[] plants) =>
         ControllabilityAndDisabledEvents(plants, true);
 
     /// <summary>
-    /// Computes both the controllability and the set of disabled events for the given plant DFAs.
+    /// Checks Ramadge-Wonham controllability of this automaton (acting as a supervisor or specification S) with
+    /// respect to the plant G = ParallelComposition(<paramref name="plants"/>), and optionally collects all events
+    /// disabled by S at each jointly reachable supervisor state.
     /// </summary>
-    /// <param name="plants">An enumerable collection of plant DFAs.</param>
+    /// <param name="plants">
+    /// A non-empty collection of plant automata whose parallel composition defines the plant G. Must not be
+    /// <c>null</c>, empty, or contain <c>null</c> elements.
+    /// </param>
     /// <param name="getDisabledEvents">
-    /// If <c>true</c>, the method will also collect the disabled events encountered during supervisor synthesis.
+    /// <c>true</c> (default) to explore all jointly reachable pairs and populate the disabled-events dictionary;
+    /// <c>false</c> to skip collecting disabled events (returning an empty dictionary) and stop immediately upon the
+    /// first uncontrollable violation.
     /// </param>
     /// <returns>
     /// A tuple containing:
     /// <list type="bullet">
-    ///   <item><description>The controllability result.</description></item>
-    ///   <item><description>A dictionary mapping abstract states to lists of disabled events.</description></item>
+    ///   <item>
+    ///     <description>
+    ///       <see cref="UltraDES.Controllability.Controllable"/> if every uncontrollable event enabled by G at every
+    ///       jointly reachable pair (g, s) is also enabled by S at s; otherwise,
+    ///       <see cref="UltraDES.Controllability.Uncontrollable"/>.
+    ///     </description>
+    ///   </item>
+    ///   <item>
+    ///     <description>
+    ///       When <paramref name="getDisabledEvents"/> is <c>true</c>, a dictionary containing an entry for every
+    ///       state of this automaton reached in the joint search, mapping it to the deduplicated union of events
+    ///       (both controllable and uncontrollable) enabled by G at some paired plant state g and disabled by S at
+    ///       that state (empty list if none are disabled); when <paramref name="getDisabledEvents"/> is <c>false</c>,
+    ///       an empty dictionary.
+    ///     </description>
+    ///   </item>
     /// </list>
     /// </returns>
-    /// <exception cref="Exception">Thrown when the plant is invalid.</exception>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="plants"/> is <c>null</c>.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when <paramref name="plants"/> is empty.</exception>
+    /// <remarks>
+    /// <para>
+    /// Algorithm: lazily composes <paramref name="plants"/> with
+    /// <see cref="ParallelComposition(IEnumerable{DeterministicFiniteAutomaton}, bool)"/>
+    /// (<c>removeNoAccessibleStates: false</c>), orders the union alphabet with uncontrollable events first, and
+    /// performs a single-threaded iterative depth-first search over jointly reachable state pairs (g, s). Events
+    /// outside G's alphabet are never generated by G and therefore never cause a violation or disabling; events
+    /// outside S's alphabet are unconstrained by S (parallel-composition convention) and are never disabled by it;
+    /// events enabled by S but not by G at (g, s) are not joint moves and are ignored. If this automaton is empty
+    /// (with an active valid-state filter), no pairs are explored and the result is
+    /// <see cref="UltraDES.Controllability.Controllable"/> with an empty dictionary.
+    /// </para>
+    /// <para>
+    /// Side effects and thread safety: temporarily allocates or resets internal state-filter metadata on this
+    /// instance during traversal and restores it before returning, so this method is not thread-safe on a shared
+    /// receiver. When <paramref name="plants"/> contains two or more automata, any plant with an active valid-state
+    /// filter may be flattened in place by lazy parallel composition.
+    /// </para>
+    /// <para>
+    /// Complexity: O(|Q_joint| * |Sigma_union| * (n_G + n_S)) time and
+    /// O(|Q_joint| * (n_G + n_S) + |Q_S| * |Sigma_union|) space (plus plant composition overhead), where
+    /// |Q_joint| &lt;= |Q_G| * |Q_S| is the number of jointly reachable pairs, |Sigma_union| is the size of the
+    /// union alphabet, and n_G, n_S are the numbers of internal components of G and S.
+    /// </para>
+    /// <para>
+    /// References:
+    /// P. J. Ramadge and W. M. Wonham, "Supervisory Control of a Class of Discrete Event Processes", SIAM Journal
+    /// on Control and Optimization 25(1), 206-230, 1987. doi:10.1137/0325013;
+    /// C. G. Cassandras and S. Lafortune, "Introduction to Discrete Event Systems", 2nd ed., Springer, 2008.
+    /// doi:10.1007/978-0-387-68612-7
+    /// </para>
+    /// </remarks>
     public (Controllability, Dictionary<AbstractState, List<AbstractEvent>>) ControllabilityAndDisabledEvents(
         IEnumerable<DFA> plants, bool getDisabledEvents = true)
     {
@@ -151,10 +254,17 @@ partial class DeterministicFiniteAutomaton
         var stateSup = new StatesTuple(_tupleSize);
         var controllable = UltraDES.Controllability.Controllable;
         var disabled = new Dictionary<AbstractState, List<AbstractEvent>>((int)Size);
-        AbstractState currentState = null;
+        List<AbstractEvent> currentDisabled = null;
+        var comparer = StatesTupleComparator.GetInstance();
+
+        // Visited set of reachable PAIRS (plant tuple, supervisor tuple), indexed by supervisor tuple.
+        // A supervisor state may be reached together with several plant states, and every such pair must be
+        // expanded (Ramadge-Wonham controllability is a property of the reachable pairs, not of supervisor states).
+        // Keys and set elements are copies: statePlant/stateSup are reused buffers.
+        var visited = new Dictionary<StatesTuple, HashSet<StatesTuple>>(comparer);
 
         if (!filteredStates)
-            _validStates = new Dictionary<StatesTuple, bool>((int)Size, StatesTupleComparator.GetInstance());
+            _validStates = new Dictionary<StatesTuple, bool>((int)Size, comparer);
 
         for (var e = 0; e < evs.Length; ++e)
         {
@@ -164,15 +274,13 @@ partial class DeterministicFiniteAutomaton
             evsMapS[e] = Array.IndexOf(_eventsUnion, evs[e]);
         }
 
-        plantStack.Push(new int[numPlant]);
         stateSup.Set(stateArrSup, _bits);
         if (!filteredStates || _validStates.ContainsKey(stateSup))
         {
+            var initialPlant = new int[numPlant];
+            plantStack.Push(initialPlant);
             supStack.Push(stateArrSup);
-            if (filteredStates)
-                _validStates[stateSup] = true;
-            else
-                _validStates.Add(new StatesTuple(stateArrSup, _bits, _tupleSize), true);
+            MarkVisited(initialPlant, stateArrSup);
         }
 
         var stopSearch = false;
@@ -184,8 +292,14 @@ partial class DeterministicFiniteAutomaton
 
             if (getDisabledEvents)
             {
-                currentState = ComposeState(stateArrSup);
-                disabled.Add(currentState, new List<AbstractEvent>());
+                // The same supervisor state may be popped several times (with different plant states):
+                // its list is created once and accumulates the union of the events disabled at all its pairs.
+                var currentState = ComposeState(stateArrSup);
+                if (!disabled.TryGetValue(currentState, out currentDisabled))
+                {
+                    currentDisabled = new List<AbstractEvent>();
+                    disabled.Add(currentState, currentDisabled);
+                }
             }
 
             for (var e = 0; e < evs.Length; ++e)
@@ -206,10 +320,12 @@ partial class DeterministicFiniteAutomaton
                     hasNextSup = _validStates.ContainsKey(stateSup);
                 }
 
-                if (!hasNextPlant && hasNextSup)
-                    throw new Exception("Plant is invalid.");
+                // The plant cannot execute the event here (or the event is outside the plant's alphabet):
+                // there is no joint move, nothing to explore and nothing to disable.
+                if (!hasNextPlant)
+                    continue;
 
-                if (hasNextPlant && !hasNextSup)
+                if (!hasNextSup)
                 {
                     if (e < numUncontEvs)
                     {
@@ -221,28 +337,13 @@ partial class DeterministicFiniteAutomaton
                         }
                     }
 
-                    if (getDisabledEvents)
-                        disabled[currentState].Add(evs[e]);
+                    if (getDisabledEvents && !currentDisabled.Contains(evs[e]))
+                        currentDisabled.Add(evs[e]);
                 }
-                else if (hasNextPlant)
+                else if (MarkVisited(t.stateArrPlantNext, t.stateArrSupNext))
                 {
-                    if (filteredStates)
-                    {
-                        if (_validStates[stateSup])
-                            continue;
-                        _validStates[stateSup] = true;
-                        plantStack.Push(t.stateArrPlantNext);
-                        supStack.Push(t.stateArrSupNext);
-                    }
-                    else
-                    {
-                        stateSup.Set(t.stateArrSupNext, _bits);
-                        if (_validStates.ContainsKey(stateSup))
-                            continue;
-                        _validStates.Add(new StatesTuple(t.stateArrSupNext, _bits, _tupleSize), true);
-                        plantStack.Push(t.stateArrPlantNext);
-                        supStack.Push(t.stateArrSupNext);
-                    }
+                    plantStack.Push(t.stateArrPlantNext);
+                    supStack.Push(t.stateArrSupNext);
                 }
             }
 
@@ -257,21 +358,64 @@ partial class DeterministicFiniteAutomaton
             _validStates = null;
 
         return (controllable, disabled);
+
+        // Marks the pair (plant tuple, supervisor tuple) as visited. Returns false if it had already been visited.
+        bool MarkVisited(int[] arrPlant, int[] arrSup)
+        {
+            stateSup.Set(arrSup, _bits);
+            if (!visited.TryGetValue(stateSup, out var plantStates))
+            {
+                var supKey = new StatesTuple(arrSup, _bits, _tupleSize);
+                plantStates = new HashSet<StatesTuple>(comparer);
+                visited.Add(supKey, plantStates);
+                if (!filteredStates)
+                    _validStates.Add(supKey, true); // kept for the unfiltered case; not used as visited marker
+            }
+
+            statePlant.Set(arrPlant, plant._bits);
+            if (plantStates.Contains(statePlant))
+                return false;
+            plantStates.Add(new StatesTuple(arrPlant, plant._bits, plant._tupleSize));
+            return true;
+        }
     }
 
     /// <summary>
-    /// Retrieves the dictionary of disabled events for the given plant DFAs.
+    /// Computes the events disabled by this automaton (as supervisor) at each reachable supervisor state when
+    /// operating on the parallel composition of <paramref name="plants"/>.
     /// </summary>
-    /// <param name="plants">An array of plant DFAs.</param>
-    /// <returns>A dictionary mapping abstract states to lists of disabled events.</returns>
+    /// <param name="plants">
+    /// One or more plant automata whose parallel composition defines the plant G. Must not be <c>null</c>, empty,
+    /// or contain <c>null</c> elements.
+    /// </param>
+    /// <returns>
+    /// A dictionary mapping every jointly reachable state of this automaton to the deduplicated list of
+    /// plant-enabled events disabled at that state (both controllable and uncontrollable; empty list if none).
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="plants"/> is <c>null</c>.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when <paramref name="plants"/> is empty.</exception>
     public Dictionary<AbstractState, List<AbstractEvent>> DisabledEvents(params DFA[] plants) =>
         DisabledEvents((IEnumerable<DFA>)plants);
 
     /// <summary>
-    /// Retrieves the dictionary of disabled events for the given plant DFAs.
+    /// Computes the events disabled by this automaton (as supervisor) at each reachable supervisor state when
+    /// operating on the parallel composition of <paramref name="plants"/>.
     /// </summary>
-    /// <param name="plants">An enumerable collection of plant DFAs.</param>
-    /// <returns>A dictionary mapping abstract states to lists of disabled events.</returns>
+    /// <param name="plants">
+    /// A non-empty collection of plant automata whose parallel composition defines the plant G. Must not be
+    /// <c>null</c>, empty, or contain <c>null</c> elements.
+    /// </param>
+    /// <returns>
+    /// A dictionary mapping every jointly reachable state of this automaton to the deduplicated list of
+    /// plant-enabled events disabled at that state (both controllable and uncontrollable; empty list if none).
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="plants"/> is <c>null</c>.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when <paramref name="plants"/> is empty.</exception>
+    /// <remarks>
+    /// Equivalent to <c>ControllabilityAndDisabledEvents(plants, true).Item2</c>. See
+    /// <see cref="ControllabilityAndDisabledEvents(IEnumerable{DeterministicFiniteAutomaton}, bool)"/> for full
+    /// semantics, thread-safety caveats, and complexity.
+    /// </remarks>
     public Dictionary<AbstractState, List<AbstractEvent>> DisabledEvents(IEnumerable<DFA> plants) =>
         ControllabilityAndDisabledEvents(plants).Item2;
 
@@ -317,15 +461,88 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Determines whether the collection of supervisor DFAs is conflicting.
-    /// A conflict exists if the composition leads to blocking.
+    /// Determines whether a non-empty collection of modular supervisors is conflicting, i.e., whether their
+    /// synchronous composition is blocking.
     /// </summary>
-    /// <param name="supervisors">An enumerable collection of supervisor DFAs.</param>
+    /// <param name="supervisors">
+    /// A non-empty collection of supervisor automata to check for nonconflict. Must not be <c>null</c>, empty, or
+    /// contain <c>null</c> elements.
+    /// </param>
     /// <returns>
-    /// <c>true</c> if the supervisors are conflicting (i.e., the composed system is blocking);
-    /// otherwise, <c>false</c>.
+    /// <c>true</c> if the synchronous product of <paramref name="supervisors"/> is blocking (contains at least one
+    /// reachable state from which no marked composite state is reachable, or has no reachable marked state / empty
+    /// component); otherwise, <c>false</c>.
     /// </returns>
+    /// <exception cref="ArgumentNullException">
+    /// Thrown when <paramref name="supervisors"/> is <c>null</c> or contains a <c>null</c> element.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when <paramref name="supervisors"/> is empty, or when an input transition table or the synchronous
+    /// product state/edge count exceeds the maximum supported 32-bit array capacity.
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// Algorithm (single-threaded on-the-fly check, without mutating any input automaton):
+    /// <list type="number">
+    ///   <item>
+    ///     <description>
+    ///       Flattens each supervisor into a compact Compressed Sparse Row (CSR) representation, assigns global
+    ///       event IDs, and computes local coaccessibility per component via backward BFS. Immediately returns
+    ///       <c>true</c> if any component is empty, has no marked state, or has a non-coaccessible initial state.
+    ///     </description>
+    ///   </item>
+    ///   <item>
+    ///     <description>
+    ///       For a single supervisor (k = 1), performs forward BFS from the initial state and checks that every
+    ///       reachable state is locally coaccessible (evaluating the accessible part only, consistent with
+    ///       k &gt;= 2).
+    ///     </description>
+    ///   </item>
+    ///   <item>
+    ///     <description>
+    ///       For k &gt;= 2 supervisors, packs composite state tuples into either a single 64-bit integer (when total
+    ///       bit width &lt;= 64, using XOR transition deltas) or a multi-word <c>uint[]</c>, explores the reachable
+    ///       synchronous product by forward BFS while recording an unlabeled CSR graph (omitting self-loops), and
+    ///       exits early with <c>true</c> whenever any reachable tuple contains a locally non-coaccessible component
+    ///       state.
+    ///     </description>
+    ///   </item>
+    ///   <item>
+    ///     <description>
+    ///       Builds the reverse CSR of the reachable product graph and runs backward BFS from all reachable marked
+    ///       composite states; returns <c>true</c> if and only if at least one reachable state is not coreachable.
+    ///     </description>
+    ///   </item>
+    /// </list>
+    /// </para>
+    /// <para>
+    /// Complexity: O(sum_i (|Q_i| + |delta_i|) + |Q_prod| * (k + w) + |delta_prod| * w + E_scan) time and
+    /// O(sum_i (|Q_i| + |delta_i|) + |Q_prod| * w + |delta_prod|) space, where k is the number of supervisors,
+    /// |Q_prod| &lt;= prod_i |Q_i| and |delta_prod| are the reachable product state and non-self-loop edge counts,
+    /// w = ceil(sum_i b_i / 32) is the number of 32-bit words per packed tuple, and E_scan is the sum of local
+    /// out-degrees scanned across visited product states.
+    /// </para>
+    /// <para>
+    /// Reference: W. M. Wonham and P. J. Ramadge, "Modular supervisory control of discrete-event systems",
+    /// Mathematics of Control, Signals, and Systems 1(1), 13-30, 1988. doi:10.1007/BF02551233
+    /// </para>
+    /// </remarks>
     public static bool IsConflicting(IEnumerable<DFA> supervisors)
+    {
+        if (supervisors == null)
+            throw new ArgumentNullException(nameof(supervisors));
+
+        var supervisorArray = supervisors as DFA[] ?? supervisors.ToArray();
+        if (supervisorArray.Length == 0)
+            throw new InvalidOperationException("Sequence contains no elements.");
+
+        return IsConflictingOnTheFly(supervisorArray);
+    }
+
+    /// <summary>
+    /// Reference implementation kept for differential testing and benchmarking; unused by the public API.
+    /// </summary>
+    private static bool IsConflictingFullComposition(IEnumerable<DFA> supervisors)
     {
         // Parallel.ForEach(supervisors, new ParallelOptions { MaxDegreeOfParallelism = NumberOfThreads }, s => s.Simplify());
 
@@ -336,31 +553,117 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Determines if the given plant DFAs are controllable.
+    /// Determines whether this automaton (acting as a supervisor or specification) is controllable with respect to
+    /// the parallel composition of <paramref name="plants"/>.
     /// </summary>
-    /// <param name="plants">An array of plant DFAs.</param>
-    /// <returns><c>true</c> if the plants are controllable; otherwise, <c>false</c>.</returns>
+    /// <param name="plants">
+    /// One or more plant automata whose parallel composition defines the plant G. Must not be <c>null</c>, empty,
+    /// or contain <c>null</c> elements.
+    /// </param>
+    /// <returns>
+    /// <c>true</c> if <see cref="Controllability(DeterministicFiniteAutomaton[])"/> returns
+    /// <see cref="UltraDES.Controllability.Controllable"/>; otherwise, <c>false</c>.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="plants"/> is <c>null</c>.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when <paramref name="plants"/> is empty.</exception>
     public bool IsControllable(params DFA[] plants) =>
         IsControllable((IEnumerable<DFA>)plants);
 
     /// <summary>
-    /// Determines if the given plant DFAs are controllable.
+    /// Determines whether this automaton (acting as a supervisor or specification) is controllable with respect to
+    /// the parallel composition of <paramref name="plants"/>.
     /// </summary>
-    /// <param name="plants">An enumerable collection of plant DFAs.</param>
-    /// <returns><c>true</c> if the plants are controllable; otherwise, <c>false</c>.</returns>
+    /// <param name="plants">
+    /// A non-empty collection of plant automata whose parallel composition defines the plant G. Must not be
+    /// <c>null</c>, empty, or contain <c>null</c> elements.
+    /// </param>
+    /// <returns>
+    /// <c>true</c> if <see cref="Controllability(IEnumerable{DeterministicFiniteAutomaton})"/> returns
+    /// <see cref="UltraDES.Controllability.Controllable"/>; otherwise, <c>false</c>.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="plants"/> is <c>null</c>.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when <paramref name="plants"/> is empty.</exception>
     public bool IsControllable(IEnumerable<DFA> plants) =>
         Controllability(plants) == UltraDES.Controllability.Controllable;
 
     /// <summary>
-    /// Synthesizes a local modular supervisor based on the provided plants and specifications.
+    /// Synthesizes a set of nonconflicting local modular supervisors—one per specification—using only the coupled
+    /// local plant subsystem relevant to each specification.
     /// </summary>
-    /// <param name="plants">An enumerable collection of plant DFAs.</param>
-    /// <param name="specifications">An enumerable collection of specification DFAs.</param>
-    /// <param name="conflictResolvingSupervisor">
-    /// An optional enumerable collection of conflict-resolving supervisor DFAs.
+    /// <param name="plants">
+    /// The collection of plant component automata. Must not be <c>null</c> or contain <c>null</c> elements.
     /// </param>
-    /// <returns>An enumerable collection of supervisor DFAs.</returns>
-    /// <exception cref="Exception">Thrown if the synthesized supervisors conflict.</exception>
+    /// <param name="specifications">
+    /// The collection of local specification automata. Must not be <c>null</c> or contain <c>null</c> elements, and
+    /// every specification must share at least one event with at least one plant in <paramref name="plants"/>.
+    /// </param>
+    /// <param name="conflictResolvingSupervisor">
+    /// Optional collection of additional coordinator/conflict-resolving supervisors to include in the nonconflict
+    /// check and returned supervisor set; treated as empty when <c>null</c>.
+    /// </param>
+    /// <returns>
+    /// A materialized <see cref="List{T}"/> containing the synthesized local supervisors unioned with
+    /// <paramref name="conflictResolvingSupervisor"/>, verified to be globally nonconflicting.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">
+    /// Thrown when <paramref name="plants"/> or <paramref name="specifications"/> is <c>null</c>, or when
+    /// <paramref name="conflictResolvingSupervisor"/> contains a <c>null</c> element.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when any specification shares no events with any plant in <paramref name="plants"/>, when the combined
+    /// supervisor set is empty, or when the nonconflict check exceeds supported product size limits.
+    /// </exception>
+    /// <exception cref="Exception">
+    /// Thrown with message <c>"Conflicting Supervisors"</c> when <see cref="IsConflicting(IEnumerable{DeterministicFiniteAutomaton})"/>
+    /// detects that the synthesized local supervisors (together with <paramref name="conflictResolvingSupervisor"/>)
+    /// are conflicting.
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// Algorithm (local modular supervisory control; de Queiroz and Cury, 2000):
+    /// <list type="number">
+    ///   <item>
+    ///     <description>
+    ///       For each specification E_j, forms its local plant group by taking all plants sharing at least one event
+    ///       with E_j and expanding transitively to include every remaining plant that shares an event with any
+    ///       plant already in the group. Lazily composes the selected plants and caches the local plant by the
+    ///       selected plant-index tuple so specifications sharing the same subsystem reuse the composition.
+    ///     </description>
+    ///   </item>
+    ///   <item>
+    ///     <description>
+    ///       Synthesizes one nonblocking local supervisor per specification in parallel (controlled by
+    ///       <see cref="Multicore"/>) via
+    ///       <see cref="MonolithicSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, bool)"/>.
+    ///     </description>
+    ///   </item>
+    ///   <item>
+    ///     <description>
+    ///       Unions the local supervisors with <paramref name="conflictResolvingSupervisor"/>, verifies global
+    ///       nonconflict via <see cref="IsConflicting(IEnumerable{DeterministicFiniteAutomaton})"/>, and invokes
+    ///       <see cref="GC.Collect()"/> before returning.
+    ///     </description>
+    ///   </item>
+    /// </list>
+    /// </para>
+    /// <para>
+    /// Side effects: triggers <see cref="GC.Collect()"/>; input plants with active valid-state filters may be
+    /// flattened in place during local plant composition.
+    /// </para>
+    /// <para>
+    /// Complexity: Grouping plants takes O(p^2 * |Sigma|) per specification; local synthesis is exponential in the
+    /// number of components in each local plant group; the final global conflict check is worst-case exponential in
+    /// the number of supervisors (proportional to their reachable synchronous product).
+    /// </para>
+    /// <para>
+    /// References:
+    /// M. H. de Queiroz and J. E. R. Cury, "Modular Supervisory Control of Large Scale Discrete Event Systems", in
+    /// Discrete Event Systems: Analysis and Control (WODES 2000), Kluwer, 103-110, 2000.
+    /// doi:10.1007/978-1-4615-4493-7_10;
+    /// W. M. Wonham and P. J. Ramadge, "Modular supervisory control of discrete-event systems", Mathematics of
+    /// Control, Signals, and Systems 1(1), 13-30, 1988. doi:10.1007/BF02551233
+    /// </para>
+    /// </remarks>
     public static IEnumerable<DFA> LocalModularSupervisor(IEnumerable<DFA> plants, IEnumerable<DFA> specifications, IEnumerable<DFA> conflictResolvingSupervisor = null)
     {
         var plantArray = plants as DFA[] ?? plants.ToArray();
@@ -385,18 +688,46 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Synthesizes a local modular supervisor from the given plants and specifications, and returns the compound plants.
+    /// Synthesizes a set of nonconflicting local modular supervisors and outputs the lazily composed local compound
+    /// plant associated with each specification.
     /// </summary>
-    /// <param name="plants">An enumerable collection of plant DFAs.</param>
-    /// <param name="specifications">An enumerable collection of specification DFAs.</param>
+    /// <param name="plants">
+    /// The collection of plant component automata. Must not be <c>null</c> or contain <c>null</c> elements.
+    /// </param>
+    /// <param name="specifications">
+    /// The collection of local specification automata. Must not be <c>null</c> or contain <c>null</c> elements, and
+    /// every specification must share at least one event with at least one plant in <paramref name="plants"/>.
+    /// </param>
     /// <param name="compoundPlants">
-    /// When the method returns, contains the list of compound plants used in the synthesis.
+    /// When this method returns, contains the list of composed local plant automata—one per specification, in the
+    /// order of <paramref name="specifications"/> (shared instances when multiple specifications map to the same
+    /// local plant subset).
     /// </param>
     /// <param name="conflictResolvingSupervisor">
-    /// An optional enumerable collection of conflict-resolving supervisor DFAs.
+    /// Optional collection of additional coordinator/conflict-resolving supervisors to include in the nonconflict
+    /// check and returned supervisor set; treated as empty when <c>null</c>.
     /// </param>
-    /// <returns>An enumerable collection of supervisor DFAs.</returns>
-    /// <exception cref="Exception">Thrown if the synthesized supervisors conflict.</exception>
+    /// <returns>
+    /// A materialized <see cref="List{T}"/> containing the synthesized local supervisors unioned with
+    /// <paramref name="conflictResolvingSupervisor"/>, verified to be globally nonconflicting.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">
+    /// Thrown when <paramref name="plants"/> or <paramref name="specifications"/> is <c>null</c>, or when
+    /// <paramref name="conflictResolvingSupervisor"/> contains a <c>null</c> element.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when any specification shares no events with any plant in <paramref name="plants"/>, when the combined
+    /// supervisor set is empty, or when the nonconflict check exceeds supported product size limits.
+    /// </exception>
+    /// <exception cref="Exception">
+    /// Thrown with message <c>"Conflicting Supervisors"</c> when the combined supervisors conflict.
+    /// </exception>
+    /// <remarks>
+    /// Identical to
+    /// <see cref="LocalModularSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton})"/>,
+    /// additionally returning the per-specification local compound plants in <paramref name="compoundPlants"/>
+    /// (de Queiroz and Cury, 2000; Wonham and Ramadge, 1988).
+    /// </remarks>
     public static IEnumerable<DFA> LocalModularSupervisor(IEnumerable<DFA> plants, IEnumerable<DFA> specifications,
         out List<DFA> compoundPlants, IEnumerable<DFA> conflictResolvingSupervisor = null)
     {
@@ -494,14 +825,81 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Synthesizes a monolithic supervisor from the given plant and specification DFAs.
+    /// Synthesizes the maximally permissive (supremal) monolithic supervisor for the synchronous composition of
+    /// <paramref name="plants"/> and <paramref name="specifications"/>.
     /// </summary>
-    /// <param name="plants">An enumerable collection of plant DFAs.</param>
-    /// <param name="specifications">An enumerable collection of specification DFAs.</param>
-    /// <param name="nonBlocking">
-    /// If <c>true</c>, the resulting supervisor is synthesized to be nonblocking.
+    /// <param name="plants">
+    /// A non-empty collection of plant component automata whose parallel composition forms the plant G. Must not be
+    /// <c>null</c>, empty, or contain <c>null</c> elements.
     /// </param>
-    /// <returns>A DFA representing the synthesized supervisor.</returns>
+    /// <param name="specifications">
+    /// A non-empty collection of specification automata whose parallel composition forms the specification E. Must
+    /// not be <c>null</c>, empty, or contain <c>null</c> elements.
+    /// </param>
+    /// <param name="nonBlocking">
+    /// <c>true</c> (default) to enforce nonblocking (coaccessibility) so that the supervisor realizes the supremal
+    /// controllable and nonblocking sublanguage of L_m(G || E); <c>false</c> to enforce controllability and
+    /// accessibility only.
+    /// </param>
+    /// <returns>
+    /// A new <see cref="DeterministicFiniteAutomaton"/> named <c>"Sup(&lt;plant&gt;||&lt;spec&gt;)"</c> realizing
+    /// the supremal controllable (and, when <paramref name="nonBlocking"/> is <c>true</c>, nonblocking) supervisor.
+    /// Returns an empty automaton (<see cref="Size"/> equal to 0) if the supremal controllable sublanguage is empty.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">
+    /// Thrown when <paramref name="plants"/> or <paramref name="specifications"/> is <c>null</c>.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when <paramref name="plants"/> or <paramref name="specifications"/> is empty.
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// Algorithm (Ramadge-Wonham supremal controllable sublanguage fixed-point synthesis):
+    /// <list type="number">
+    ///   <item>
+    ///     <description>
+    ///       Lazily composes all <paramref name="plants"/> into G, all <paramref name="specifications"/> into E, and
+    ///       forms G || E without pruning unreachable states.
+    ///     </description>
+    ///   </item>
+    ///   <item>
+    ///     <description>
+    ///       Constructs per-component reverse transition tables and executes a multi-threaded forward DFS (controlled
+    ///       by <see cref="Multicore"/>) from the initial composite state. Any state at which an uncontrollable
+    ///       event enabled by G is disabled by E is rejected as bad, and backward uncontrollable propagation marks
+    ///       all states that can uncontrollably reach a bad state.
+    ///     </description>
+    ///   </item>
+    ///   <item>
+    ///     <description>
+    ///       Iterates until a fixed point is reached: removes states unreachable from the initial state (propagating
+    ///       uncontrollable predecessors of pruned states), and—when <paramref name="nonBlocking"/> is
+    ///       <c>true</c>—removes blocking (non-coaccessible) states and propagates uncontrollable predecessors of
+    ///       blocking states.
+    ///     </description>
+    ///   </item>
+    /// </list>
+    /// </para>
+    /// <para>
+    /// Side effects: any plant or specification automaton with an active valid-state filter is flattened in place
+    /// during lazy composition.
+    /// </para>
+    /// <para>
+    /// Complexity: Let |Q| &lt;= prod_i |Q_G,i| * prod_j |Q_E,j| be the composite state space size, |Sigma| the
+    /// union alphabet size, and n the total number of plant and specification components. Each fixed-point pass
+    /// takes O(|Q| * |Sigma| * n) time (with up to O(|Q|) passes in the worst case, so O(|Q|^2 * |Sigma| * n)
+    /// worst-case time) and O(|Q| + sum_i (|Q_i| * |Sigma| + |delta_i|)) space.
+    /// </para>
+    /// <para>
+    /// References:
+    /// P. J. Ramadge and W. M. Wonham, "Supervisory Control of a Class of Discrete Event Processes", SIAM Journal
+    /// on Control and Optimization 25(1), 206-230, 1987. doi:10.1137/0325013;
+    /// W. M. Wonham and P. J. Ramadge, "On the Supremal Controllable Sublanguage of a Given Language", SIAM Journal
+    /// on Control and Optimization 25(3), 637-659, 1987. doi:10.1137/0325036;
+    /// C. G. Cassandras and S. Lafortune, "Introduction to Discrete Event Systems", 2nd ed., Springer, 2008.
+    /// doi:10.1007/978-0-387-68612-7
+    /// </para>
+    /// </remarks>
     public static DFA MonolithicSupervisor(IEnumerable<DFA> plants, IEnumerable<DFA> specifications, bool nonBlocking = true)
     {
         var plant = plants.Aggregate((a, b) => a.ParallelCompositionWith(b, false));
@@ -516,11 +914,36 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// [Obsolete] Synthesizes a monolithic supervisor using a legacy algorithm.
+    /// Obsolete legacy routine that synthesizes a monolithic supervisor for a single <paramref name="plant"/> and
+    /// <paramref name="spec"/>. Use
+    /// <see cref="MonolithicSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, bool)"/>
+    /// instead.
     /// </summary>
-    /// <param name="plant">The plant DFA.</param>
-    /// <param name="spec">The specification DFA.</param>
-    /// <returns>A DFA representing the synthesized supervisor.</returns>
+    /// <param name="plant">The plant automaton. Must not be <c>null</c>.</param>
+    /// <param name="spec">The specification automaton. Must not be <c>null</c>.</param>
+    /// <returns>
+    /// A new single-component <see cref="DeterministicFiniteAutomaton"/> named <c>"sup(&lt;plant&gt;||&lt;spec&gt;)"</c>
+    /// built from the transitions whose origin and destination are not in the computed forbidden-state set.
+    /// </returns>
+    /// <exception cref="KeyNotFoundException">
+    /// Thrown if a reachable plant or composed-supervisor state has no outgoing transitions, or if a marked
+    /// supervisor state has no incoming transitions among non-forbidden states.
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// Kept only for backward compatibility; prefer
+    /// <see cref="MonolithicSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, bool)"/>.
+    /// Computes <c>sup = plant.ParallelCompositionWith(spec)</c>, seeds forbidden states where an uncontrollable
+    /// event enabled in <paramref name="plant"/> is absent in <c>sup</c>, and iterates backward uncontrollable
+    /// propagation and backward nonblocking verification before rebuilding the automaton from the remaining
+    /// transitions (Wonham and Ramadge, 1987). Note that the legacy loop condition exits when either check returns
+    /// <c>true</c> and always retains <c>sup.InitialState</c> even if forbidden.
+    /// </para>
+    /// <para>
+    /// Side effects: <c>ParallelCompositionWith</c> may flatten <paramref name="plant"/> or <paramref name="spec"/>
+    /// in place if their internal valid-state filter is active.
+    /// </para>
+    /// </remarks>
     [Obsolete("MonolithicSupervisorLegacy is deprecated, please use MonolithicSupervisor instead.")]
     public static DFA MonolithicSupervisorLegacy(DFA plant, DFA spec)
     {
@@ -575,7 +998,11 @@ partial class DeterministicFiniteAutomaton
                 .Select(st => Array.IndexOf(_statesList[i], st)).ToList();
         }
 
-        while (true)
+        // If some component has no marked state there is no marked composite state at all,
+        // hence nothing is coaccessible (and indexing markedStates[i][0] below would be out of range).
+        var hasMarkedTuples = markedStates.All(m => m.Count > 0);
+
+        while (hasMarkedTuples)
         {
             for (i = n - 1; i >= 0; --i)
             {
@@ -736,12 +1163,75 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// [Experimental] Reduces the supervisor by eliminating redundant states and transitions.
+    /// [Experimental] Computes a control-equivalent reduced supervisor with fewer states relative to
+    /// <paramref name="plant"/> by merging compatible supervisor states.
     /// </summary>
-    /// <param name="plant">The plant DFA.</param>
-    /// <param name="supervisor">The supervisor DFA.</param>
-    /// <param name="maxIt">The maximum number of iterations allowed.</param>
-    /// <returns>A reduced DFA representing the supervisor.</returns>
+    /// <param name="plant">The plant automaton G. Must not be <c>null</c>.</param>
+    /// <param name="supervisor">
+    /// The supervisor automaton S to reduce. Must not be <c>null</c> or empty; every state of
+    /// <paramref name="supervisor"/> should be reachable in synchronization with <paramref name="plant"/>.
+    /// </param>
+    /// <param name="maxIt">
+    /// Maximum cumulative number of mergibility stack iterations allowed across the entire reduction search.
+    /// Defaults to <see cref="long.MaxValue"/> (effectively unbounded); smaller values stop merging early and return
+    /// a partially reduced supervisor.
+    /// </param>
+    /// <returns>
+    /// A new <see cref="DeterministicFiniteAutomaton"/> named <c>"RED(&lt;supervisor.Name&gt;)"</c> representing the
+    /// reduced supervisor.
+    /// </returns>
+    /// <exception cref="KeyNotFoundException">
+    /// Thrown when a state of <paramref name="plant"/> or <paramref name="supervisor"/> has no outgoing transitions
+    /// (after self-loop completion for events unique to the other automaton), or when <paramref name="supervisor"/>
+    /// contains states not reached in synchronous exploration with <paramref name="plant"/>.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when <paramref name="supervisor"/> is empty or has no initial-state equivalence class.
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// Algorithm (based on the Su-Wonham supervisor reduction algorithm):
+    /// <list type="number">
+    ///   <item>
+    ///     <description>
+    ///       Completes the alphabets of <paramref name="plant"/> and <paramref name="supervisor"/> with self-loops
+    ///       and finds synchronously matching plant-supervisor state pairs by BFS from their initial states.
+    ///     </description>
+    ///   </item>
+    ///   <item>
+    ///     <description>
+    ///       For each supervisor state q, computes its enabled event set E(q), disabled controllable event set D(q)
+    ///       (controllable plant events enabled at a matching plant state but disabled at q), supervisor marking
+    ///       M(q), and matched plant marking T(q), defining compatibility R(q_1, q_2) as no enable/disable conflict
+    ///       and consistent marking (note: this implementation enforces <c>T[q1] != T[q2] || M[q1] == M[q2]</c>,
+    ///       which also requires M(q_1) = M(q_2) when both T(q_1) and T(q_2) are false).
+    ///     </description>
+    ///   </item>
+    ///   <item>
+    ///     <description>
+    ///       Orders states by ascending |D(q)| then descending |E(q)| and greedily merges pairs of equivalence
+    ///       classes whose transitive closure under shared outgoing transitions remains pairwise R-compatible and
+    ///       within <paramref name="maxIt"/> total checks, forming the quotient automaton with numbered states
+    ///       (<c>"0"</c>, <c>"1"</c>, ...) and dropping self-loop-only events outside the plant alphabet.
+    ///     </description>
+    ///   </item>
+    /// </list>
+    /// Neither <paramref name="plant"/> nor <paramref name="supervisor"/> is mutated.
+    /// </para>
+    /// <para>
+    /// Complexity: Computing matching pairs takes O(|Q_P| * |Q_S| * |Sigma|) worst-case time; greedy merging tries
+    /// up to O(|Q_S|^2) representative pairs with cumulative inner stack steps bounded by <paramref name="maxIt"/>
+    /// (polynomial in |Q_S| and |Sigma|, worst-case O(|Q_S|^4 * |Sigma|) when unbounded). Space is
+    /// O(|Q_P| * |Q_S| + |Q_S|^2 + |delta_P| + |delta_S|).
+    /// </para>
+    /// <para>
+    /// References:
+    /// R. Su and W. M. Wonham, "Supervisor Reduction for Discrete-Event Systems", Discrete Event Dynamic Systems
+    /// 14(1), 31-53, 2004. doi:10.1023/B:DISC.0000005009.40749.b6;
+    /// W. M. Wonham and K. Cai, "Supervisory Control of Discrete-Event Systems", Springer (Communications and
+    /// Control Engineering), 2019. doi:10.1007/978-3-319-77452-7
+    /// </para>
+    /// </remarks>
     public static DFA ReduceSupervisor(DFA plant, DFA supervisor, long maxIt = long.MaxValue)
     {
         var (trans, initial) = Reduction(plant, supervisor, null, maxIt);
@@ -749,15 +1239,51 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// [Experimental] Localizes the supervisor for each agent based on the global plant.
+    /// [Experimental] Decomposes a global <paramref name="supervisor"/> into one localized supervisor per agent in
+    /// <paramref name="agents"/> relative to <paramref name="globalPlant"/>.
     /// </summary>
-    /// <param name="globalPlant">The global plant DFA.</param>
-    /// <param name="supervisor">The global supervisor DFA.</param>
-    /// <param name="agents">An enumerable collection of agent DFAs.</param>
-    /// <param name="maxIt">The maximum number of iterations allowed.</param>
+    /// <param name="globalPlant">The composed global plant automaton. Must not be <c>null</c>.</param>
+    /// <param name="supervisor">The global supervisor automaton to localize. Must not be <c>null</c> or empty.</param>
+    /// <param name="agents">
+    /// The collection of agent (component plant) automata for which localized supervisors are constructed. Must not
+    /// be <c>null</c> or contain <c>null</c> elements.
+    /// </param>
+    /// <param name="maxIt">
+    /// Maximum cumulative number of mergibility stack iterations allowed per agent reduction. Defaults to
+    /// <see cref="long.MaxValue"/>.
+    /// </param>
     /// <returns>
-    /// An enumerable collection of localized supervisor DFAs, one per agent.
+    /// A materialized array of localized supervisor automata—one per agent, each named
+    /// <c>"LOC(&lt;supervisor.Name&gt;, (&lt;agent.Name&gt;))"</c>. Because agents are processed in parallel without
+    /// ordering, the returned order may not match the order of <paramref name="agents"/>.
     /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="agents"/> is <c>null</c>.</exception>
+    /// <exception cref="AggregateException">
+    /// Thrown when reduction fails for one or more agents (for example, wrapping <see cref="KeyNotFoundException"/>
+    /// or <see cref="InvalidOperationException"/>).
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// For each agent G_k in <paramref name="agents"/> (processed in parallel with concurrency controlled by
+    /// <see cref="Multicore"/>), runs the control-cover reduction algorithm of
+    /// <see cref="ReduceSupervisor(DeterministicFiniteAutomaton, DeterministicFiniteAutomaton, long)"/> with the
+    /// disabled-event target set restricted to G_k's alphabet E_k. The resulting localized supervisor retains E_k
+    /// together with only those communication events outside E_k that label a non-self-loop transition in the
+    /// reduced automaton. Inputs are not mutated.
+    /// </para>
+    /// <para>
+    /// Complexity: Executes one supervisor reduction per agent (see
+    /// <see cref="ReduceSupervisor(DeterministicFiniteAutomaton, DeterministicFiniteAutomaton, long)"/>),
+    /// parallelized across worker threads.
+    /// </para>
+    /// <para>
+    /// References:
+    /// W. M. Wonham and K. Cai, "Supervisory Control of Discrete-Event Systems", Springer (Communications and
+    /// Control Engineering), 2019. doi:10.1007/978-3-319-77452-7;
+    /// R. Su and W. M. Wonham, "Supervisor Reduction for Discrete-Event Systems", Discrete Event Dynamic Systems
+    /// 14(1), 31-53, 2004. doi:10.1023/B:DISC.0000005009.40749.b6
+    /// </para>
+    /// </remarks>
     public static IEnumerable<DFA> LocalizeSupervisor(DFA globalPlant, DFA supervisor, IEnumerable<DFA> agents, long maxIt = long.MaxValue)
     {
         return agents.AsParallel().WithDegreeOfParallelism(NumberOfThreads).Select(Gk =>
@@ -768,12 +1294,43 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// [Experimental] Synthesizes a monolithic localized supervisor by decomposing the global supervisor.
+    /// [Experimental] Synthesizes a nonblocking monolithic supervisor for <paramref name="plants"/> and
+    /// <paramref name="specifications"/> and localizes it to each plant component.
     /// </summary>
-    /// <param name="plants">An enumerable collection of plant DFAs.</param>
-    /// <param name="specifications">An enumerable collection of specification DFAs.</param>
-    /// <param name="maxIt">The maximum number of iterations allowed.</param>
-    /// <returns>An enumerable collection of localized supervisor DFAs.</returns>
+    /// <param name="plants">
+    /// A non-empty, re-enumerable collection of plant component automata. Must not be <c>null</c>, empty, or contain
+    /// <c>null</c> elements (enumerated twice: once for parallel composition and once for localization).
+    /// </param>
+    /// <param name="specifications">
+    /// A non-empty collection of specification automata. Must not be <c>null</c>, empty, or contain <c>null</c>
+    /// elements.
+    /// </param>
+    /// <param name="maxIt">
+    /// Maximum cumulative number of mergibility stack iterations allowed per agent localization. Defaults to
+    /// <see cref="long.MaxValue"/>.
+    /// </param>
+    /// <returns>
+    /// A materialized array of localized supervisor automata, one per plant in <paramref name="plants"/> (in
+    /// unspecified parallel order).
+    /// </returns>
+    /// <exception cref="ArgumentNullException">
+    /// Thrown when <paramref name="plants"/> or <paramref name="specifications"/> is <c>null</c>.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when <paramref name="plants"/> or <paramref name="specifications"/> is empty.
+    /// </exception>
+    /// <exception cref="AggregateException">
+    /// Thrown when localization fails for one or more plant components (for example, when the synthesized monolithic
+    /// supervisor is empty or has states without outgoing transitions).
+    /// </exception>
+    /// <remarks>
+    /// Composes the global plant with <see cref="ParallelComposition(IEnumerable{DeterministicFiniteAutomaton}, bool)"/>,
+    /// computes the nonblocking monolithic supervisor via
+    /// <see cref="MonolithicSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, bool)"/>,
+    /// and delegates to
+    /// <see cref="LocalizeSupervisor(DeterministicFiniteAutomaton, DeterministicFiniteAutomaton, IEnumerable{DeterministicFiniteAutomaton}, long)"/>
+    /// (Wonham and Cai, 2019; Su and Wonham, 2004).
+    /// </remarks>
     public static IEnumerable<DFA> MonolithicLocalizedSupervisor(IEnumerable<DFA> plants, IEnumerable<DFA> specifications, long maxIt = long.MaxValue)
     {
         var plant = ParallelComposition(plants);
@@ -782,12 +1339,42 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// [Experimental] Synthesizes a monolithic reduced supervisor by reducing the composed supervisor.
+    /// [Experimental] Synthesizes a nonblocking monolithic supervisor for <paramref name="plants"/> and
+    /// <paramref name="specifications"/> and reduces it with
+    /// <see cref="ReduceSupervisor(DeterministicFiniteAutomaton, DeterministicFiniteAutomaton, long)"/>.
     /// </summary>
-    /// <param name="plants">An enumerable collection of plant DFAs.</param>
-    /// <param name="specifications">An enumerable collection of specification DFAs.</param>
-    /// <param name="maxIt">The maximum number of iterations allowed.</param>
-    /// <returns>A reduced DFA representing the synthesized supervisor.</returns>
+    /// <param name="plants">
+    /// A non-empty collection of plant component automata. Must not be <c>null</c>, empty, or contain <c>null</c>
+    /// elements.
+    /// </param>
+    /// <param name="specifications">
+    /// A non-empty collection of specification automata. Must not be <c>null</c>, empty, or contain <c>null</c>
+    /// elements.
+    /// </param>
+    /// <param name="maxIt">
+    /// Maximum cumulative number of mergibility stack iterations allowed during supervisor reduction. Defaults to
+    /// <see cref="long.MaxValue"/>.
+    /// </param>
+    /// <returns>
+    /// A new <see cref="DeterministicFiniteAutomaton"/> representing the reduced monolithic supervisor.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">
+    /// Thrown when <paramref name="plants"/> or <paramref name="specifications"/> is <c>null</c>.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when <paramref name="plants"/> or <paramref name="specifications"/> is empty, or when the synthesized
+    /// monolithic supervisor is empty.
+    /// </exception>
+    /// <exception cref="KeyNotFoundException">
+    /// Thrown when reduction encounters a plant or supervisor state without outgoing transitions.
+    /// </exception>
+    /// <remarks>
+    /// Composes the global plant with <see cref="ParallelComposition(IEnumerable{DeterministicFiniteAutomaton}, bool)"/>,
+    /// computes the nonblocking monolithic supervisor via
+    /// <see cref="MonolithicSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, bool)"/>,
+    /// and reduces it via <see cref="ReduceSupervisor(DeterministicFiniteAutomaton, DeterministicFiniteAutomaton, long)"/>
+    /// (Su and Wonham, 2004; Wonham and Cai, 2019).
+    /// </remarks>
     public static DFA MonolithicReducedSupervisor(IEnumerable<DFA> plants, IEnumerable<DFA> specifications, long maxIt = long.MaxValue)
     {
         var plant = ParallelComposition(plants);
@@ -796,12 +1383,53 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// [Experimental] Synthesizes a local modular localized supervisor by decomposing supervisors and localizing them.
+    /// [Experimental] Synthesizes nonconflicting local modular supervisors—one per specification—and localizes each
+    /// local supervisor to its directly participating plant components.
     /// </summary>
-    /// <param name="plants">An enumerable collection of plant DFAs.</param>
-    /// <param name="specifications">An enumerable collection of specification DFAs.</param>
-    /// <param name="maxIt">The maximum number of iterations allowed.</param>
-    /// <returns>An enumerable collection of localized supervisor DFAs.</returns>
+    /// <param name="plants">
+    /// A thread-safe re-enumerable collection of plant component automata (enumerated concurrently across
+    /// specifications). Must not be <c>null</c> or contain <c>null</c> elements.
+    /// </param>
+    /// <param name="specifications">
+    /// A non-empty collection of local specification automata, each sharing at least one event with at least one
+    /// plant in <paramref name="plants"/>. Must not be <c>null</c> or contain <c>null</c> elements.
+    /// </param>
+    /// <param name="maxIt">
+    /// Maximum cumulative number of mergibility stack iterations allowed per agent localization. Defaults to
+    /// <see cref="long.MaxValue"/>.
+    /// </param>
+    /// <returns>
+    /// A materialized array containing all localized supervisors flattened across all specifications (in unspecified
+    /// parallel order).
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="specifications"/> is <c>null</c>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when <paramref name="specifications"/> is empty or when the conflict check exceeds supported product
+    /// size limits.
+    /// </exception>
+    /// <exception cref="AggregateException">
+    /// Thrown when a parallel local-synthesis or localization task fails (for example, if <paramref name="plants"/>
+    /// is <c>null</c>, if a specification shares no events with any plant, or if localization fails on a component).
+    /// </exception>
+    /// <exception cref="Exception">
+    /// Thrown with message <c>"Conflicting Supervisors"</c> when <see cref="IsConflicting(IEnumerable{DeterministicFiniteAutomaton})"/>
+    /// detects a conflict among the synthesized local supervisors.
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// For each specification (in parallel, controlled by <see cref="Multicore"/>), selects the plants directly
+    /// sharing at least one event with that specification (unlike
+    /// <see cref="LocalModularSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton})"/>,
+    /// this does not take the transitive event-sharing closure across plants), composes them into a local plant,
+    /// synthesizes a nonblocking local supervisor, verifies global nonconflict of all local supervisors via
+    /// <see cref="IsConflicting(IEnumerable{DeterministicFiniteAutomaton})"/>, triggers <see cref="GC.Collect()"/>,
+    /// and localizes each local supervisor to its selected local plants via
+    /// <see cref="LocalizeSupervisor(DeterministicFiniteAutomaton, DeterministicFiniteAutomaton, IEnumerable{DeterministicFiniteAutomaton}, long)"/>.
+    /// </para>
+    /// <para>
+    /// References: de Queiroz and Cury (2000); Wonham and Cai (2019); Su and Wonham (2004).
+    /// </para>
+    /// </remarks>
     public static IEnumerable<DFA> LocalModularLocalizedSupervisor(IEnumerable<DFA> plants, IEnumerable<DFA> specifications, long maxIt = long.MaxValue)
     {
         var supervisors = specifications.AsParallel().WithDegreeOfParallelism(NumberOfThreads).Select(spec =>
@@ -819,12 +1447,51 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// [Experimental] Synthesizes a local modular reduced supervisor by reducing local supervisors.
+    /// [Experimental] Synthesizes nonconflicting local modular supervisors—one per specification—and reduces each
+    /// local supervisor relative to its local plant.
     /// </summary>
-    /// <param name="plants">An enumerable collection of plant DFAs.</param>
-    /// <param name="specifications">An enumerable collection of specification DFAs.</param>
-    /// <param name="maxIt">The maximum number of iterations allowed.</param>
-    /// <returns>An enumerable collection of reduced supervisor DFAs.</returns>
+    /// <param name="plants">
+    /// A thread-safe re-enumerable collection of plant component automata (enumerated concurrently across
+    /// specifications). Must not be <c>null</c> or contain <c>null</c> elements.
+    /// </param>
+    /// <param name="specifications">
+    /// A non-empty collection of local specification automata, each sharing at least one event with at least one
+    /// plant in <paramref name="plants"/>. Must not be <c>null</c> or contain <c>null</c> elements.
+    /// </param>
+    /// <param name="maxIt">
+    /// Maximum cumulative number of mergibility stack iterations allowed per local supervisor reduction. Defaults to
+    /// <see cref="long.MaxValue"/>.
+    /// </param>
+    /// <returns>
+    /// A materialized array containing one reduced local supervisor per specification (in unspecified parallel
+    /// order).
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="specifications"/> is <c>null</c>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when <paramref name="specifications"/> is empty or when the conflict check exceeds supported product
+    /// size limits.
+    /// </exception>
+    /// <exception cref="AggregateException">
+    /// Thrown when a parallel local-synthesis or reduction task fails (for example, if <paramref name="plants"/> is
+    /// <c>null</c>, if a specification shares no events with any plant, or if reduction fails on a local supervisor).
+    /// </exception>
+    /// <exception cref="Exception">
+    /// Thrown with message <c>"Conflicting Supervisors"</c> when <see cref="IsConflicting(IEnumerable{DeterministicFiniteAutomaton})"/>
+    /// detects a conflict among the synthesized local supervisors.
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// For each specification (in parallel, controlled by <see cref="Multicore"/>), selects the plants directly
+    /// sharing at least one event with that specification (without transitive closure over other plants), composes
+    /// them into a local plant, synthesizes a nonblocking local supervisor, verifies global nonconflict of all local
+    /// supervisors via <see cref="IsConflicting(IEnumerable{DeterministicFiniteAutomaton})"/>, triggers
+    /// <see cref="GC.Collect()"/>, and reduces each local supervisor via
+    /// <see cref="ReduceSupervisor(DeterministicFiniteAutomaton, DeterministicFiniteAutomaton, long)"/>.
+    /// </para>
+    /// <para>
+    /// References: de Queiroz and Cury (2000); Su and Wonham (2004).
+    /// </para>
+    /// </remarks>
     public static IEnumerable<DFA> LocalModularReducedSupervisor(IEnumerable<DFA> plants, IEnumerable<DFA> specifications, long maxIt = long.MaxValue)
     {
         var supervisors = specifications.AsParallel().WithDegreeOfParallelism(NumberOfThreads).Select(spec =>

@@ -14,18 +14,26 @@ namespace UltraDES
 {
 
     /// <summary>
-    /// Class State.
-    /// Implements the <see cref="UltraDES.AbstractState" />
+    /// Represents an atomic (single-component) state of a finite-state automaton, identified by a string alias and a
+    /// <see cref="Marking"/>.
     /// </summary>
-    /// <seealso cref="UltraDES.AbstractState" />
+    /// <remarks>
+    /// Two <see cref="State"/> instances are considered equal when both their <see cref="Alias"/> and
+    /// <see cref="AbstractState.Marking"/> match. Instances are immutable in their alias and marking once constructed.
+    /// </remarks>
     [Serializable]
     public class State : AbstractState
     {
         /// <summary>
-        /// Initializes a new instance of the <see cref="State"/> class.
+        /// Initializes a new instance of the <see cref="State"/> class with the specified alias and marking.
         /// </summary>
-        /// <param name="alias">The alias.</param>
-        /// <param name="marking">The marking.</param>
+        /// <param name="alias">
+        /// The textual name identifying the state. Should be non-<c>null</c> because <see cref="GetHashCode"/>
+        /// delegates to <see cref="string.GetHashCode()"/>.
+        /// </param>
+        /// <param name="marking">
+        /// The marking status of the state. Defaults to <see cref="UltraDES.Marking.Unmarked"/>.
+        /// </param>
         public State(string alias, Marking marking = Marking.Unmarked)
         {
             Alias = alias;
@@ -34,42 +42,52 @@ namespace UltraDES
 
 
         /// <summary>
-        /// Gets the alias.
+        /// Gets the textual name identifying this state.
         /// </summary>
-        /// <value>The alias.</value>
+        /// <value>The string alias supplied at construction.</value>
         public string Alias { get; }
 
         /// <summary>
-        /// Converts to marked.
+        /// Gets a marked representation of this state.
         /// </summary>
-        /// <value>To marked.</value>
+        /// <value>
+        /// This instance if it is already marked; otherwise, a new <see cref="State"/> with the same
+        /// <see cref="Alias"/> and <see cref="UltraDES.Marking.Marked"/>.
+        /// </value>
         public override AbstractState ToMarked => IsMarked ? this : new State(Alias, Marking.Marked);
 
 
         /// <summary>
-        /// Converts to unmarked.
+        /// Gets an unmarked representation of this state.
         /// </summary>
-        /// <value>To unmarked.</value>
+        /// <value>
+        /// This instance if it is already unmarked; otherwise, a new <see cref="State"/> with the same
+        /// <see cref="Alias"/> and <see cref="UltraDES.Marking.Unmarked"/>.
+        /// </value>
         public override AbstractState ToUnmarked => !IsMarked ? this : new State(Alias, Marking.Unmarked);
 
         /// <summary>
-        /// Gets the s.
+        /// Gets a newly allocated single-element array containing this state.
         /// </summary>
-        /// <value>The s.</value>
+        /// <value>An array of length 1 whose sole element is this <see cref="State"/> instance.</value>
         public override AbstractState[] S => new AbstractState[] {this};
         /// <summary>
-        /// Gets the flatten.
+        /// Gets this atomic state directly, as it is already flattened.
         /// </summary>
-        /// <value>The flatten.</value>
+        /// <value>This <see cref="State"/> instance.</value>
         public override AbstractState Flatten => this;
 
 
 
         /// <summary>
-        /// Determines whether the specified <see cref="System.Object" /> is equal to this instance.
+        /// Determines whether the specified object is a <see cref="State"/> with the same <see cref="Alias"/> and
+        /// <see cref="AbstractState.Marking"/> as this instance.
         /// </summary>
-        /// <param name="obj">The object to compare with the current object.</param>
-        /// <returns><c>true</c> if the specified <see cref="System.Object" /> is equal to this instance; otherwise, <c>false</c>.</returns>
+        /// <param name="obj">The object to compare with this state, or <c>null</c>.</param>
+        /// <returns>
+        /// <c>true</c> if <paramref name="obj"/> is a <see cref="State"/> (or derived type) with equal
+        /// <see cref="Alias"/> and <see cref="AbstractState.Marking"/>; otherwise, <c>false</c>.
+        /// </returns>
         public override bool Equals(object obj)
         {
             if (ReferenceEquals(this, obj)) return true;
@@ -85,26 +103,42 @@ namespace UltraDES
 
 
         /// <summary>
-        /// Merges the with.
+        /// Merges this state with another state into a <see cref="CompoundState"/>.
         /// </summary>
-        /// <param name="s2">The s2.</param>
-        /// <param name="allMarked">if set to <c>true</c> [all marked].</param>
-        /// <returns>AbstractCompoundState.</returns>
+        /// <param name="s2">The state to append after this state. Must not be <c>null</c>.</param>
+        /// <param name="allMarked">
+        /// If <c>true</c>, the merged state is marked only if both this state and <paramref name="s2"/> are marked;
+        /// if <c>false</c>, it is marked if at least one of them is marked.
+        /// </param>
+        /// <returns>
+        /// A new <see cref="CompoundState"/> whose components are this state followed by <c>s2.S</c>.
+        /// </returns>
+        /// <remarks>
+        /// The resulting marking is computed from the markings of this state and <paramref name="s2"/> directly,
+        /// rather than recomputing from the individual components of <paramref name="s2"/>. Time and space complexity
+        /// are O(|<paramref name="s2"/>.S|).
+        /// </remarks>
         //public override AbstractCompoundState MergeWith(AbstractState s2, bool allMarked) => new CompoundState(new[] { this, s2 }, allMarked);
-        public override AbstractCompoundState MergeWith(AbstractState s2, bool allMarked) => new CompoundState(S.Concat(s2.S).ToArray(), allMarked);
+        public override AbstractCompoundState MergeWith(AbstractState s2, bool allMarked)
+        {
+            // Use the marking of the two states themselves: s2 may be a compound state whose own marking differs
+            // from the marking of its components (e.g. a subset state marked because ONE member is marked).
+            var marked = allMarked ? IsMarked && s2.IsMarked : IsMarked || s2.IsMarked;
+            return new CompoundState(S.Concat(s2.S).ToArray(), marked ? Marking.Marked : Marking.Unmarked);
+        }
 
 
         /// <summary>
-        /// Returns a hash code for this instance.
+        /// Returns a hash code derived from <see cref="Alias"/>.
         /// </summary>
-        /// <returns>A hash code for this instance, suitable for use in hashing algorithms and data structures like a hash table.</returns>
+        /// <returns>The hash code of <see cref="Alias"/>.</returns>
         public override int GetHashCode() => Alias.GetHashCode();
 
 
         /// <summary>
-        /// Returns a <see cref="System.String" /> that represents this instance.
+        /// Returns <see cref="Alias"/> as the string representation of this state.
         /// </summary>
-        /// <returns>A <see cref="System.String" /> that represents this instance.</returns>
+        /// <returns>The value of <see cref="Alias"/>.</returns>
         public override string ToString() => Alias;
     }
 }

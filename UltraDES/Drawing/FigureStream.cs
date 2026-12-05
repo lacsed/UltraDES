@@ -14,16 +14,20 @@ using System.IO;
 namespace UltraDES
 {
     /// <summary>
-    /// Class FigureStream.
+    /// Internal helper that emits low-level SVG and LaTeX/TikZ drawing primitives (headers, states, arrows, lines,
+    /// curved transitions, self-loops, and labels) to a <see cref="StreamWriter"/>.
     /// </summary>
     internal static class FigureStream
     {
         /// <summary>
-        /// Writes the SVG header.
+        /// Writes the XML declaration, SVG 1.0 DOCTYPE, and opening <c>&lt;svg&gt;</c> tag with the specified canvas
+        /// dimensions to <paramref name="file"/>.
         /// </summary>
-        /// <param name="file">The file.</param>
-        /// <param name="width">The width.</param>
-        /// <param name="heigth">The heigth.</param>
+        /// <param name="file">The output stream writer. Must not be <c>null</c>.</param>
+        /// <param name="width">Canvas width in pixels (rounded to the nearest integer).</param>
+        /// <param name="heigth">Canvas height in pixels (rounded to the nearest integer).</param>
+        /// <exception cref="IOException">Thrown if an I/O error occurs while writing to <paramref name="file"/>.</exception>
+        /// <exception cref="ObjectDisposedException">Thrown if <paramref name="file"/> is already closed or disposed.</exception>
         public static void WriteSVGHeader(StreamWriter file, double width, double heigth)
         {
             string widthString = Drawing.round(width, 0);
@@ -36,11 +40,19 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Writes the latex header.
+        /// Writes the LaTeX <c>\centering</c> command and opening <c>\begin{tikzpicture}</c> environment with default
+        /// node styling to <paramref name="file"/>.
         /// </summary>
-        /// <param name="file">The file.</param>
-        /// <param name="width">The width.</param>
-        /// <param name="heigth">The heigth.</param>
+        /// <param name="file">The output stream writer. Must not be <c>null</c>.</param>
+        /// <param name="width">
+        /// Canvas width parameter retained for signature symmetry with
+        /// <see cref="WriteSVGHeader(StreamWriter, double, double)"/>; unused in the TikZ output.
+        /// </param>
+        /// <param name="heigth">
+        /// Canvas height parameter retained for signature symmetry; unused in the TikZ output.
+        /// </param>
+        /// <exception cref="IOException">Thrown if an I/O error occurs while writing to <paramref name="file"/>.</exception>
+        /// <exception cref="ObjectDisposedException">Thrown if <paramref name="file"/> is already closed or disposed.</exception>
         public static void WriteLatexHeader(StreamWriter file, double width, double heigth)
         {
             file.WriteLine("\\centering");
@@ -49,29 +61,36 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Writes the SVG end.
+        /// Writes the closing <c>&lt;/svg&gt;</c> tag to <paramref name="file"/>.
         /// </summary>
-        /// <param name="file">The file.</param>
+        /// <param name="file">The output stream writer. Must not be <c>null</c>.</param>
+        /// <exception cref="IOException">Thrown if an I/O error occurs while writing to <paramref name="file"/>.</exception>
+        /// <exception cref="ObjectDisposedException">Thrown if <paramref name="file"/> is already closed or disposed.</exception>
         public static void WriteSVGEnd(StreamWriter file)
         {
             file.WriteLine("</svg>");
         }
 
         /// <summary>
-        /// Writes the latex end.
+        /// Writes the closing <c>\end{tikzpicture}</c> directive to <paramref name="file"/>.
         /// </summary>
-        /// <param name="file">The file.</param>
+        /// <param name="file">The output stream writer. Must not be <c>null</c>.</param>
+        /// <exception cref="IOException">Thrown if an I/O error occurs while writing to <paramref name="file"/>.</exception>
+        /// <exception cref="ObjectDisposedException">Thrown if <paramref name="file"/> is already closed or disposed.</exception>
         public static void WriteLatexEnd(StreamWriter file)
         {
             file.WriteLine("\\end{tikzpicture}");
         }
 
         /// <summary>
-        /// Draws the state of the SVG.
+        /// Emits SVG elements for a single automaton state: an outer circle, a concentric inner circle of radius
+        /// <c>radius - 4</c> when the state is marked, and the state's alias centered inside.
         /// </summary>
-        /// <param name="file">The file.</param>
-        /// <param name="state">The state.</param>
-        /// <param name="radius">The radius.</param>
+        /// <param name="file">The output stream writer. Must not be <c>null</c>.</param>
+        /// <param name="state">The positioned state containing coordinates, alias, and marking status. Must not be <c>null</c>.</param>
+        /// <param name="radius">The outer circle radius in pixels.</param>
+        /// <exception cref="IOException">Thrown if an I/O error occurs while writing to <paramref name="file"/>.</exception>
+        /// <exception cref="ObjectDisposedException">Thrown if <paramref name="file"/> is already closed or disposed.</exception>
         public static void drawSVGState(StreamWriter file, DrawingState state, int radius)
         {
             string y = Drawing.round(state.position.Y);
@@ -90,12 +109,15 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Draws the state of the latex.
+        /// Emits TikZ commands for a single automaton state: an outer circle, a concentric inner circle of radius
+        /// <c>radius - 4</c> when the state is marked, and the state's alias formatted in math mode.
         /// </summary>
-        /// <param name="file">The file.</param>
-        /// <param name="state">The state.</param>
-        /// <param name="radius">The radius.</param>
-        /// <param name="fontSize">Size of the font.</param>
+        /// <param name="file">The output stream writer. Must not be <c>null</c>.</param>
+        /// <param name="state">The positioned state containing coordinates, alias, and marking status. Must not be <c>null</c>.</param>
+        /// <param name="radius">The outer circle radius in TikZ coordinate units.</param>
+        /// <param name="fontSize">LaTeX font-size command name without leading backslash (e.g., <c>"normalsize"</c>).</param>
+        /// <exception cref="IOException">Thrown if an I/O error occurs while writing to <paramref name="file"/>.</exception>
+        /// <exception cref="ObjectDisposedException">Thrown if <paramref name="file"/> is already closed or disposed.</exception>
         public static void drawLatexState(StreamWriter file, DrawingState state, int radius, string fontSize)
         {
             string y = Drawing.round(state.position.Y);
@@ -111,12 +133,15 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Draws the SVG arrow.
+        /// Emits a filled black SVG triangular arrowhead (<c>&lt;polygon&gt;</c>) of length 15 and half-opening angle
+        /// 15 degrees (<c>π/12</c> rad), rotated around <paramref name="inclinationReference"/>.
         /// </summary>
-        /// <param name="file">The file.</param>
-        /// <param name="arrowLocation">The arrow location.</param>
-        /// <param name="arrowInclination">The arrow inclination.</param>
-        /// <param name="inclinationReference">The inclination reference.</param>
+        /// <param name="file">The output stream writer. Must not be <c>null</c>.</param>
+        /// <param name="arrowLocation">The tip coordinates of the arrowhead before rotation.</param>
+        /// <param name="arrowInclination">Orientation angle in radians (converted to negated degrees for SVG rotation).</param>
+        /// <param name="inclinationReference">The pivot point around which the SVG rotation transform is applied.</param>
+        /// <exception cref="IOException">Thrown if an I/O error occurs while writing to <paramref name="file"/>.</exception>
+        /// <exception cref="ObjectDisposedException">Thrown if <paramref name="file"/> is already closed or disposed.</exception>
         public static void drawSVGArrow(StreamWriter file, Vector arrowLocation, double arrowInclination, Vector inclinationReference)
         {
 
@@ -152,12 +177,15 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Draws the latex arrow.
+        /// Emits a filled black TikZ triangular arrowhead of length 15 and half-opening angle 15 degrees
+        /// (<c>π/12</c> rad), rotated around <paramref name="inclinationReference"/>.
         /// </summary>
-        /// <param name="file">The file.</param>
-        /// <param name="arrowLocation">The arrow location.</param>
-        /// <param name="arrowInclination">The arrow inclination.</param>
-        /// <param name="inclinationReference">The inclination reference.</param>
+        /// <param name="file">The output stream writer. Must not be <c>null</c>.</param>
+        /// <param name="arrowLocation">The tip coordinates of the arrowhead before rotation.</param>
+        /// <param name="arrowInclination">Orientation angle in radians (converted to degrees for TikZ <c>rotate around</c>).</param>
+        /// <param name="inclinationReference">The pivot point around which the rotation is applied.</param>
+        /// <exception cref="IOException">Thrown if an I/O error occurs while writing to <paramref name="file"/>.</exception>
+        /// <exception cref="ObjectDisposedException">Thrown if <paramref name="file"/> is already closed or disposed.</exception>
         public static void drawLatexArrow(StreamWriter file, Vector arrowLocation, double arrowInclination, Vector inclinationReference)
         {
             int arrowLength = 15;
@@ -190,13 +218,16 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Draws the SVG line.
+        /// Emits a black SVG <c>&lt;line&gt;</c> segment between <paramref name="originPosition"/> and
+        /// <paramref name="destinationPosition"/> rotated around <paramref name="inclinationReference"/>.
         /// </summary>
-        /// <param name="file">The file.</param>
-        /// <param name="originPosition">The origin position.</param>
-        /// <param name="destinationPosition">The destination position.</param>
-        /// <param name="inclination">The inclination.</param>
-        /// <param name="inclinationReference">The inclination reference.</param>
+        /// <param name="file">The output stream writer. Must not be <c>null</c>.</param>
+        /// <param name="originPosition">The unrotated start point of the line segment.</param>
+        /// <param name="destinationPosition">The unrotated end point of the line segment.</param>
+        /// <param name="inclination">The rotation angle in radians (converted to degrees for SVG <c>rotate</c>).</param>
+        /// <param name="inclinationReference">The pivot point for the rotation transform.</param>
+        /// <exception cref="IOException">Thrown if an I/O error occurs while writing to <paramref name="file"/>.</exception>
+        /// <exception cref="ObjectDisposedException">Thrown if <paramref name="file"/> is already closed or disposed.</exception>
         public static void drawSVGLine(StreamWriter file, Vector originPosition, Vector destinationPosition, double inclination, Vector inclinationReference)
         {
             string x1 = Drawing.round(originPosition.X);
@@ -215,13 +246,16 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Draws the latex line.
+        /// Emits a black TikZ straight line segment between <paramref name="originPosition"/> and
+        /// <paramref name="destinationPosition"/> rotated around <paramref name="inclinationReference"/>.
         /// </summary>
-        /// <param name="file">The file.</param>
-        /// <param name="originPosition">The origin position.</param>
-        /// <param name="destinationPosition">The destination position.</param>
-        /// <param name="inclination">The inclination.</param>
-        /// <param name="inclinationReference">The inclination reference.</param>
+        /// <param name="file">The output stream writer. Must not be <c>null</c>.</param>
+        /// <param name="originPosition">The unrotated start point of the line segment.</param>
+        /// <param name="destinationPosition">The unrotated end point of the line segment.</param>
+        /// <param name="inclination">The rotation angle in radians (negated and converted to degrees for TikZ <c>rotate around</c>).</param>
+        /// <param name="inclinationReference">The pivot point for the rotation.</param>
+        /// <exception cref="IOException">Thrown if an I/O error occurs while writing to <paramref name="file"/>.</exception>
+        /// <exception cref="ObjectDisposedException">Thrown if <paramref name="file"/> is already closed or disposed.</exception>
         public static void drawLatexLine(StreamWriter file, Vector originPosition, Vector destinationPosition, double inclination, Vector inclinationReference)
         {
             string x1 = Drawing.round(originPosition.X);
@@ -242,14 +276,24 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Draws the line transition.
+        /// Emits an SVG straight-line transition (line segment, arrowhead, and event label) from
+        /// <paramref name="origin"/> to <paramref name="destination"/>, offsetting it perpendicularly by
+        /// <see cref="Constants.TRANSITION_OFFSET"/> when a reverse transition also exists.
         /// </summary>
-        /// <param name="file">The file.</param>
-        /// <param name="origin">The origin.</param>
-        /// <param name="destination">The destination.</param>
-        /// <param name="transitionName">Name of the transition.</param>
-        /// <param name="fontFill">The font fill.</param>
-        /// <param name="fontSize">Size of the font.</param>
+        /// <param name="file">The output stream writer. Must not be <c>null</c>.</param>
+        /// <param name="origin">The source state. Must not be <c>null</c>.</param>
+        /// <param name="destination">The target state. Must not be <c>null</c>.</param>
+        /// <param name="transitionName">The label text for the transition event(s).</param>
+        /// <param name="fontFill">SVG <c>stroke</c> attribute value for the label text (e.g., <c>"none"</c>).</param>
+        /// <param name="fontSize">Font size in pixels for the transition label.</param>
+        /// <exception cref="IOException">Thrown if an I/O error occurs while writing to <paramref name="file"/>.</exception>
+        /// <exception cref="ObjectDisposedException">Thrown if <paramref name="file"/> is already closed or disposed.</exception>
+        /// <remarks>
+        /// Note that in the current implementation the computed label coordinates (<c>x</c>, <c>y</c>) are not copied
+        /// into <c>textPoint</c>, so the label text is emitted at <c>(0, 0)</c>.
+        /// <see cref="drawFigureSVG(StreamWriter, Dictionary{string, DrawingState})"/> uses
+        /// <see cref="drawCurveTransition2(StreamWriter, DrawingState, DrawingState, string, string, int)"/> instead.
+        /// </remarks>
         public static void drawLineTransition(StreamWriter file, DrawingState origin, DrawingState destination, 
             string transitionName, string fontFill, int fontSize)
         {
@@ -312,13 +356,17 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Draws the line transition latex.
+        /// Emits a TikZ straight-line transition (line segment, arrowhead, and rotated label) from
+        /// <paramref name="origin"/> to <paramref name="destination"/>, offsetting it perpendicularly by
+        /// <see cref="Constants.TRANSITION_OFFSET"/> when a reverse transition exists.
         /// </summary>
-        /// <param name="file">The file.</param>
-        /// <param name="origin">The origin.</param>
-        /// <param name="destination">The destination.</param>
-        /// <param name="transitionName">Name of the transition.</param>
-        /// <param name="fontSize">Size of the font.</param>
+        /// <param name="file">The output stream writer. Must not be <c>null</c>.</param>
+        /// <param name="origin">The source state. Must not be <c>null</c>.</param>
+        /// <param name="destination">The target state. Must not be <c>null</c>.</param>
+        /// <param name="transitionName">The label text for the transition event(s).</param>
+        /// <param name="fontSize">LaTeX font-size command name without leading backslash.</param>
+        /// <exception cref="IOException">Thrown if an I/O error occurs while writing to <paramref name="file"/>.</exception>
+        /// <exception cref="ObjectDisposedException">Thrown if <paramref name="file"/> is already closed or disposed.</exception>
         public static void drawLineTransitionLatex(StreamWriter file, DrawingState origin, DrawingState destination, string transitionName, string fontSize)
         {
             Vector length;
@@ -369,14 +417,22 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Draws the curve transition2.
+        /// Emits an SVG quadratic Bezier curved transition, arrowhead, and midpoint label from
+        /// <paramref name="origin"/> to <paramref name="destination"/>.
         /// </summary>
-        /// <param name="file">The file.</param>
-        /// <param name="origin">The origin.</param>
-        /// <param name="destination">The destination.</param>
-        /// <param name="transitionName">Name of the transition.</param>
-        /// <param name="fontFill">The font fill.</param>
-        /// <param name="fontSize">Size of the font.</param>
+        /// <param name="file">The output stream writer. Must not be <c>null</c>.</param>
+        /// <param name="origin">The source state. Must not be <c>null</c>.</param>
+        /// <param name="destination">The target state. Must not be <c>null</c>.</param>
+        /// <param name="transitionName">The label text for the transition event(s).</param>
+        /// <param name="fontFill">SVG <c>stroke</c> attribute value for the label text (e.g., <c>"none"</c>).</param>
+        /// <param name="fontSize">Font size in pixels for the label text.</param>
+        /// <exception cref="IOException">Thrown if an I/O error occurs while writing to <paramref name="file"/>.</exception>
+        /// <exception cref="ObjectDisposedException">Thrown if <paramref name="file"/> is already closed or disposed.</exception>
+        /// <remarks>
+        /// Emits a relative SVG quadratic Bezier path (<c>q</c>) whose control-point arch height is one third of the
+        /// inter-perimeter distance, rotated into the orientation from <paramref name="origin"/> to
+        /// <paramref name="destination"/>.
+        /// </remarks>
         public static void drawCurveTransition2(StreamWriter file, DrawingState origin, DrawingState destination, string transitionName, string fontFill, int fontSize)
         {
             Vector stateDistance = destination.position - origin.position;
@@ -445,13 +501,20 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Draws the curve transition latex.
+        /// Emits a TikZ cubic Bezier curved transition, arrowhead, and label from <paramref name="origin"/> to
+        /// <paramref name="destination"/>.
         /// </summary>
-        /// <param name="file">The file.</param>
-        /// <param name="origin">The origin.</param>
-        /// <param name="destination">The destination.</param>
-        /// <param name="transitionName">Name of the transition.</param>
-        /// <param name="fontSize">Size of the font.</param>
+        /// <param name="file">The output stream writer. Must not be <c>null</c>.</param>
+        /// <param name="origin">The source state. Must not be <c>null</c>.</param>
+        /// <param name="destination">The target state. Must not be <c>null</c>.</param>
+        /// <param name="transitionName">The label text for the transition event(s).</param>
+        /// <param name="fontSize">LaTeX font-size command name without leading backslash.</param>
+        /// <exception cref="IOException">Thrown if an I/O error occurs while writing to <paramref name="file"/>.</exception>
+        /// <exception cref="ObjectDisposedException">Thrown if <paramref name="file"/> is already closed or disposed.</exception>
+        /// <remarks>
+        /// Draws a smooth TikZ cubic curve (<c>.. controls (...) and (...) ..</c>) departing the origin circle at
+        /// <c>π/8</c> rad and rotated around the origin state's center.
+        /// </remarks>
         public static void drawCurveTransitionLatex(StreamWriter file, DrawingState origin, DrawingState destination, string transitionName, string fontSize)
         {
             Vector startArc = new Vector();
@@ -529,14 +592,17 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Draws the automatic transition.
+        /// Emits an SVG self-loop (cubic Bezier loop, arrowhead, and event label) attached to a state at
+        /// <paramref name="stateCoord"/> oriented along <paramref name="angle"/>.
         /// </summary>
-        /// <param name="file">The file.</param>
-        /// <param name="stateCoord">The state coord.</param>
-        /// <param name="angle">The angle.</param>
-        /// <param name="statesName">Name of the states.</param>
-        /// <param name="fontFill">The font fill.</param>
-        /// <param name="fontSize">Size of the font.</param>
+        /// <param name="file">The output stream writer. Must not be <c>null</c>.</param>
+        /// <param name="stateCoord">Center coordinates of the state.</param>
+        /// <param name="angle">Outward orientation angle of the self-loop, in radians.</param>
+        /// <param name="statesName">Event label text displayed alongside the self-loop.</param>
+        /// <param name="fontFill">SVG <c>stroke</c> attribute value for the label text.</param>
+        /// <param name="fontSize">Font size in pixels for the label text.</param>
+        /// <exception cref="IOException">Thrown if an I/O error occurs while writing to <paramref name="file"/>.</exception>
+        /// <exception cref="ObjectDisposedException">Thrown if <paramref name="file"/> is already closed or disposed.</exception>
         public static void drawAutoTransition(StreamWriter file, Vector stateCoord, double angle, string statesName, string fontFill, int fontSize)  //angulo em radianos
         {
             double gapValue = 6;
@@ -597,12 +663,15 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Draws the automatic transition latex.
+        /// Emits a TikZ self-loop (cubic Bezier loop, arrowhead, and <c>\normalsize</c> event label) attached to a
+        /// state at <paramref name="stateCoord"/> oriented along <paramref name="angle"/>.
         /// </summary>
-        /// <param name="file">The file.</param>
-        /// <param name="stateCoord">The state coord.</param>
-        /// <param name="angle">The angle.</param>
-        /// <param name="eventsName">Name of the events.</param>
+        /// <param name="file">The output stream writer. Must not be <c>null</c>.</param>
+        /// <param name="stateCoord">Center coordinates of the state.</param>
+        /// <param name="angle">Outward orientation angle of the self-loop, in radians.</param>
+        /// <param name="eventsName">Event label text displayed alongside the self-loop.</param>
+        /// <exception cref="IOException">Thrown if an I/O error occurs while writing to <paramref name="file"/>.</exception>
+        /// <exception cref="ObjectDisposedException">Thrown if <paramref name="file"/> is already closed or disposed.</exception>
         public static void drawAutoTransitionLatex(StreamWriter file, Vector stateCoord, double angle, string eventsName)  //angulo em radianos
         {
             //angle *= -1;
@@ -683,15 +752,18 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Writes the text SVG.
+        /// Emits a centered SVG <c>&lt;text&gt;</c> element at <paramref name="position"/>, flipping angles in
+        /// <c>(90°, 270°)</c> by 180° so the label remains upright.
         /// </summary>
-        /// <param name="file">The file.</param>
-        /// <param name="position">The position.</param>
-        /// <param name="text">The text.</param>
-        /// <param name="thetaInRad">The theta in RAD.</param>
-        /// <param name="gap">The gap.</param>
-        /// <param name="fontFill">The font fill.</param>
-        /// <param name="fontSize">Size of the font.</param>
+        /// <param name="file">The output stream writer. Must not be <c>null</c>.</param>
+        /// <param name="position">The anchor coordinates (<c>x</c>, <c>y</c>) of the text.</param>
+        /// <param name="text">The label text to emit.</param>
+        /// <param name="thetaInRad">Desired inclination angle in radians.</param>
+        /// <param name="gap">Additional <c>dx</c>/<c>dy</c> offset applied to the text anchor.</param>
+        /// <param name="fontFill">Value written to the SVG <c>stroke</c> attribute (fill is fixed to <c>"black"</c>).</param>
+        /// <param name="fontSize">Font size in pixels.</param>
+        /// <exception cref="IOException">Thrown if an I/O error occurs while writing to <paramref name="file"/>.</exception>
+        /// <exception cref="ObjectDisposedException">Thrown if <paramref name="file"/> is already closed or disposed.</exception>
         public static void writeTextSVG(StreamWriter file, Vector position, string text, double thetaInRad, Vector gap, string fontFill, int fontSize)
         {
             //Vector pontoRound = new Vector(Math.Round(ponto.X), Math.Round(ponto.Y));
@@ -717,13 +789,16 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Writes the text latex.
+        /// Emits a TikZ math-mode text node at <paramref name="position"/>, flipping angles in <c>(90°, 270°)</c> by
+        /// 180° so the label remains upright.
         /// </summary>
-        /// <param name="file">The file.</param>
-        /// <param name="position">The position.</param>
-        /// <param name="text">The text.</param>
-        /// <param name="fontSize">Size of the font.</param>
-        /// <param name="thetaInRad">The theta in RAD.</param>
+        /// <param name="file">The output stream writer. Must not be <c>null</c>.</param>
+        /// <param name="position">The node coordinates.</param>
+        /// <param name="text">The LaTeX math-mode label content (wrapped in <c>$...$</c>).</param>
+        /// <param name="fontSize">LaTeX font-size command name without leading backslash (e.g., <c>"normalsize"</c>).</param>
+        /// <param name="thetaInRad">Desired inclination angle in radians.</param>
+        /// <exception cref="IOException">Thrown if an I/O error occurs while writing to <paramref name="file"/>.</exception>
+        /// <exception cref="ObjectDisposedException">Thrown if <paramref name="file"/> is already closed or disposed.</exception>
         public static void writeTextLatex(StreamWriter file, Vector position, string text, string fontSize, double thetaInRad)
         {
             if (thetaInRad<0) thetaInRad += 2 * Math.PI;
@@ -747,10 +822,28 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Draws the figure SVG.
+        /// Emits all transition curves, self-loops, and the initial-state entry arrow in SVG format for every state in
+        /// <paramref name="statesList"/>.
         /// </summary>
-        /// <param name="file">The file.</param>
-        /// <param name="statesList">The states list.</param>
+        /// <param name="file">The output stream writer. Must not be <c>null</c>.</param>
+        /// <param name="statesList">
+        /// Dictionary mapping state aliases to positioned <see cref="DrawingState"/> objects with populated incident
+        /// transitions. Must not be <c>null</c>.
+        /// </param>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// Thrown if a non-initial state has a self-loop and no other non-zero-angle incident transitions (leaving the
+        /// sorted angle list empty when indexing <c>angles[0]</c>).
+        /// </exception>
+        /// <exception cref="IOException">Thrown if an I/O error occurs while writing to <paramref name="file"/>.</exception>
+        /// <exception cref="ObjectDisposedException">Thrown if <paramref name="file"/> is already closed or disposed.</exception>
+        /// <remarks>
+        /// Transitions between distinct states are rendered with
+        /// <see cref="drawCurveTransition2(StreamWriter, DrawingState, DrawingState, string, string, int)"/>.
+        /// Self-loops on non-initial states are placed in an angular gap computed from sorted incident edge angles;
+        /// self-loops on the initial state are placed at <c>3π/4</c> rad. Note that the initial-state entry arrow is
+        /// emitted inside the inner outgoing-transition loop, so it is drawn once per outgoing target group of the
+        /// initial state (and omitted if the initial state has no outgoing transitions).
+        /// </remarks>
         public static void drawFigureSVG(StreamWriter file, Dictionary<string, DrawingState> statesList)
         {
             Vector length = new Vector();
@@ -842,11 +935,27 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Draws the figure latex.
+        /// Emits all transition curves, self-loops, and the initial-state entry arrow in LaTeX/TikZ format for every
+        /// state in <paramref name="statesList"/>.
         /// </summary>
-        /// <param name="file">The file.</param>
-        /// <param name="statesList">The states list.</param>
-        /// <param name="fontSize">Size of the font.</param>
+        /// <param name="file">The output stream writer. Must not be <c>null</c>.</param>
+        /// <param name="statesList">
+        /// Dictionary mapping state aliases to positioned <see cref="DrawingState"/> objects with populated incident
+        /// transitions. Must not be <c>null</c>.
+        /// </param>
+        /// <param name="fontSize">LaTeX font-size command name without leading backslash (e.g., <c>"normalsize"</c>).</param>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// Thrown if a non-initial state has a self-loop and no other non-zero-angle incident transitions (leaving the
+        /// sorted angle list empty when indexing <c>angles[0]</c>).
+        /// </exception>
+        /// <exception cref="IOException">Thrown if an I/O error occurs while writing to <paramref name="file"/>.</exception>
+        /// <exception cref="ObjectDisposedException">Thrown if <paramref name="file"/> is already closed or disposed.</exception>
+        /// <remarks>
+        /// Mirrors <see cref="drawFigureSVG(StreamWriter, Dictionary{string, DrawingState})"/> using
+        /// <see cref="drawCurveTransitionLatex(StreamWriter, DrawingState, DrawingState, string, string)"/> and
+        /// <see cref="drawAutoTransitionLatex(StreamWriter, Vector, double, string)"/>. As in the SVG version, the
+        /// initial-state entry arrow is emitted inside the inner outgoing-transition loop.
+        /// </remarks>
         public static void drawFigureLatex(StreamWriter file, Dictionary<string, DrawingState> statesList, string fontSize)
         {
             Vector length = new Vector();

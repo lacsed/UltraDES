@@ -11,9 +11,19 @@ namespace UltraDES
 {
     
     /// <summary>
-    /// (Serializable)a abstract event.
+    /// Represents the abstract base class for discrete event symbols that label transitions in an automaton.
     /// </summary>
-    /// <remarks>Lucas Alves, 11/01/2016.</remarks>
+    /// <remarks>
+    /// <para>
+    /// Inherits from <see cref="Symbol"/> so that events can be used directly as atomic symbols in regular
+    /// expressions. In the Ramadge–Wonham supervisory control framework, the event alphabet is partitioned into
+    /// controllable and uncontrollable events, captured by <see cref="Controllability"/>.
+    /// </para>
+    /// <para>
+    /// Reference: P. J. Ramadge and W. M. Wonham, "Supervisory Control of a Class of Discrete Event Processes",
+    /// SIAM Journal on Control and Optimization 25(1), 206-230, 1987. doi:10.1137/0325013
+    /// </para>
+    /// </remarks>
     
 
     [Serializable]
@@ -21,18 +31,24 @@ namespace UltraDES
     {
         
         /// <summary>
-        /// Gets or sets the controllability.
+        /// Gets or sets the controllability classification of this event.
         /// </summary>
-        /// <value>The controllability.</value>
+        /// <value>
+        /// <see cref="UltraDES.Controllability.Controllable"/> if a supervisor is permitted to disable this event;
+        /// otherwise, <see cref="UltraDES.Controllability.Uncontrollable"/>.
+        /// </value>
         
 
         public Controllability Controllability { get; protected set; }
 
         
         /// <summary>
-        /// Gets a value indicating whether this object is controllable.
+        /// Gets a value indicating whether this event can be disabled by a supervisor.
         /// </summary>
-        /// <value>true if this object is controllable, false if not.</value>
+        /// <value>
+        /// <c>true</c> if <see cref="Controllability"/> is <see cref="UltraDES.Controllability.Controllable"/>;
+        /// otherwise, <c>false</c>.
+        /// </value>
         
 
         public bool IsControllable
@@ -42,43 +58,44 @@ namespace UltraDES
 
         
         /// <summary>
-        /// Returns a string that represents the current object.
+        /// Returns the textual label representing this event.
         /// </summary>
-        /// <returns>A string that represents the current object.</returns>
-        /// <remarks>Lucas Alves, 15/01/2016.</remarks>
+        /// <returns>A string that identifies this event.</returns>
         
 
         public abstract override string ToString();
 
         
         /// <summary>
-        /// Serves as the default hash function.
+        /// Returns a hash code consistent with <see cref="Equals(object)"/> for this event.
         /// </summary>
-        /// <returns>A hash code for the current object.</returns>
-        /// <remarks>Lucas Alves, 15/01/2016.</remarks>
+        /// <returns>A 32-bit signed integer hash code for this event.</returns>
         
 
         public abstract override int GetHashCode();
 
         
         /// <summary>
-        /// Determines whether the specified object is equal to the current object.
+        /// Determines whether the specified object represents an event equal to this instance.
         /// </summary>
-        /// <param name="obj">The object to compare with the current object.</param>
-        /// <returns>true if the specified object  is equal to the current object; otherwise, false.</returns>
-        /// <remarks>Lucas Alves, 15/01/2016.</remarks>
+        /// <param name="obj">The object to compare with this event, or <c>null</c>.</param>
+        /// <returns>
+        /// <c>true</c> if <paramref name="obj"/> is an equivalent event; otherwise, <c>false</c>.
+        /// </returns>
         
 
         public abstract override bool Equals(object obj);
 
         
         /// <summary>
-        /// Equality operator.
+        /// Determines whether two <see cref="AbstractEvent"/> instances are equal.
         /// </summary>
-        /// <param name="a">The AbstractEvent to process.</param>
-        /// <param name="b">The AbstractEvent to process.</param>
-        /// <returns>The result of the operation.</returns>
-        /// <remarks>Lucas Alves, 11/01/2016.</remarks>
+        /// <param name="a">The first event to compare, or <c>null</c>.</param>
+        /// <param name="b">The second event to compare, or <c>null</c>.</param>
+        /// <returns>
+        /// <c>true</c> if both references are <c>null</c> or if <paramref name="a"/> is non-<c>null</c> and
+        /// <c>a.Equals(b)</c> returns <c>true</c>; otherwise, <c>false</c>.
+        /// </returns>
         
 
         public static bool operator ==(AbstractEvent a, AbstractEvent b)
@@ -92,12 +109,13 @@ namespace UltraDES
 
         
         /// <summary>
-        /// Inequality operator.
+        /// Determines whether two <see cref="AbstractEvent"/> instances are not equal.
         /// </summary>
-        /// <param name="a">The AbstractEvent to process.</param>
-        /// <param name="b">The AbstractEvent to process.</param>
-        /// <returns>The result of the operation.</returns>
-        /// <remarks>Lucas Alves, 11/01/2016.</remarks>
+        /// <param name="a">The first event to compare, or <c>null</c>.</param>
+        /// <param name="b">The second event to compare, or <c>null</c>.</param>
+        /// <returns>
+        /// <c>true</c> if <paramref name="a"/> and <paramref name="b"/> are not equal; otherwise, <c>false</c>.
+        /// </returns>
         
 
         public static bool operator !=(AbstractEvent a, AbstractEvent b)
@@ -108,19 +126,22 @@ namespace UltraDES
 
     
     /// <summary>
-    /// Values that represent controllabilities.
+    /// Specifies whether an event in a discrete event system can be prevented (disabled) by a supervisor.
     /// </summary>
-    /// <remarks>Lucas Alves, 11/01/2016.</remarks>
+    /// <remarks>
+    /// Partitions the event alphabet into controllable events and uncontrollable events as defined in supervisory
+    /// control theory (Ramadge and Wonham, 1987).
+    /// </remarks>
     
 
     public enum Controllability : byte
     {
         /// <summary>
-        /// An enum constant representing the controllable option.
+        /// Indicates a controllable event that a supervisor is allowed to disable.
         /// </summary>
         Controllable = 1,
         /// <summary>
-        /// An enum constant representing the uncontrollable option.
+        /// Indicates an uncontrollable event that occurs spontaneously and cannot be disabled by a supervisor.
         /// </summary>
         Uncontrollable = 0
     }

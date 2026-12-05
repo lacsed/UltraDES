@@ -11,30 +11,80 @@ namespace UltraDES;
 using DFA = DeterministicFiniteAutomaton;
 
 /// <summary>
-/// Represents a deterministic finite automaton (DFA) that is used within the UltraDES framework.
-/// This class is sealed and cannot be inherited.
+/// Represents a deterministic finite automaton (DFA) G = (Q, Sigma, delta, q0, Qm) in the Ramadge-Wonham
+/// supervisory control framework, supporting both single-component automata and implicit multi-component
+/// product representations.
 /// </summary>
+/// <remarks>
+/// <para>
+/// A DFA models a discrete event system with finite state set Q, event alphabet Sigma (partitioned into
+/// uncontrollable and controllable events, stored internally with uncontrollable events first), partial
+/// deterministic transition function delta, initial state q0, and marked (accepting) state subset Qm.
+/// </para>
+/// <para>
+/// Single-component automata store one state array and one adjacency matrix. Multi-component automata
+/// produced by operations such as parallel composition, product, or supervisor synthesis store per-component
+/// state arrays, event masks, and adjacency matrices, optionally restricted to an explicit dictionary of
+/// reachable or valid composite states; otherwise, the state space is the Cartesian product of the components.
+/// </para>
+/// <para>
+/// Instances are not thread-safe for concurrent mutation. Most operations return new instances, whereas
+/// <see cref="ToRegularExpression"/> and the obsolete <see cref="simplifyName(string, bool)"/> flatten the
+/// receiver in place. Global execution and storage options are controlled by <see cref="Multicore"/>,
+/// <see cref="UseDiskStorage"/>, and <see cref="DiskStorageTempPath"/>.
+/// </para>
+/// <para>
+/// References:
+/// P. J. Ramadge and W. M. Wonham, "Supervisory Control of a Class of Discrete Event Processes",
+/// SIAM Journal on Control and Optimization 25(1), 206-230, 1987. doi:10.1137/0325013;
+/// C. G. Cassandras and S. Lafortune, "Introduction to Discrete Event Systems", 2nd ed., Springer, 2008.
+/// doi:10.1007/978-0-387-68612-7
+/// </para>
+/// </remarks>
 [Serializable]
 public sealed partial class DeterministicFiniteAutomaton
 {
     /// <summary>
-    /// Gets or sets a value indicating whether UltraDES uses parallel programming.
+    /// Gets or sets a value indicating whether parallelizable automaton operations execute across multiple threads.
     /// </summary>
+    /// <value>
+    /// <c>true</c> (default) to use up to <c>Math.Max(2, 10 * Environment.ProcessorCount)</c> threads for parallel
+    /// transition indexing, state-space searches, reverse-transition construction, and flattening; <c>false</c> to
+    /// execute single-threaded.
+    /// </value>
+    /// <remarks>
+    /// This is a process-wide mutable setting affecting all <see cref="DeterministicFiniteAutomaton"/> instances and
+    /// is not synchronized against concurrent reads and writes.
+    /// </remarks>
     public static bool Multicore { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets a value indicating whether adjacency matrices should be stored on disk
-    /// instead of in memory. Useful for very large automata that exceed available RAM.
-    /// When enabled, all new <see cref="AdjacencyMatrix"/> instances will use
-    /// <see cref="AdjacencyMatrixDiskImpl"/> backed by a memory-mapped file.
+    /// Gets or sets a value indicating whether newly allocated internal adjacency matrices are backed by temporary
+    /// memory-mapped files on disk rather than held entirely in RAM.
     /// </summary>
+    /// <value>
+    /// <c>true</c> to force disk-backed adjacency matrix storage for all subsequently created automata (taking
+    /// precedence over the <c>ULTRADES_ADJACENCY_MATRIX_IMPL</c> environment variable); <c>false</c> (default) to
+    /// choose an in-memory representation automatically based on alphabet size or that environment variable.
+    /// </value>
+    /// <remarks>
+    /// Intended for very large automata whose transition tables exceed available RAM. Temporary files are stored in
+    /// <see cref="DiskStorageTempPath"/>. Changing this property does not convert already-allocated automata.
+    /// </remarks>
     public static bool UseDiskStorage { get; set; } = false;
 
     /// <summary>
-    /// Gets or sets the directory path used to store temporary adjacency matrix files
-    /// when disk storage is enabled. Defaults to the application base directory.
-    /// For best performance, point this to an NVMe or other high-speed drive.
+    /// Gets or sets the directory path used to store temporary memory-mapped adjacency matrix files when disk
+    /// storage is enabled.
     /// </summary>
+    /// <value>
+    /// A filesystem directory path, defaulting to <see cref="AppContext.BaseDirectory"/>. The directory is created
+    /// automatically if it does not exist when a disk-backed adjacency matrix is allocated.
+    /// </value>
+    /// <remarks>
+    /// Pointing this path to a fast local drive (such as an NVMe SSD) improves throughput when
+    /// <see cref="UseDiskStorage"/> is <c>true</c>.
+    /// </remarks>
     public static string DiskStorageTempPath { get; set; } = AppContext.BaseDirectory;
 
     /// <summary>
@@ -98,12 +148,35 @@ public sealed partial class DeterministicFiniteAutomaton
     private Dictionary<StatesTuple, bool> _validStates;
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="DeterministicFiniteAutomaton"/> class using a set of transitions,
-    /// an initial state, and a name.
+    /// Initializes a new single-component <see cref="DeterministicFiniteAutomaton"/> from a sequence of transition
+    /// tuples, an initial state, and a name.
     /// </summary>
-    /// <param name="transitions">A collection of transitions expressed as tuples (Origin, Trigger, Destination).</param>
-    /// <param name="initial">The initial state of the automaton.</param>
-    /// <param name="name">The name of the automaton.</param>
+    /// <param name="transitions">
+    /// The transitions of the automaton as <c>(origin, trigger, destination)</c> tuples. Must not be <c>null</c>,
+    /// and all tuple elements must be non-<c>null</c>. May be empty, yielding a single-state automaton with an empty
+    /// alphabet.
+    /// </param>
+    /// <param name="initial">
+    /// The initial state of the automaton. Must not be <c>null</c>; included in the state set even if no transition
+    /// is incident to it.
+    /// </param>
+    /// <param name="name">The display name of the automaton. May be <c>null</c> or empty.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="transitions"/> is <c>null</c>.</exception>
+    /// <exception cref="Exception">
+    /// Thrown when <paramref name="transitions"/> is nondeterministic (two transitions share the same origin state
+    /// and trigger event but lead to different destination states).
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <see cref="UseDiskStorage"/> is <c>false</c> and the <c>ULTRADES_ADJACENCY_MATRIX_IMPL</c>
+    /// environment variable specifies an unsupported implementation for the alphabet size.
+    /// </exception>
+    /// <remarks>
+    /// Delegates to <see cref="DeterministicFiniteAutomaton(IEnumerable{Transition}, AbstractState, string)"/>.
+    /// Duplicate identical transitions are ignored, and the alphabet is ordered with uncontrollable events before
+    /// controllable events. Worst-case time complexity is O(|delta| * (|Q| + |Sigma|)) (parallelized per state when
+    /// <see cref="Multicore"/> is <c>true</c>), and space complexity is O(|Q| + |Sigma| + |delta|) for in-memory
+    /// sparse storage (or O(|Q| * |Sigma|) when disk storage is enabled).
+    /// </remarks>
     public DeterministicFiniteAutomaton(IEnumerable<(AbstractState, AbstractEvent, AbstractState)> transitions,
         AbstractState initial, string name) :
         this(transitions.Select(t => (Transition)t), initial, name)
@@ -111,13 +184,54 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="DeterministicFiniteAutomaton"/> class using a set of transitions,
-    /// an initial state, and a name.
+    /// Initializes a new single-component <see cref="DeterministicFiniteAutomaton"/> from a sequence of
+    /// <see cref="Transition"/> objects, an initial state, and a name.
     /// </summary>
-    /// <param name="transitions">A collection of <see cref="Transition"/> objects representing the transitions.</param>
-    /// <param name="initial">The initial state of the automaton.</param>
-    /// <param name="name">The name of the automaton.</param>
+    /// <param name="transitions">
+    /// The transitions of the automaton. Must not be <c>null</c>, and every transition and its components must be
+    /// non-<c>null</c>. May be empty, yielding a single-state automaton (<see cref="Size"/> equal to 1) with an empty
+    /// alphabet.
+    /// </param>
+    /// <param name="initial">
+    /// The initial state of the automaton. Must not be <c>null</c>; included in the state set at index 0 even if no
+    /// transition is incident to it.
+    /// </param>
+    /// <param name="name">The display name of the automaton. May be <c>null</c> or empty.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="transitions"/> is <c>null</c>.</exception>
+    /// <exception cref="Exception">
+    /// Thrown when <paramref name="transitions"/> is nondeterministic (two transitions share the same origin state
+    /// and trigger event but lead to different destination states).
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <see cref="UseDiskStorage"/> is <c>false</c> and the <c>ULTRADES_ADJACENCY_MATRIX_IMPL</c>
+    /// environment variable specifies an unsupported implementation for the alphabet size.
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// Materializes <paramref name="transitions"/>, collects all distinct states (swapping <paramref name="initial"/>
+    /// to index 0), collects all distinct trigger events sorted by <see cref="AbstractEvent.Controllability"/>
+    /// (uncontrollable before controllable), and populates the component adjacency matrix. Duplicate identical
+    /// transitions are silently ignored.
+    /// </para>
+    /// <para>
+    /// Worst-case time complexity is O(|delta| * (|Q| + |Sigma|)) (parallelized per origin state according to
+    /// <see cref="Multicore"/>) because each state scans the transition array and resolves event and destination
+    /// indices linearly. Space complexity is O(|Q| + |Sigma| + |delta|) for sparse in-memory storage, or
+    /// O(|Q| * |Sigma|) when disk storage is enabled.
+    /// </para>
+    /// </remarks>
     public DeterministicFiniteAutomaton(IEnumerable<Transition> transitions, AbstractState initial, string name) :
+        this(transitions, initial, name, null)
+    {
+    }
+
+    /// <summary>
+    /// Builds a single-component DFA whose alphabet is the events of <paramref name="transitions"/> plus
+    /// <paramref name="alphabet"/> (events with no transition are disabled everywhere but still synchronise in a
+    /// parallel composition).
+    /// </summary>
+    internal DeterministicFiniteAutomaton(IEnumerable<Transition> transitions, AbstractState initial, string name,
+        IEnumerable<AbstractEvent> alphabet) :
         this(1)
     {
         Name = name;
@@ -128,7 +242,9 @@ public sealed partial class DeterministicFiniteAutomaton
         _statesList.Add(transitionsLocal.SelectMany(t => new[] { t.Origin, t.Destination }).Union(new[] { initial })
             .Distinct().ToArray());
         // Build the union of events, ordering them by controllability.
-        _eventsUnion = transitionsLocal.Select(t => t.Trigger).Distinct().OrderBy(i => i.Controllability).ToArray();
+        var triggers = transitionsLocal.Select(t => t.Trigger);
+        if (alphabet != null) triggers = triggers.Concat(alphabet);
+        _eventsUnion = triggers.Distinct().OrderBy(i => i.Controllability).ToArray();
         // Create an adjacency matrix for the single automaton component.
         _adjacencyList.Add(new AdjacencyMatrix(_statesList[0].Length, _eventsUnion.Length));
 
@@ -174,19 +290,42 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Gets the set of all events in the automaton.
+    /// Gets the event alphabet (Sigma) of this automaton.
     /// </summary>
+    /// <value>
+    /// A view of all distinct <see cref="AbstractEvent"/> instances in this automaton, ordered with
+    /// <see cref="Controllability.Uncontrollable"/> events before <see cref="Controllability.Controllable"/> events.
+    /// Empty if the automaton has no events.
+    /// </value>
+    /// <remarks>
+    /// Returns the backing event array directly as an <see cref="IEnumerable{T}"/> without copying; callers must not
+    /// cast and mutate it. Events that belong to the alphabet but label no transitions are still included.
+    /// </remarks>
     public IEnumerable<AbstractEvent> Events => _eventsUnion;
 
     /// <summary>
-    /// Gets the initial composite state of the automaton.
-    /// Returns null if the automaton is empty.
+    /// Gets the initial state (q0) of this automaton.
     /// </summary>
+    /// <value>
+    /// The initial <see cref="AbstractState"/>, or <c>null</c> if the automaton is empty (<see cref="Size"/> is 0).
+    /// For a multi-component automaton, returns a newly allocated <see cref="CompoundState"/> combining each
+    /// component's initial state, marked if and only if every component's initial state is marked.
+    /// </value>
     public AbstractState InitialState => IsEmpty() ? null : ComposeState(new int[_statesList.Count]);
 
     /// <summary>
-    /// Gets the marked (accepting) states of the automaton.
+    /// Gets the marked (accepting/final) states (Qm) of this automaton.
     /// </summary>
+    /// <value>
+    /// A lazily evaluated sequence of all states in <see cref="States"/> whose <see cref="AbstractState.IsMarked"/>
+    /// is <c>true</c> (for multi-component automata, states whose component states are all marked). Empty if the
+    /// automaton is empty or contains no marked states.
+    /// </value>
+    /// <remarks>
+    /// Uses deferred execution. Enumerating all marked states visits every state in the automaton in O(|Q| * n) time
+    /// and O(n) auxiliary space (excluding yielded <see cref="CompoundState"/> instances), where |Q| is
+    /// <see cref="Size"/> and n is the number of components.
+    /// </remarks>
     public IEnumerable<AbstractState> MarkedStates
     {
         get
@@ -215,15 +354,21 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Gets the name of the automaton.
+    /// Gets the display name of this automaton.
     /// </summary>
+    /// <value>The automaton name string, which may be <c>null</c> or empty.</value>
     public string Name { get; private set; }
 
     private long _size = 0;
 
     /// <summary>
-    /// Gets or sets the total number of composite states in the automaton.
+    /// Gets or sets the total number of states (|Q|) in this automaton.
     /// </summary>
+    /// <value>The number of states; <c>0</c> indicates an empty automaton.</value>
+    /// <remarks>
+    /// Although the setter is public, modifying <see cref="Size"/> externally can break internal invariants relied
+    /// upon by state enumeration, flattening, and synthesis operations.
+    /// </remarks>
     public long Size
     {
         get => _size;
@@ -231,8 +376,19 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Gets all composite states of the automaton.
+    /// Gets all states (Q) of this automaton.
     /// </summary>
+    /// <value>
+    /// A lazily evaluated sequence of all states in the automaton, or an empty sequence when <see cref="Size"/> is 0.
+    /// Yields stored <see cref="AbstractState"/> instances for single-component automata and newly allocated
+    /// <see cref="CompoundState"/> instances for multi-component automata.
+    /// </value>
+    /// <remarks>
+    /// Uses deferred execution. When an explicit valid-state set is present (for example, after reachability
+    /// analysis, product, or supervisor synthesis), iterates through that set; otherwise iterates through the
+    /// Cartesian product of all component state arrays in lexicographic index order. Full enumeration takes
+    /// O(|Q| * n) time and O(n) auxiliary space, where |Q| is <see cref="Size"/> and n is the number of components.
+    /// </remarks>
     public IEnumerable<AbstractState> States
     {
         get
@@ -259,15 +415,39 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Generates a DOT language representation of the automaton with formatting options for states and transitions.
+    /// Generates a Graphviz DOT <c>digraph</c> representation of this automaton with custom fill colors for selected
+    /// states and custom colors and line styles for selected transitions.
     /// </summary>
     /// <param name="stateColor">
-    /// A collection of tuples mapping states to their corresponding SVG color.
+    /// Tuples mapping states to <see cref="SVGColors"/> fill colors. May be <c>null</c> or empty; duplicate state
+    /// keys are not permitted.
     /// </param>
     /// <param name="transitionStyle">
-    /// (Optional) A collection of tuples mapping transitions to a tuple of SVG color and GraphViz style.
+    /// Optional tuples mapping individual transitions to an <see cref="SVGColors"/> edge/font color and a
+    /// <see cref="GraphVizStyle"/> line style. May be <c>null</c> or empty; duplicate transition keys are not
+    /// permitted.
     /// </param>
-    /// <returns>A string containing the DOT representation of the automaton.</returns>
+    /// <returns>
+    /// A newly constructed Graphviz DOT <c>digraph</c> string (<c>rankdir=TB</c>) with marked states drawn as
+    /// <c>doublecircle</c>, unmarked states as <c>circle</c>, a point node <c>Initial</c> pointing to
+    /// <see cref="InitialState"/>, and parallel transitions between the same pair of states merged per style group
+    /// into comma-separated labels.
+    /// </returns>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="stateColor"/> contains duplicate states or <paramref name="transitionStyle"/>
+    /// contains duplicate transitions.
+    /// </exception>
+    /// <exception cref="ArgumentNullException">
+    /// Thrown when any tuple in <paramref name="stateColor"/> has a <c>null</c> state or any tuple in
+    /// <paramref name="transitionStyle"/> has a <c>null</c> transition.
+    /// </exception>
+    /// <remarks>
+    /// Precondition: this automaton must be non-empty (<see cref="InitialState"/> must not be <c>null</c>), otherwise
+    /// sizing the internal string buffer throws <see cref="NullReferenceException"/>. Materializes
+    /// <see cref="States"/> and <see cref="Transitions"/>; time complexity is O(|Q| * |Sigma| * n + |delta| + |S_c| + |T_s|)
+    /// across n components (plus quadratic string-concatenation cost in the number of parallel transitions between
+    /// the same state pair), and space complexity is O(|Q| + |delta| + |S_c| + |T_s|).
+    /// </remarks>
     public string ToFormattedDotCode(IEnumerable<(AbstractState q, SVGColors c)> stateColor, IEnumerable<(Transition t, SVGColors c, GraphVizStyle s)> transitionStyle = null)
     {
         stateColor ??= Array.Empty<(AbstractState q, SVGColors c)>();
@@ -310,15 +490,38 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Generates a DOT language representation of the automaton with formatting options for states and events.
+    /// Generates a Graphviz DOT <c>digraph</c> representation of this automaton with custom fill colors for selected
+    /// states and custom edge/label colors for selected events.
     /// </summary>
     /// <param name="stateColor">
-    /// A collection of tuples mapping states to their corresponding SVG color.
+    /// Tuples mapping states to <see cref="SVGColors"/> fill colors. May be <c>null</c> or empty; duplicate state
+    /// keys are not permitted.
     /// </param>
     /// <param name="eventStyle">
-    /// (Optional) A collection of tuples mapping events to their corresponding SVG color.
+    /// Optional tuples mapping trigger events to <see cref="SVGColors"/> edge and font colors. May be <c>null</c> or
+    /// empty; duplicate event keys are not permitted.
     /// </param>
-    /// <returns>A string containing the DOT representation of the automaton.</returns>
+    /// <returns>
+    /// A newly constructed Graphviz DOT <c>digraph</c> string (<c>rankdir=TB</c>) with marked states drawn as
+    /// <c>doublecircle</c>, unmarked states as <c>circle</c>, a point node <c>Initial</c> pointing to
+    /// <see cref="InitialState"/>, and parallel transitions between the same pair of states merged per event color
+    /// into comma-separated labels.
+    /// </returns>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="stateColor"/> contains duplicate states or <paramref name="eventStyle"/>
+    /// contains duplicate events.
+    /// </exception>
+    /// <exception cref="ArgumentNullException">
+    /// Thrown when any tuple in <paramref name="stateColor"/> has a <c>null</c> state or any tuple in
+    /// <paramref name="eventStyle"/> has a <c>null</c> event.
+    /// </exception>
+    /// <remarks>
+    /// Precondition: this automaton must be non-empty (<see cref="InitialState"/> must not be <c>null</c>), otherwise
+    /// sizing the internal string buffer throws <see cref="NullReferenceException"/>. Materializes
+    /// <see cref="States"/> and <see cref="Transitions"/>; time complexity is O(|Q| * |Sigma| * n + |delta| + |S_c| + |E_s|)
+    /// across n components (plus quadratic string-concatenation cost in the number of parallel transitions between
+    /// the same state pair), and space complexity is O(|Q| + |delta| + |S_c| + |E_s|).
+    /// </remarks>
     public string ToFormattedDotCode(IEnumerable<(AbstractState q, SVGColors c)> stateColor, IEnumerable<(AbstractEvent e, SVGColors c)> eventStyle = null)
     {
         stateColor ??= Array.Empty<(AbstractState q, SVGColors c)>();
@@ -361,9 +564,20 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Gets a DOT language representation of the automaton without additional formatting.
-    /// This representation includes the initial state, marked states, and transitions.
+    /// Gets a plain Graphviz DOT <c>digraph</c> representation of this automaton without custom colors or styles.
     /// </summary>
+    /// <value>
+    /// A newly built DOT string (<c>rankdir=TB</c>) declaring marked states with <c>shape = doublecircle</c>,
+    /// unmarked states with <c>shape = circle</c>, a point node <c>Initial</c> pointing to
+    /// <see cref="InitialState"/>, and directed edges merging parallel transitions between the same origin and
+    /// destination into comma-separated labels.
+    /// </value>
+    /// <remarks>
+    /// Not cached; regenerated on every access. Precondition: this automaton must be non-empty
+    /// (<see cref="InitialState"/> must not be <c>null</c>), otherwise sizing the output buffer throws
+    /// <see cref="NullReferenceException"/>. Time complexity is O(|Q| * (|Sigma| + 1) * n) across n components, and
+    /// space complexity is O(|Q| + |delta|) for the resulting DOT string.
+    /// </remarks>
     public string ToDotCode
     {
         get
@@ -434,9 +648,35 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Converts the automaton into an equivalent regular expression.
-    /// The automaton is first simplified and then transformed using state elimination.
+    /// Converts this automaton into an equivalent <see cref="RegularExpression"/> representing its marked language
+    /// Lm(G) via state elimination.
     /// </summary>
+    /// <value>
+    /// <see cref="Symbol.Empty"/> if this automaton is empty (<see cref="Size"/> is 0); otherwise, a simplified
+    /// <see cref="RegularExpression"/> accepting exactly the marked language from <see cref="InitialState"/>.
+    /// </value>
+    /// <remarks>
+    /// <para>
+    /// <b>Side effect:</b> When the automaton is non-empty and has multiple components or an explicit valid-state
+    /// dictionary, accessing this property flattens this instance in place into a single component (and invokes
+    /// <see cref="GC.Collect()"/>) before running state elimination. The result is not cached and is recomputed on
+    /// every access.
+    /// </para>
+    /// <para>
+    /// <b>Algorithm:</b> Constructs the linear language equation system <c>a[i, j]</c> (sum of events labeling
+    /// transitions from state i to state j) and <c>b[i]</c> (<see cref="Symbol.Epsilon"/> if state i is marked,
+    /// <see cref="Symbol.Empty"/> otherwise), eliminates states in reverse order from <c>Size - 1</c> down to
+    /// <c>0</c> using Arden's rule (<c>a[n, n]*</c>), and returns <c>b[0].Simplify</c>.
+    /// </para>
+    /// <para>
+    /// <b>Complexity:</b> Performs O(|Q|^3) regular-expression combination steps, but intermediate and final
+    /// expression trees can grow exponentially in |Q| in the worst case.
+    /// </para>
+    /// <para>
+    /// Reference: J. E. Hopcroft, R. Motwani and J. D. Ullman, "Introduction to Automata Theory, Languages, and
+    /// Computation", 2nd/3rd ed., Addison-Wesley/Pearson (2001/2006).
+    /// </para>
+    /// </remarks>
     public RegularExpression ToRegularExpression
     {
         get
@@ -484,9 +724,32 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Gets the transition function of the automaton.
-    /// Given a state and an event, the function returns the resulting state (if a valid transition exists).
+    /// Gets a delegate implementing the partial transition function delta(s, e) of this automaton.
     /// </summary>
+    /// <value>
+    /// A <see cref="Func{T1, T2, TResult}"/> that maps a state and an event to <see cref="Some{T}"/> containing the
+    /// resulting destination state when the transition is defined, or <see cref="None{T}"/> otherwise.
+    /// </value>
+    /// <remarks>
+    /// <para>
+    /// Accessing this property eagerly constructs a per-component state-to-index dictionary in O(sum_i |Q_i|) time
+    /// and space and captures it in the returned closure; the delegate is not cached across property accesses.
+    /// </para>
+    /// <para>
+    /// When invoked with <see cref="Epsilon.EpsilonEvent"/>, the delegate immediately returns <see cref="Some{T}"/>
+    /// wrapping the input state without checking whether that state belongs to this automaton. For non-epsilon
+    /// events, a <see cref="CompoundState"/> is unpacked into its component states (or joined into a single state if
+    /// this automaton has one component); events outside a component's local alphabet leave that component's state
+    /// unchanged. If an explicit valid-state dictionary is present, the destination tuple must belong to it (note
+    /// that membership of the origin tuple itself is not checked against that dictionary).
+    /// </para>
+    /// <para>
+    /// Invoking the returned delegate with a <c>null</c> state and a non-epsilon event throws
+    /// <see cref="ArgumentNullException"/>. Each invocation takes O(|Sigma| + n * log |Sigma|) worst-case time
+    /// (linear search over <see cref="Events"/> plus per-component adjacency lookups across n components) and O(n)
+    /// auxiliary space.
+    /// </para>
+    /// </remarks>
     public Func<AbstractState, AbstractEvent, Option<AbstractState>> TransitionFunction
     {
         get
@@ -535,9 +798,21 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Gets all transitions of the automaton.
-    /// Iterates through all valid composite states and yields the transitions from each.
+    /// Gets all transitions (delta) of this automaton.
     /// </summary>
+    /// <value>
+    /// A lazily evaluated sequence of all outgoing <see cref="Transition"/> instances across every state of this
+    /// automaton, or an empty sequence if <see cref="Size"/> is 0.
+    /// </value>
+    /// <remarks>
+    /// Uses deferred execution. Iterates over the explicit valid-state dictionary if present, or over the Cartesian
+    /// product of component states otherwise. For each state, uncontrollable transitions are yielded before
+    /// controllable transitions; in a composite automaton with specification components, encountering an
+    /// uncontrollable event enabled in the plants but disabled in a specification stops transition enumeration for
+    /// that state early. Full enumeration takes O(|Q| * |Sigma| * n * log |Sigma|) worst-case time and
+    /// O(n + |Sigma_u|) auxiliary space, where n is the number of components and |Sigma_u| is the number of
+    /// uncontrollable events.
+    /// </remarks>
     public IEnumerable<Transition> Transitions
     {
         get
@@ -565,8 +840,13 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Gets the events that are uncontrollable.
+    /// Gets the uncontrollable events (Sigma_u) in this automaton's alphabet.
     /// </summary>
+    /// <value>
+    /// A lazily evaluated sequence of all events in <see cref="Events"/> for which
+    /// <see cref="AbstractEvent.IsControllable"/> is <c>false</c>, preserving their order in <see cref="Events"/>.
+    /// Empty if all events are controllable or the alphabet is empty.
+    /// </value>
     public IEnumerable<AbstractEvent> UncontrollableEvents => _eventsUnion.Where(i => !i.IsControllable);
 
     /// <summary>
@@ -584,10 +864,29 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Creates a deep copy of the automaton with a specified capacity.
+    /// Creates a copy of this automaton with internal component collections pre-sized to the specified capacity.
     /// </summary>
-    /// <param name="capacity">The number of automaton components to copy.</param>
-    /// <returns>A new instance of <see cref="DeterministicFiniteAutomaton"/> that is a clone of the current automaton.</returns>
+    /// <param name="capacity">
+    /// The initial capacity of the component lists and bit-packing arrays. Must be greater than or equal to the
+    /// current number of components in this automaton.
+    /// </param>
+    /// <returns>
+    /// A new <see cref="DeterministicFiniteAutomaton"/> with independently copied event union, adjacency matrices,
+    /// event masks, bit-packing arrays, and valid-state dictionary.
+    /// </returns>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// Thrown when <paramref name="capacity"/> is negative.
+    /// </exception>
+    /// <exception cref="IndexOutOfRangeException">
+    /// Thrown when <paramref name="capacity"/> is smaller than the current number of components.
+    /// </exception>
+    /// <remarks>
+    /// Component <see cref="AbstractState"/> arrays are shared by reference with this instance, while mutable
+    /// transition matrices, event-availability arrays, and valid-state dictionaries are deep-copied; any cached
+    /// reverse-transition structure is not copied and is rebuilt lazily on demand. Time and space complexity are
+    /// O(|Sigma| * n + sum_i |delta_i| + |Q_valid| + capacity), where n is the number of components and |Q_valid| is
+    /// the size of the explicit valid-state dictionary (if present).
+    /// </remarks>
     public DFA Clone(int capacity)
     {
         var G = new DFA(capacity) { _eventsUnion = (AbstractEvent[])_eventsUnion.Clone() };
@@ -613,9 +912,12 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Creates a deep copy of the automaton.
+    /// Creates a copy of this automaton with internal component collections sized to its current number of
+    /// components.
     /// </summary>
-    /// <returns>A new instance of <see cref="DeterministicFiniteAutomaton"/> that is a clone of the current automaton.</returns>
+    /// <returns>
+    /// A new <see cref="DeterministicFiniteAutomaton"/> produced by <see cref="Clone(int)"/>.
+    /// </returns>
     public DFA Clone() => Clone(_statesList.Count());
 
     /// <summary>
@@ -657,9 +959,13 @@ public sealed partial class DeterministicFiniteAutomaton
         // Create the initial composite state tuple.
         var initialState = new StatesTuple(new int[_statesList.Count], _bits, _tupleSize);
 
-        // If not accepting all states and the initial state is invalid, return false immediately.
+        // If not accepting all states and the initial state is invalid, the automaton is empty: drop every
+        // remaining (now unreachable) valid state so that no orphan state survives, then return.
         if (!acceptAllStates && !_validStates.ContainsKey(initialState))
+        {
+            _validStates.Clear();
             return false;
+        }
 
         _validStates[initialState] = true;
         statesStack.Push(initialState);
@@ -683,9 +989,14 @@ public sealed partial class DeterministicFiniteAutomaton
         // If bad state checking is enabled, remove the invalid states.
         if (checkForBadStates)
         {
-            newBadStates = _validStates
-                .Where(kvp => !kvp.Value)
-                .ToList()
+            var unreached = _validStates.Where(kvp => !kvp.Value).ToList();
+
+            // RemoveBlockingStates releases the cached reverse transitions; rebuild them (single-threaded here)
+            // before walking backwards from the states this pass left unreached.
+            if (unreached.Count > 0)
+                MakeReverseTransitions();
+
+            newBadStates = unreached
                 .Aggregate(newBadStates, (current, kvp) => current | RemoveBadStates(kvp.Key, uncontrollableEventsCount, true));
         }
 
@@ -765,14 +1076,37 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Draws the automaton as a LaTeX figure and optionally opens the resulting file.
+    /// Computes a force-directed graph layout for this automaton, writes a LaTeX figure file to disk, and optionally
+    /// opens it with the operating system's default handler.
     /// </summary>
     /// <param name="fileName">
-    /// The file name to use. If null, the automaton name is used.
+    /// Destination file path. If <c>null</c>, <see cref="Name"/> is used. Any <c>'|'</c> characters are replaced
+    /// with <c>'_'</c>, and <c>".txt"</c> is appended if the path does not already end with <c>".txt"</c> or
+    /// <c>".tex"</c>.
     /// </param>
     /// <param name="openAfterFinish">
-    /// If true, the resulting file is opened after generation.
+    /// If <c>true</c>, opens the written file with <see cref="System.Diagnostics.Process.Start(string)"/> after
+    /// generation.
     /// </param>
+    /// <exception cref="ArgumentException">
+    /// Thrown when two distinct states have identical <see cref="AbstractState.ToString"/> labels, or when the
+    /// resolved file name is empty or contains invalid path characters.
+    /// </exception>
+    /// <exception cref="System.IO.IOException">
+    /// Thrown when creating or writing the output file fails.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">
+    /// Thrown when the process lacks permission to write the output file.
+    /// </exception>
+    /// <exception cref="System.ComponentModel.Win32Exception">
+    /// Thrown when <paramref name="openAfterFinish"/> is <c>true</c> and launching the file fails.
+    /// </exception>
+    /// <remarks>
+    /// Places states initially on a circle and runs a bounded spring-repulsion simulation (keeping
+    /// <see cref="InitialState"/> fixed), marking uncontrollable transition labels with a trailing prime
+    /// (<c>'</c>). If both <paramref name="fileName"/> and <see cref="Name"/> are <c>null</c>, a
+    /// <see cref="NullReferenceException"/> is thrown.
+    /// </remarks>
     public void drawLatexFigure(string fileName = null, bool openAfterFinish = true)
     {
         fileName ??= Name;
@@ -781,14 +1115,36 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Draws the automaton as an SVG figure and optionally opens the resulting file.
+    /// Computes a force-directed graph layout for this automaton, writes an SVG image file to disk, and optionally
+    /// opens it with the operating system's default handler.
     /// </summary>
     /// <param name="fileName">
-    /// The file name to use. If null, the automaton name is used.
+    /// Destination file path. If <c>null</c>, <see cref="Name"/> is used. Any <c>'|'</c> characters are replaced
+    /// with <c>'_'</c>, and <c>".svg"</c> is appended if the path does not already end with <c>".svg"</c>.
     /// </param>
     /// <param name="openAfterFinish">
-    /// If true, the resulting file is opened after generation.
+    /// If <c>true</c>, opens the written SVG file with <see cref="System.Diagnostics.Process.Start(string)"/> after
+    /// generation.
     /// </param>
+    /// <exception cref="ArgumentException">
+    /// Thrown when two distinct states have identical <see cref="AbstractState.ToString"/> labels, or when the
+    /// resolved file name is empty or contains invalid path characters.
+    /// </exception>
+    /// <exception cref="System.IO.IOException">
+    /// Thrown when creating or writing the output file fails.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">
+    /// Thrown when the process lacks permission to write the output file.
+    /// </exception>
+    /// <exception cref="System.ComponentModel.Win32Exception">
+    /// Thrown when <paramref name="openAfterFinish"/> is <c>true</c> and launching the file fails.
+    /// </exception>
+    /// <remarks>
+    /// Uses the same circular initialization and bounded spring-repulsion layout as
+    /// <see cref="drawLatexFigure(string, bool)"/>, annotating uncontrollable transition labels with a trailing prime
+    /// (<c>'</c>). If both <paramref name="fileName"/> and <see cref="Name"/> are <c>null</c>, a
+    /// <see cref="NullReferenceException"/> is thrown.
+    /// </remarks>
     public void drawSVGFigure(string fileName = null, bool openAfterFinish = true)
     {
         fileName ??= Name;
@@ -1207,196 +1563,287 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Minimizes the automaton by merging equivalent states.
+    /// Minimizes the automaton by computing the coarsest language-equivalent partition
+    /// of its states using Hopcroft-style partition refinement.
     /// This method updates the states, transitions, and associated internal data structures.
     /// </summary>
     private void Minimize()
     {
-        var numStatesOld = _statesList[0].Length;
-        var statesMap = new int[numStatesOld];
-        var positions = new int[numStatesOld];
+        var oldStates = _statesList[0];
+        var oldAdjacency = _adjacencyList[0];
+        var numStatesOld = oldStates.Length;
+        var numEvents = _eventsUnion.Length;
 
-        int k, l, numStates;
-        int iState = 0, numEvents = _eventsUnion.Length;
-        var hasEvents = new bool[numEvents];
-        var transitions = new int[numEvents];
-
-        for (var i = 0; i < numStatesOld; ++i)
+        if (numStatesOld <= 1)
         {
-            statesMap[i] = i;
-            positions[i] = i;
+            Name = "Min(" + Name + ")";
+            return;
         }
 
-        while (true)
+        // Build reverse transitions in CSR format: for each destination state v,
+        // revOffsets[v]..revOffsets[v + 1] lists (revEvents[k], revOrigins[k])
+        // such that delta(origin, e) = v.
+        var revCounts = new int[numStatesOld];
+        var totalTransitions = 0;
+        for (var origin = 0; origin < numStatesOld; ++origin)
         {
-            var changed = false;
-            RadixSort(statesMap, positions);
-            numStates = 0;
-            for (var i = 0; i < numStatesOld;)
+            var outgoing = oldAdjacency[origin];
+            totalTransitions += outgoing.Count;
+            for (var j = 0; j < outgoing.Count; ++j)
+                revCounts[outgoing[j].s]++;
+        }
+
+        var revOffsets = new int[numStatesOld + 1];
+        for (var s = 0; s < numStatesOld; ++s)
+            revOffsets[s + 1] = revOffsets[s] + revCounts[s];
+
+        var revEvents = new int[totalTransitions];
+        var revOrigins = new int[totalTransitions];
+        var revCursor = new int[numStatesOld];
+        Array.Copy(revOffsets, revCursor, numStatesOld);
+
+        for (var origin = 0; origin < numStatesOld; ++origin)
+        {
+            var outgoing = oldAdjacency[origin];
+            for (var j = 0; j < outgoing.Count; ++j)
             {
-                var nextState = false;
-                k = positions[i];
-                if (statesMap[k] != k)
-                {
-                    ++i;
-                    continue;
-                }
+                var (e, dest) = outgoing[j];
+                var idx = revCursor[dest]++;
+                revEvents[idx] = e;
+                revOrigins[idx] = origin;
+            }
+        }
 
-                ++numStates;
-                for (var e = 0; e < numEvents; ++e)
-                {
-                    hasEvents[e] = _adjacencyList[0].TryGet(k, e, out int val);
-                    if (hasEvents[e]) transitions[e] = val;
-                }
+        // Refinable partition representation:
+        // - elements[blockStart[b] .. blockEnd[b]) holds the states in block b.
+        // - location[s] is the index of state s in elements.
+        // - blockOf[s] is the block id containing state s.
+        var elements = new int[numStatesOld];
+        var location = new int[numStatesOld];
+        var blockOf = new int[numStatesOld];
+        var blockStart = new int[numStatesOld];
+        var blockEnd = new int[numStatesOld];
 
-                var j = i + 1;
-                while (true)
+        // Initial partition: {unmarked, marked}, dropping any empty block.
+        var unmarkedCount = 0;
+        for (var s = 0; s < numStatesOld; ++s)
+            if (!oldStates[s].IsMarked) unmarkedCount++;
+
+        int blockCount;
+        if (unmarkedCount == 0 || unmarkedCount == numStatesOld)
+        {
+            for (var s = 0; s < numStatesOld; ++s)
+            {
+                elements[s] = s;
+                location[s] = s;
+                blockOf[s] = 0;
+            }
+
+            blockStart[0] = 0;
+            blockEnd[0] = numStatesOld;
+            blockCount = 1;
+        }
+        else
+        {
+            var uPos = 0;
+            var mPos = unmarkedCount;
+            for (var s = 0; s < numStatesOld; ++s)
+            {
+                if (!oldStates[s].IsMarked)
                 {
-                    while (j < numStatesOld && statesMap[positions[j]] == k) ++j;
-                    if (j >= numStatesOld) break;
-                    l = positions[j];
-                    for (var e = numEvents - 1; e >= 0; --e)
+                    elements[uPos] = s;
+                    location[s] = uPos;
+                    blockOf[s] = 0;
+                    uPos++;
+                }
+                else
+                {
+                    elements[mPos] = s;
+                    location[s] = mPos;
+                    blockOf[s] = 1;
+                    mPos++;
+                }
+            }
+
+            blockStart[0] = 0;
+            blockEnd[0] = unmarkedCount;
+            blockStart[1] = unmarkedCount;
+            blockEnd[1] = numStatesOld;
+            blockCount = 2;
+        }
+
+        // Scratch structures reused across refinement steps.
+        var predsByEvent = new List<int>[numEvents];
+        var touchedEvents = new List<int>();
+        var touchedBlocks = new List<int>();
+        var splitCount = new int[numStatesOld];
+        var splitEnd = new int[numStatesOld];
+
+        // Every initial block and every newly created (smaller-half) block is processed once
+        // in FIFO order. Processing all initial blocks is required for partial DFAs so that
+        // states with a defined transition into a block are separated from states lacking one.
+        for (var splitter = 0; splitter < blockCount; ++splitter)
+        {
+            if (blockCount == numStatesOld) break;
+
+            var cStart = blockStart[splitter];
+            var cEnd = blockEnd[splitter];
+
+            // Snapshot incoming transitions grouped by event before splitting any blocks,
+            // so even if splitter splits itself on an earlier event, later events still
+            // refine against the full snapshot.
+            touchedEvents.Clear();
+            for (var i = cStart; i < cEnd; ++i)
+            {
+                var dest = elements[i];
+                var rStart = revOffsets[dest];
+                var rEnd = revOffsets[dest + 1];
+                for (var r = rStart; r < rEnd; ++r)
+                {
+                    var e = revEvents[r];
+                    var list = predsByEvent[e];
+                    if (list == null)
                     {
-                        if (hasEvents[e] == _adjacencyList[0].TryGet(l, e, out int val) &&
-                            (!hasEvents[e] || statesMap[transitions[e]] == statesMap[val])) continue;
-                        nextState = true;
-                        break;
+                        list = new List<int>();
+                        predsByEvent[e] = list;
                     }
 
-                    if (nextState) break;
+                    if (list.Count == 0)
+                        touchedEvents.Add(e);
 
-                    if (_statesList[0][k].IsMarked != _statesList[0][l].IsMarked) break;
-                    statesMap[l] = k;
-                    changed = true;
-                    ++j;
+                    list.Add(revOrigins[r]);
                 }
-
-                i = j;
             }
 
-            if (!changed) break;
-            for (var i = 0; i < numStatesOld; ++i)
+            for (var ti = 0; ti < touchedEvents.Count; ++ti)
             {
-                k = i;
-                while (statesMap[k] != k) k = statesMap[k];
-                if (i != k) statesMap[i] = k;
+                var e = touchedEvents[ti];
+                var preds = predsByEvent[e];
+
+                touchedBlocks.Clear();
+                for (var pi = 0; pi < preds.Count; ++pi)
+                {
+                    var u = preds[pi];
+                    var b = blockOf[u];
+                    if (splitCount[b] == 0)
+                    {
+                        touchedBlocks.Add(b);
+                        splitEnd[b] = blockStart[b];
+                    }
+
+                    var loc = location[u];
+                    var target = splitEnd[b];
+                    if (loc >= target)
+                    {
+                        var other = elements[target];
+                        elements[target] = u;
+                        elements[loc] = other;
+                        location[u] = target;
+                        location[other] = loc;
+                        splitEnd[b] = target + 1;
+                        splitCount[b]++;
+                    }
+                }
+
+                preds.Clear();
+
+                for (var bi = 0; bi < touchedBlocks.Count; ++bi)
+                {
+                    var b = touchedBlocks[bi];
+                    var countIn = splitCount[b];
+                    splitCount[b] = 0;
+
+                    var start = blockStart[b];
+                    var end = blockEnd[b];
+                    var total = end - start;
+
+                    if (countIn == total) continue;
+
+                    var newBlock = blockCount++;
+                    var countOut = total - countIn;
+                    var mid = start + countIn;
+
+                    // Always assign the smaller half to newBlock so every state halves its
+                    // block size when entering a new block (O((n + |E|) log n) total work).
+                    if (countIn <= countOut)
+                    {
+                        blockStart[newBlock] = start;
+                        blockEnd[newBlock] = mid;
+                        blockStart[b] = mid;
+                    }
+                    else
+                    {
+                        blockStart[newBlock] = mid;
+                        blockEnd[newBlock] = end;
+                        blockEnd[b] = mid;
+                    }
+
+                    for (var k = blockStart[newBlock]; k < blockEnd[newBlock]; ++k)
+                        blockOf[elements[k]] = newBlock;
+                }
             }
         }
 
-        var newStates = new AbstractState[numStates];
-        var newTransitions = new AdjacencyMatrix(numStates, numEvents, true);
-        var initial = 0;
+        // Build minimized states and transitions, ensuring the initial state's block is at index 0.
+        var initialBlock = blockOf[0];
+        var newStates = new AbstractState[blockCount];
+        var newTransitions = new AdjacencyMatrix(blockCount, numEvents, true);
 
-        for (var i = 0; i < numStatesOld; ++i)
+        for (var b = 0; b < blockCount; ++b)
         {
-            k = positions[i];
-            if (statesMap[k] == k)
+            var start = blockStart[b];
+            var end = blockEnd[b];
+            var len = end - start;
+            if (len > 1)
+                Array.Sort(elements, start, len);
+
+            var newIdx = b == initialBlock ? 0 : b == 0 ? initialBlock : b;
+
+            if (len == 1)
             {
-                if (k == 0) initial = iState;
-                newStates[iState] = _statesList[0][k];
-                statesMap[k] = iState++;
+                newStates[newIdx] = oldStates[elements[start]];
+            }
+            else if (len == 2)
+            {
+                newStates[newIdx] = oldStates[elements[start]].MergeWith(oldStates[elements[start + 1]]);
             }
             else
             {
-                var pos = statesMap[statesMap[k]];
-                if (k == 0) initial = pos;
-                newStates[pos] = newStates[pos].MergeWith(_statesList[0][k]);
-                statesMap[k] = pos;
+                var totalParts = 0;
+                for (var k = start; k < end; ++k)
+                    totalParts += oldStates[elements[k]].S.Length;
+
+                var parts = new AbstractState[totalParts];
+                var offset = 0;
+                for (var k = start; k < end; ++k)
+                {
+                    var sParts = oldStates[elements[k]].S;
+                    Array.Copy(sParts, 0, parts, offset, sParts.Length);
+                    offset += sParts.Length;
+                }
+
+                newStates[newIdx] = new CompoundState(parts, oldStates[elements[start]].Marking);
             }
-        }
 
-        if (initial != 0) (newStates[0], newStates[initial]) = (newStates[initial], newStates[0]);
-
-        for (var i = 0; i < numStatesOld; ++i)
-        {
-            k = statesMap[i];
-            k = k == 0 ? initial : k == initial ? 0 : k;
-            for (var e = 0; e < numEvents; ++e)
+            // Every state in block b shares identical outgoing transitions modulo blockOf.
+            var rep = elements[start];
+            var repTransitions = oldAdjacency[rep];
+            for (var j = 0; j < repTransitions.Count; ++j)
             {
-                if (!_adjacencyList[0].TryGet(i, e, out int val)) continue;
-                l = statesMap[val];
-                l = l == 0 ? initial : l == initial ? 0 : l;
-                newTransitions.Add(k, e, l);
+                var (e, dest) = repTransitions[j];
+                var destBlock = blockOf[dest];
+                var newDest = destBlock == initialBlock ? 0 : destBlock == 0 ? initialBlock : destBlock;
+                newTransitions.Add(newIdx, e, newDest);
             }
         }
+
+        newTransitions.TrimExcess();
 
         _statesList[0] = newStates;
         _adjacencyList[0] = newTransitions;
         _maxSize[0] = (1 << MinNumOfBits(newStates.Length)) - 1;
         Size = newStates.Length;
         Name = "Min(" + Name + ")";
-    }
-
-    /// <summary>
-    /// Performs a radix sort on the positions array based on the states and transitions.
-    /// This method is used by the minimization process.
-    /// </summary>
-    /// <param name="map">An array mapping old state indices to new ones.</param>
-    /// <param name="positions">The array of state positions to be sorted.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void RadixSort(int[] map, int[] positions)
-    {
-        int n = positions.Length;
-
-        // Cache references for efficiency.
-        var states = _statesList[0];
-        var adjacency = _adjacencyList[0];
-        var events = _eventsUnion;
-
-        // Auxiliary array for sorted positions.
-        var b = new int[n];
-        // Bucket array with one extra element.
-        var bucket = new int[n + 1];
-
-        // -------- 1) Sort based on IsMarked property --------
-        for (int i = 0; i < n; i++)
-            bucket[states[positions[i]].IsMarked ? 1 : 0]++;
-
-        bucket[1] += bucket[0];
-
-        for (int i = n - 1; i >= 0; i--)
-        {
-            int pos = positions[i];
-            bool marked = states[pos].IsMarked;
-            b[--bucket[marked ? 1 : 0]] = pos;
-        }
-
-        // Swap references instead of copying arrays.
-        var temp = positions;
-        positions = b;
-        b = temp;
-
-        bucket[0] = bucket[1] = 0;
-
-        // -------- 2) Sort by transitions for each event --------
-        int eventCount = events.Length;
-        for (int e = 0; e < eventCount; e++)
-        {
-            Array.Clear(bucket, 0, n + 1);
-
-            for (int i = 0; i < n; i++)
-            {
-                int pos = positions[i];
-                int dest = adjacency.TryGet(pos, e, out int val) ? map[val] : n;
-                bucket[dest]++;
-            }
-
-            for (int i = 1; i <= n; i++)
-            {
-                bucket[i] += bucket[i - 1];
-            }
-
-            for (int i = n - 1; i >= 0; i--)
-            {
-                int pos = positions[i];
-                int dest = adjacency.TryGet(pos, e, out int val) ? map[val] : n;
-                b[--bucket[dest]] = pos;
-            }
-
-            temp = positions;
-            positions = b;
-            b = temp;
-        }
     }
 
     /// <summary>
@@ -1489,19 +1936,46 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// (Obsolete) Displays the automaton using DOT code.
-    /// Use <see cref="ShowAutomaton"/> instead.
+    /// Obsolete alias for <see cref="ShowAutomaton(string)"/>. Renders this automaton in an HTML viewer using
+    /// Graphviz DOT and Viz.js.
     /// </summary>
-    /// <param name="name">The name to use when displaying the automaton.</param>
+    /// <param name="name">
+    /// Base file name and page title for the generated HTML file. If empty (<c>""</c>), <see cref="Name"/> is used.
+    /// </param>
+    /// <exception cref="System.IO.IOException">
+    /// Thrown when creating or writing the generated HTML file fails.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">
+    /// Thrown when the process lacks permission to write the HTML file.
+    /// </exception>
+    /// <exception cref="System.ComponentModel.Win32Exception">
+    /// Thrown when launching the system viewer process fails.
+    /// </exception>
     [Obsolete("This method will soon be deprecated. Use ShowAutomaton instead.")]
     public void showAutomaton(string name = "") => ShowAutomaton(name);
 
     /// <summary>
-    /// Displays the automaton by generating its DOT representation and rendering it.
+    /// Generates <see cref="ToDotCode"/>, writes a self-contained HTML file that renders the automaton via Viz.js
+    /// (with SVG and PNG export buttons), and opens it in the system's default browser.
     /// </summary>
     /// <param name="name">
-    /// The name to be used for the display. If empty, the automaton's name is used.
+    /// Base file name (without extension) and HTML page title. If empty (<c>""</c>), <see cref="Name"/> is used.
+    /// Invalid filename characters are replaced with <c>'_'</c> and <c>"||"</c> is replaced with <c>"-"</c>. Must not
+    /// resolve to <c>null</c>.
     /// </param>
+    /// <exception cref="System.IO.IOException">
+    /// Thrown when creating or writing the <c>.html</c> file fails.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">
+    /// Thrown when the process lacks permission to write the output file.
+    /// </exception>
+    /// <exception cref="System.ComponentModel.Win32Exception">
+    /// Thrown when launching <c>xdg-open</c> (on Linux) or <c>cmd.exe</c> (on other platforms) fails.
+    /// </exception>
+    /// <remarks>
+    /// Requires a non-empty automaton (otherwise accessing <see cref="ToDotCode"/> throws
+    /// <see cref="NullReferenceException"/>). Blocks the calling thread for 1 second after launching the viewer.
+    /// </remarks>
     public void ShowAutomaton(string name = "")
     {
         if (name == "") name = Name;
@@ -1509,17 +1983,44 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Displays a formatted version of the automaton using specified state and transition styles.
+    /// Renders this automaton with custom state colors and transition colors/styles into an HTML/Viz.js viewer and
+    /// opens it in the system's default browser.
     /// </summary>
     /// <param name="stateStyle">
-    /// A collection of tuples mapping states to SVG colors.
+    /// Tuples mapping states to <see cref="SVGColors"/> fill colors. May be <c>null</c> or empty; duplicate state
+    /// keys are not permitted.
     /// </param>
     /// <param name="TransitionStyle">
-    /// (Optional) A collection of tuples mapping transitions to SVG color and GraphViz style.
+    /// Optional tuples mapping transitions to an <see cref="SVGColors"/> color and a <see cref="GraphVizStyle"/>
+    /// line style. May be <c>null</c> or empty; duplicate transition keys are not permitted.
     /// </param>
     /// <param name="name">
-    /// The name for the display. If empty, the automaton's name is used.
+    /// Base file name and HTML page title. If empty (<c>""</c>), <see cref="Name"/> is used. Must not resolve to
+    /// <c>null</c>.
     /// </param>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="stateStyle"/> contains duplicate states or <paramref name="TransitionStyle"/>
+    /// contains duplicate transitions.
+    /// </exception>
+    /// <exception cref="ArgumentNullException">
+    /// Thrown when any tuple in <paramref name="stateStyle"/> has a <c>null</c> state or any tuple in
+    /// <paramref name="TransitionStyle"/> has a <c>null</c> transition.
+    /// </exception>
+    /// <exception cref="System.IO.IOException">
+    /// Thrown when creating or writing the HTML file fails.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">
+    /// Thrown when the process lacks permission to write the HTML file.
+    /// </exception>
+    /// <exception cref="System.ComponentModel.Win32Exception">
+    /// Thrown when launching the system viewer process fails.
+    /// </exception>
+    /// <remarks>
+    /// Generates DOT code via
+    /// <see cref="ToFormattedDotCode(IEnumerable{ValueTuple{AbstractState, SVGColors}}, IEnumerable{ValueTuple{Transition, SVGColors, GraphVizStyle}})"/>,
+    /// writes <c>&lt;sanitizedName&gt;.html</c>, opens it via the OS viewer, and sleeps 1 second. Requires a
+    /// non-empty automaton.
+    /// </remarks>
     public void ShowFormattedAutomaton(IEnumerable<(AbstractState q, SVGColors c)> stateStyle, IEnumerable<(Transition t, SVGColors c, GraphVizStyle s)> TransitionStyle = null, string name = "")
     {
         if (name == "") name = Name;
@@ -1527,17 +2028,44 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Displays a formatted version of the automaton using specified state and event styles.
+    /// Renders this automaton with custom state colors and event colors into an HTML/Viz.js viewer and opens it in
+    /// the system's default browser.
     /// </summary>
     /// <param name="stateStyle">
-    /// A collection of tuples mapping states to SVG colors.
+    /// Tuples mapping states to <see cref="SVGColors"/> fill colors. May be <c>null</c> or empty; duplicate state
+    /// keys are not permitted.
     /// </param>
     /// <param name="eventStyle">
-    /// A collection of tuples mapping events to SVG colors.
+    /// Tuples mapping trigger events to <see cref="SVGColors"/> edge and font colors. May be <c>null</c> or empty;
+    /// duplicate event keys are not permitted.
     /// </param>
     /// <param name="name">
-    /// The name for the display. If empty, the automaton's name is used.
+    /// Base file name and HTML page title. If empty (<c>""</c>), <see cref="Name"/> is used. Must not resolve to
+    /// <c>null</c>.
     /// </param>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="stateStyle"/> contains duplicate states or <paramref name="eventStyle"/>
+    /// contains duplicate events.
+    /// </exception>
+    /// <exception cref="ArgumentNullException">
+    /// Thrown when any tuple in <paramref name="stateStyle"/> has a <c>null</c> state or any tuple in
+    /// <paramref name="eventStyle"/> has a <c>null</c> event.
+    /// </exception>
+    /// <exception cref="System.IO.IOException">
+    /// Thrown when creating or writing the HTML file fails.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">
+    /// Thrown when the process lacks permission to write the HTML file.
+    /// </exception>
+    /// <exception cref="System.ComponentModel.Win32Exception">
+    /// Thrown when launching the system viewer process fails.
+    /// </exception>
+    /// <remarks>
+    /// Generates DOT code via
+    /// <see cref="ToFormattedDotCode(IEnumerable{ValueTuple{AbstractState, SVGColors}}, IEnumerable{ValueTuple{AbstractEvent, SVGColors}})"/>,
+    /// writes <c>&lt;sanitizedName&gt;.html</c>, opens it via the OS viewer, and sleeps 1 second. Requires a
+    /// non-empty automaton.
+    /// </remarks>
     public void ShowFormattedAutomaton(IEnumerable<(AbstractState q, SVGColors c)> stateStyle, IEnumerable<(AbstractEvent e, SVGColors c)> eventStyle, string name = "")
     {
         if (name == "") name = Name;
@@ -1643,12 +2171,28 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// (Obsolete) Simplifies the names of the states and returns a mapping of new names to original names.
-    /// Use <see cref="SimplifyStatesName"/> instead.
+    /// Obsolete. Flattens this automaton in place, optionally renames every state to its decimal index, and
+    /// optionally updates <see cref="Name"/>. Use <see cref="SimplifyStatesName()"/> instead.
     /// </summary>
-    /// <param name="newName">Optional new name for the automaton.</param>
-    /// <param name="simplifyStatesName">If true, state names will be simplified.</param>
-    /// <returns>A dictionary mapping new state names to their original names.</returns>
+    /// <param name="newName">
+    /// Optional new value for <see cref="Name"/>. If <c>null</c>, <see cref="Name"/> is left unchanged.
+    /// </param>
+    /// <param name="simplifyStatesName">
+    /// If <c>true</c>, replaces each state at index <c>s</c> with a new <see cref="State"/> named
+    /// <c>s.ToString()</c> preserving its <see cref="AbstractState.Marking"/>; if <c>false</c>, state objects are
+    /// not renamed.
+    /// </param>
+    /// <returns>
+    /// A <see cref="Dictionary{TKey, TValue}"/> mapping each newly assigned numeric state name (<c>"0"</c>,
+    /// <c>"1"</c>, ...) to the original state's <see cref="AbstractState.ToString"/> label, or an empty dictionary
+    /// when <paramref name="simplifyStatesName"/> is <c>false</c>.
+    /// </returns>
+    /// <remarks>
+    /// <b>Side effect:</b> Mutates this instance in place by collapsing multi-component or valid-state-filtered
+    /// representations into a single component (invoking <see cref="GC.Collect()"/>) and overwriting entries in the
+    /// internal state array. Worst-case time complexity is O(|Q| * |Sigma| * n) for flattening plus O(|Q|) for
+    /// renaming, where n is the number of components.
+    /// </remarks>
     [Obsolete("This method will soon be deprecated, use \"G = G.SimplifyStatesName();\" instead")]
     public Dictionary<string, string> simplifyName(string newName = null, bool simplifyStatesName = true)
     {
@@ -1671,34 +2215,72 @@ public sealed partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Simplifies the state names of the automaton and returns a new automaton instance with the updated names.
+    /// Returns a new single-component automaton isomorphic to this one with compact sequential state names
+    /// (<c>"0"</c>, <c>"1"</c>, ...).
     /// </summary>
-    /// <returns>A new <see cref="DeterministicFiniteAutomaton"/> with simplified state names.</returns>
+    /// <returns>
+    /// A new <see cref="DeterministicFiniteAutomaton"/> with simplified state names, preserving all transitions,
+    /// markings, and the complete event alphabet. Does not mutate this instance.
+    /// </returns>
+    /// <remarks>
+    /// Delegates to <see cref="SimplifyStatesName(out Dictionary{AbstractState, AbstractState})"/> and discards the
+    /// state correspondence map.
+    /// </remarks>
     public DFA SimplifyStatesName() => SimplifyStatesName(out _);
 
     /// <summary>
-    /// Simplifies the state names of the automaton and returns a new automaton instance with the updated names,
-    /// along with a mapping between the original and new states.
+    /// Returns a new single-component automaton isomorphic to this one with compact sequential state names and
+    /// outputs the mapping from original states to renamed states.
     /// </summary>
     /// <param name="map">
-    /// When the method returns, contains a dictionary mapping the original states to the simplified states.
+    /// When this method returns, contains a <see cref="Dictionary{TKey, TValue}"/> mapping each original state of the
+    /// flattened automaton to its newly created <see cref="State"/>, or an empty dictionary if this automaton is
+    /// empty.
     /// </param>
-    /// <returns>A new <see cref="DeterministicFiniteAutomaton"/> with simplified state names.</returns>
+    /// <returns>
+    /// A new <see cref="DeterministicFiniteAutomaton"/> preserving all transitions, state markings, and the complete
+    /// event alphabet (including events that label no transitions), or a clone of this instance if
+    /// <see cref="Size"/> is 0.
+    /// </returns>
+    /// <remarks>
+    /// Does not mutate this instance. Clones this automaton, flattens the clone into a single component, and assigns
+    /// each state index <c>i</c> a new <see cref="State"/> named in base 10 when <c>Size &lt;= 1000</c> or lowercase
+    /// hexadecimal (base 16) when <c>Size &gt; 1000</c>, preserving each state's <see cref="AbstractState.Marking"/>.
+    /// Worst-case time complexity is O(|Q| * |Sigma| * n) for cloning and flattening plus O(|Q|) for renaming, and
+    /// space complexity is O(|Q| + |delta|) (or O(|Q| * |Sigma|) when disk storage is enabled), where n is the number
+    /// of components.
+    /// </remarks>
     public DFA SimplifyStatesName(out Dictionary<AbstractState, AbstractState> map)
     {
-        var states = States.ToArray();
-        var num = 0;
-        var dic = states.ToDictionary(q => q, q => (AbstractState)new State(Convert.ToString(num++, states.Length > 1000 ? 16 : 10), q.Marking));
+        if (IsEmpty())
+        {
+            map = new Dictionary<AbstractState, AbstractState>();
+            return Clone();
+        }
 
-        var trans = Transitions.Select(t => new Transition(dic[t.Origin], t.Trigger, dic[t.Destination])).ToArray();
-        map = dic;
+        // Work on a flattened copy (single component, only valid states) instead of rebuilding the automaton from
+        // its transitions: that keeps the complete alphabet (events that label no transition still belong to the
+        // alphabet and matter for later compositions) and never mutates this instance.
+        var G = Clone();
+        G.Simplify();
 
-        return new DFA(trans, dic[InitialState], Name);
+        var oldStates = G._statesList[0];
+        var radix = oldStates.Length > 1000 ? 16 : 10;
+        var newStates = new AbstractState[oldStates.Length];
+        map = new Dictionary<AbstractState, AbstractState>(oldStates.Length);
+        for (var i = 0; i < oldStates.Length; ++i)
+        {
+            newStates[i] = new State(Convert.ToString(i, radix), oldStates[i].Marking);
+            map[oldStates[i]] = newStates[i];
+        }
+
+        G._statesList[0] = newStates; // replace the array: the old one may be shared with this instance
+        return G;
     }
 
     /// <summary>
-    /// Returns the string representation of the automaton (its name).
+    /// Returns the display name of this automaton.
     /// </summary>
-    /// <returns>The name of the automaton.</returns>
+    /// <returns>The value of <see cref="Name"/>, which may be <c>null</c>.</returns>
     public override string ToString() => Name;
 }

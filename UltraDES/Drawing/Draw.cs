@@ -16,15 +16,36 @@ using System.Threading;
 namespace UltraDES
 {
     /// <summary>
-    /// Class Draw.
+    /// Internal helper for rendering Graphviz DOT descriptions into a standalone HTML page and opening it in the
+    /// default browser.
     /// </summary>
     internal static class Draw
     {
         /// <summary>
-        /// Shows the dot code (GraphViz).
+        /// Writes a standalone HTML page that renders the Graphviz DOT graph <paramref name="dot"/> using Viz.js
+        /// (with buttons to download the rendered graph as SVG or PNG) and opens it with the operating system's
+        /// default viewer.
         /// </summary>
-        /// <param name="dot">The dot.</param>
-        /// <param name="name">The name.</param>
+        /// <param name="dot">The Graphviz DOT source code describing the graph to render.</param>
+        /// <param name="name">
+        /// Base file name (without extension) and HTML page title. Invalid filename characters are replaced with
+        /// <c>'_'</c>, and <c>"||"</c> in the resulting path is replaced with <c>"-"</c>. Defaults to <c>"image"</c>.
+        /// Must not be <c>null</c>.
+        /// </param>
+        /// <exception cref="System.ArgumentNullException">
+        /// Thrown when <paramref name="name"/> is <c>null</c>.
+        /// </exception>
+        /// <exception cref="IOException">
+        /// Thrown if creating or writing the output <c>.html</c> file in the current working directory fails.
+        /// </exception>
+        /// <exception cref="System.UnauthorizedAccessException">
+        /// Thrown if the process does not have permission to write the output file.
+        /// </exception>
+        /// <remarks>
+        /// Writes <c>{name}.html</c> to the current working directory referencing Viz.js v1.8.0 from GitHub (so
+        /// rendering in the browser requires network access), launches <c>xdg-open</c> via <c>/bin/bash</c> on Linux
+        /// or <c>cmd.exe /c</c> on other platforms, and blocks the calling thread for 1000 ms.
+        /// </remarks>
         public static void ShowDotCode(string dot, string name = "image")
         {
             name = Path.GetInvalidFileNameChars().Aggregate(name, (current, c) => current.Replace(c, '_'));

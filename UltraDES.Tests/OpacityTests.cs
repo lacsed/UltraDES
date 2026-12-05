@@ -1,0 +1,147 @@
+using UltraDES;
+using UltraDES.Opacity;
+using Xunit;
+using static UltraDES.Tests.AutomataTestHelpers;
+using DFA = UltraDES.DeterministicFiniteAutomaton;
+
+namespace UltraDES.Tests;
+
+[Trait("Area", "Opacity")]
+public class OpacityTests
+{
+    // Textbook current-state opacity (Saboori/Hadjicostis, Lafortune et al.):
+    // CSO holds iff no reachable current-state estimate (unobs-reach of the
+    // *actual initial state*, then only observable steps) is a subset of the secret set.
+
+    [Fact]
+    public void CurrentStepOpacity_SecretNeverAloneInEstimate_IsOpaque()
+    {
+        // q0 -a-> q1, q1 -u-> qS(secret), q1 -b-> qN, with u unobservable and a, b observable.
+        // After a, the estimate is {q1, qS}, which is not contained in the secret set {qS}, so the system is opaque.
+        var u = new Event("u", Controllability.Uncontrollable);
+        var a = new Event("a", Controllability.Controllable);
+        var b = new Event("b", Controllability.Controllable);
+        var q0 = new State("c0", Marking.Unmarked);
+        var q1 = new State("c1", Marking.Unmarked);
+        var qS = new State("cS", Marking.Unmarked);
+        var qN = new State("cN", Marking.Unmarked);
+        var g = new DFA(new Transition[] { (q0, a, q1), (q1, u, qS), (q1, b, qN) }, q0, "CSO_ok2");
+        var secret = new HashSet<AbstractState> { qS };
+        var unobs = new HashSet<AbstractEvent> { u };
+        var textbook = TextbookCurrentStateOpaque(g, unobs, secret);
+        Assert.True(textbook);
+        var lib = OpacityAlgorithms.CurrentStepOpacity(g, unobs, secret, out var estimator);
+        Assert.NotNull(estimator);
+        if (lib != textbook)
+        {
+            Assert.True(lib == textbook,
+                $"CSO textbook={textbook} library={lib} (estimator states={estimator.States.Count()})");
+        }
+        else Assert.True(lib);
+    }
+
+    [Fact]
+    public void CurrentStepOpacity_EstimateCanBeOnlySecret_IsNotOpaque()
+    {
+        var a = new Event("a", Controllability.Controllable);
+        var q0 = new State("n0", Marking.Unmarked);
+        var qS = new State("nS", Marking.Unmarked);
+        var g = new DFA(new Transition[] { (q0, a, qS) }, q0, "CSO_fail");
+        var secret = new HashSet<AbstractState> { qS };
+        var unobs = new HashSet<AbstractEvent>();
+        Assert.False(TextbookCurrentStateOpaque(g, unobs, secret));
+        var lib = OpacityAlgorithms.CurrentStepOpacity(g, unobs, secret, out _);
+        Assert.False(lib);
+    }
+
+    [Fact]
+    public void LanguageBasedOpacity_StrictInclusionOfSecretProjection_IsOpaque()
+    {
+        // Ls = {a}, Lns = a*  (over observable a). P(Ls)={a} ⊂ {ε,a,aa,...}=P(Lns), so opaque.
+        var a = new Event("a", Controllability.Controllable);
+        RegularExpression secret = (Symbol)a;
+        RegularExpression nonSecret = ((Symbol)a).Kleene;
+        var unobs = new HashSet<AbstractEvent>();
+        var lib = OpacityAlgorithms.LanguageBasedOpacity(secret, nonSecret, unobs);
+        Assert.True(lib,
+            $"Library returned {lib}; textbook language-based opacity holds because P(Ls) is a strict subset of P(Lns).");
+    }
+
+    [Fact]
+    public void KStepsOpacity_UsesFullWindow_NotOnlyFirstComponent()
+    {
+        // k=1: after one observable event the *previous* state may be certainly secret
+        // while the current estimate is not. Textbook 1-step opacity fails; a check
+        // that only looks at seq[0] of a padded initial history can disagree.
+        var a = new Event("a", Controllability.Controllable);
+        var q0 = new State("k0", Marking.Unmarked);
+        var qS = new State("kS", Marking.Unmarked);
+        var qN = new State("kN", Marking.Unmarked);
+        var g = new DFA(new Transition[] { (q0, a, qS), (qS, a, qN) }, q0, "KStep");
+        var secret = new HashSet<AbstractState> { qS };
+        var unobs = new HashSet<AbstractEvent>();
+        var lib = OpacityAlgorithms.KStepsOpacity(g, unobs, secret, k: 1, out _);
+        // Textbook (X0 = all states, the library convention): after "a" the estimate is {kS, kN};
+        // after "a a" the current state is kN and the state one observation ago is uniquely kS
+        // (secret), so 1-step opacity fails.
+        Assert.False(lib, $"Library returned {lib}; textbook K=1 opacity fails (the unique 1-step-ago state after aa is secret).");
+    }
+
+    [Fact]
+    public void InitialStateOpacity_SingleSecretInitialWithDistinctObservation_IsNotOpaque()
+    {
+        // Unique initial q0 is secret, first observable a is possible only from q0.
+        var a = new Event("a", Controllability.Controllable);
+        var q0 = new State("i0", Marking.Marked);
+        var q1 = new State("i1", Marking.Unmarked);
+        var g = new DFA(new Transition[] { (q0, a, q1) }, q0, "ISO");
+        var secret = new HashSet<AbstractState> { q0 };
+        var lib = OpacityAlgorithms.InitialStateOpacity(g, new HashSet<AbstractEvent>(), secret, out _);
+        // Textbook ISO (for the singleton possible-initial {q0}): the unique initial is secret,
+        // so the system is not initial-state opaque.
+        Assert.False(lib);
+    }
+
+    /// <summary>Textbook CSO from the real initial state only.</summary>
+    private static bool TextbookCurrentStateOpaque(DFA g, HashSet<AbstractEvent> unobs, HashSet<AbstractState> secret)
+    {
+        var trans = BuildTransitionMap(g);
+        HashSet<AbstractState> UnobsReach(IEnumerable<AbstractState> seeds)
+        {
+            var set = new HashSet<AbstractState>(seeds);
+            var q = new Queue<AbstractState>(set);
+            while (q.Count > 0)
+            {
+                var p = q.Dequeue();
+                if (!trans.TryGetValue(p, out var o)) continue;
+                foreach (var (e, d) in o)
+                    if (unobs.Contains(e) && set.Add(d)) q.Enqueue(d);
+            }
+            return set;
+        }
+
+        var obs = g.Events.Where(e => !unobs.Contains(e)).ToArray();
+        var visited = new HashSet<string>();
+        var queue = new Queue<HashSet<AbstractState>>();
+        var start = UnobsReach(new[] { g.InitialState! });
+        queue.Enqueue(start);
+        visited.Add(string.Join(",", start.Select(s => s.ToString()).OrderBy(x => x)));
+        while (queue.Count > 0)
+        {
+            var est = queue.Dequeue();
+            if (est.Count > 0 && est.IsSubsetOf(secret)) return false;
+            foreach (var e in obs)
+            {
+                var nextSeeds = new HashSet<AbstractState>();
+                foreach (var p in est)
+                    if (trans.TryGetValue(p, out var o) && o.TryGetValue(e, out var d))
+                        nextSeeds.Add(d);
+                if (nextSeeds.Count == 0) continue;
+                var nxt = UnobsReach(nextSeeds);
+                var key = string.Join(",", nxt.Select(s => s.ToString()).OrderBy(x => x));
+                if (visited.Add(key)) queue.Enqueue(nxt);
+            }
+        }
+        return true;
+    }
+}
