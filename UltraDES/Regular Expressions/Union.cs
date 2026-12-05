@@ -15,9 +15,14 @@ namespace UltraDES
 {
     
     /// <summary>
-    /// (Serializable)a union.
+    /// Represents the union (alternation, <c>a + b</c>) of two regular expressions, denoting the set union of their
+    /// languages.
     /// </summary>
-    /// <remarks>Lucas Alves, 15/01/2016.</remarks>
+    /// <remarks>
+    /// Instances are immutable expression tree nodes and can also be created using the <c>+</c> operator on
+    /// <see cref="RegularExpression"/>. Structural equality via <see cref="Equals(object)"/> is commutative with
+    /// respect to the two immediate alternatives.
+    /// </remarks>
     
 
     [Serializable]
@@ -34,11 +39,15 @@ namespace UltraDES
 
         
         /// <summary>
-        /// Constructor.
+        /// Initializes a new <see cref="Union"/> representing the alternation of <paramref name="a"/> and
+        /// <paramref name="b"/>.
         /// </summary>
-        /// <param name="a">The RegularExpression to process.</param>
-        /// <param name="b">The RegularExpression to process.</param>
-        /// <remarks>Lucas Alves, 15/01/2016.</remarks>
+        /// <param name="a">
+        /// The first alternative regular expression. Must not be <c>null</c> for subsequent operations.
+        /// </param>
+        /// <param name="b">
+        /// The second alternative regular expression. Must not be <c>null</c> for subsequent operations.
+        /// </param>
         
 
         public Union(RegularExpression a, RegularExpression b)
@@ -48,14 +57,35 @@ namespace UltraDES
         }
 
 
+        /// <summary>
+        /// Computes the natural projection of this union by recursively projecting both alternatives onto events not
+        /// in <paramref name="unobservableEvents"/>.
+        /// </summary>
+        /// <param name="unobservableEvents">
+        /// The set of unobservable events to erase (replace with <see cref="Symbol.Epsilon"/>). Must not be <c>null</c>.
+        /// </param>
+        /// <returns>A new <see cref="Union"/> of the projected alternatives.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Thrown when <paramref name="unobservableEvents"/> is <c>null</c> and a leaf <see cref="Symbol"/> is visited.
+        /// </exception>
         public override RegularExpression Projection(HashSet<AbstractEvent> unobservableEvents) =>
                     new Union(_a.Projection(unobservableEvents), _b.Projection(unobservableEvents));
 
 
         /// <summary>
-        /// Gets the step simplify.
+        /// Gets the result of one algebraic simplification pass on this union.
         /// </summary>
-        /// <value>The step simplify.</value>
+        /// <value>
+        /// A simplified <see cref="RegularExpression"/> obtained by applying idempotence, right-association, and
+        /// empty-language identity rules.
+        /// </value>
+        /// <remarks>
+        /// Applies rules in order: (1) collapses equal alternatives (<c>a + a = a</c>); (2) re-associates
+        /// <c>(x + y) + b</c> into <c>x + (y + b)</c> and immediately invokes <see cref="StepSimplify"/> on the
+        /// result; (3) drops <see cref="Symbol.Empty"/> on either side; (4) otherwise recursively simplifies both
+        /// alternatives. Takes O(|E|) time on balanced trees and up to O(|E|²) time on deeply left-nested unions,
+        /// where |E| is the number of nodes in the subtree.
+        /// </remarks>
 
 
         public override RegularExpression StepSimplify
@@ -75,31 +105,34 @@ namespace UltraDES
 
         
         /// <summary>
-        /// Serves as the default hash function.
+        /// Computes an order-independent hash code for this union by XOR-ing the hash codes of its two alternatives.
         /// </summary>
-        /// <returns>A hash code for the current object.</returns>
-        /// <remarks>Lucas Alves, 15/01/2016.</remarks>
+        /// <returns>
+        /// A 32-bit signed integer hash code consistent with the commutative <see cref="Equals(object)"/> comparison.
+        /// </returns>
         
 
         public override int GetHashCode() => _a.GetHashCode() ^ _b.GetHashCode();
 
 
         /// <summary>
-        /// Returns a string that represents the current object.
+        /// Returns the parenthesized string representation of this union in the form <c>"({a} + {b})"</c>.
         /// </summary>
-        /// <returns>A string that represents the current object.</returns>
-        /// <remarks>Lucas Alves, 15/01/2016.</remarks>
+        /// <returns>A string representing the alternation of the two operands.</returns>
         
 
         public override string ToString() => $"({_a} + {_b})";
 
 
         /// <summary>
-        /// Determines whether the specified object is equal to the current object.
+        /// Determines whether <paramref name="obj"/> is a <see cref="Union"/> containing the same two alternatives in
+        /// either order.
         /// </summary>
-        /// <param name="obj">The object to compare with the current object.</param>
-        /// <returns>true if the specified object  is equal to the current object; otherwise, false.</returns>
-        /// <remarks>Lucas Alves, 15/01/2016.</remarks>
+        /// <param name="obj">The object to compare with this instance, or <c>null</c>.</param>
+        /// <returns>
+        /// <c>true</c> if <paramref name="obj"/> is a <see cref="Union"/> whose alternatives match this instance's
+        /// alternatives in the same or swapped order; otherwise, <c>false</c>.
+        /// </returns>
         
 
         public override bool Equals(object obj)
@@ -112,6 +145,19 @@ namespace UltraDES
                    (union1._a == union2._b && union1._b == union2._a);
         }
 
+        /// <summary>
+        /// Builds the Thompson-style epsilon-NFA fragment for this union by introducing fresh wrapper states
+        /// (<c>I_n</c> and <c>F_n</c>) linked via <see cref="Epsilon.EpsilonEvent"/> transitions to both operand
+        /// fragments.
+        /// </summary>
+        /// <value>
+        /// A tuple containing the new entry state <c>I_n</c>, the new exit state <c>F_n</c>, and the deferred sequence
+        /// combining both child transition sets with the four branching and merging epsilon transitions.
+        /// </value>
+        /// <remarks>
+        /// Increments <see cref="RegularExpression.stateNumber"/> to name the new wrapper states, following Thompson's
+        /// construction (Thompson, 1968).
+        /// </remarks>
         protected internal override (AbstractState initial, AbstractState final, IEnumerable<Transition> trans) AutomatonTransitions
         {
             get

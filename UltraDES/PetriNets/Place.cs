@@ -11,41 +11,55 @@ using System;
 namespace UltraDES.PetriNets
 {
     /// <summary>
-    /// Class Place.
-    /// Implements the <see cref="UltraDES.PetriNets.Node" />
-    /// Implements the <see cref="System.IEquatable{UltraDES.PetriNets.Place}" />
+    /// Represents a place in a <see cref="PetriNet"/>, which holds a non-negative (or unbounded <c>ω</c>) number of
+    /// tokens in a <see cref="Marking"/>.
     /// </summary>
-    /// <seealso cref="UltraDES.PetriNets.Node" />
-    /// <seealso cref="System.IEquatable{UltraDES.PetriNets.Place}" />
+    /// <remarks>
+    /// Equality and hashing are value-based on <see cref="Node.ALIAS"/>. Two <see cref="Place"/> instances with the
+    /// same alias represent the same place when used as keys in markings or Petri net adjacency structures.
+    /// </remarks>
     [Serializable]
     public class Place : Node, IEquatable<Place>
     {
         /// <summary>
-        /// Initializes a new instance of the <see cref="Place"/> class.
+        /// Initializes a new <see cref="Place"/> with the specified alias.
         /// </summary>
-        /// <param name="alias">The alias.</param>
+        /// <param name="alias">
+        /// The identifier for this place, used for equality comparison, hashing, and display in
+        /// <see cref="ToString()"/>.
+        /// </param>
         public Place(string alias):base(alias)
         { }
         /// <summary>
-        /// Implements the == operator.
+        /// Determines whether two <see cref="Place"/> instances have equal aliases.
         /// </summary>
-        /// <param name="t1">The t1.</param>
-        /// <param name="t2">The t2.</param>
-        /// <returns>The result of the operator.</returns>
+        /// <param name="t1">The first place to compare, or <c>null</c>.</param>
+        /// <param name="t2">The second place to compare, or <c>null</c>.</param>
+        /// <returns>
+        /// <c>true</c> if both references are <c>null</c>, refer to the same instance, or have equal aliases;
+        /// otherwise, <c>false</c>.
+        /// </returns>
         public static bool operator ==(Place t1, Place t2) => ReferenceEquals(t1, t2) || (!ReferenceEquals(t1, null) && t1.Equals(t2));
         /// <summary>
-        /// Implements the != operator.
+        /// Determines whether two <see cref="Place"/> instances are not equal.
         /// </summary>
-        /// <param name="t1">The t1.</param>
-        /// <param name="t2">The t2.</param>
-        /// <returns>The result of the operator.</returns>
+        /// <param name="t1">The first place to compare, or <c>null</c>.</param>
+        /// <param name="t2">The second place to compare, or <c>null</c>.</param>
+        /// <returns>
+        /// <c>true</c> if <paramref name="t1"/> and <paramref name="t2"/> do not compare equal; otherwise,
+        /// <c>false</c>.
+        /// </returns>
         public static bool operator !=(Place t1, Place t2) => !(t1 == t2);
 
         /// <summary>
-        /// Determines whether the specified <see cref="System.Object" /> is equal to this instance.
+        /// Determines whether the specified object is a <see cref="Place"/> of the exact same runtime type with the
+        /// same alias.
         /// </summary>
-        /// <param name="obj">The object to compare with the current object.</param>
-        /// <returns><c>true</c> if the specified <see cref="System.Object" /> is equal to this instance; otherwise, <c>false</c>.</returns>
+        /// <param name="obj">The object to compare with this place, or <c>null</c>.</param>
+        /// <returns>
+        /// <c>true</c> if <paramref name="obj"/> is non-null, has the same runtime type as this instance, and has an
+        /// equal alias; otherwise, <c>false</c>.
+        /// </returns>
         public override bool Equals(object obj)
         {
             if (ReferenceEquals(null, obj)) return false;
@@ -54,25 +68,30 @@ namespace UltraDES.PetriNets
             return Equals((Place) obj);
         }
         /// <summary>
-        /// Returns a hash code for this instance.
+        /// Returns a hash code derived from this place's alias.
         /// </summary>
-        /// <returns>A hash code for this instance, suitable for use in hashing algorithms and data structures like a hash table.</returns>
+        /// <returns>
+        /// The hash code of <see cref="Node.ALIAS"/>, or <c>0</c> if the alias is <c>null</c>.
+        /// </returns>
         public override int GetHashCode()
         {
             return (ALIAS != null ? ALIAS.GetHashCode() : 0);
         }
 
         /// <summary>
-        /// Returns a <see cref="System.String" /> that represents this instance.
+        /// Returns the alias of this place.
         /// </summary>
-        /// <returns>A <see cref="System.String" /> that represents this instance.</returns>
+        /// <returns>The string alias supplied at construction.</returns>
         public override string ToString() => ALIAS;
 
         /// <summary>
-        /// Equalses the specified other.
+        /// Determines whether this place has the same alias as <paramref name="other"/>.
         /// </summary>
-        /// <param name="other">The other.</param>
-        /// <returns><c>true</c> if XXXX, <c>false</c> otherwise.</returns>
+        /// <param name="other">The other <see cref="Place"/> to compare with, or <c>null</c>.</param>
+        /// <returns>
+        /// <c>true</c> if <paramref name="other"/> is non-null and has the same alias as this place; otherwise,
+        /// <c>false</c>.
+        /// </returns>
         public bool Equals(Place other)
         {
             if (ReferenceEquals(null, other)) return false;
