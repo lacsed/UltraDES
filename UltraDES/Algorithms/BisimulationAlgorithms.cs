@@ -10,12 +10,12 @@ namespace UltraDES.Bisimulation
 
     /// <summary>
     /// Provides strong bisimulation and observation equivalence (weak bisimulation) algorithms
-    /// for deterministic and nondeterministic finite automata: equivalence checking, coarsest
-    /// partition computation, and quotient construction.
+    /// for <see cref="DeterministicFiniteAutomaton"/> and <see cref="NondeterministicFiniteAutomaton"/>
+    /// models: equivalence checking, coarsest partition computation, and quotient construction.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>Strong bisimulation</b> (Milner, 1989): the largest relation <c>R</c> on states such that
+    /// <b>Strong bisimulation</b> (Milner, 1980, 1989): the largest relation <c>R</c> on states such that
     /// <c>(x, y) in R</c> implies <c>x.IsMarked == y.IsMarked</c>, every transition
     /// <c>x --e--&gt; x'</c> is matched by a transition <c>y --e--&gt; y'</c> with <c>(x', y') in R</c>,
     /// and symmetrically. Events are compared using <see cref="object.Equals(object)"/>; alphabets
@@ -24,15 +24,14 @@ namespace UltraDES.Bisimulation
     /// generated and marked languages.
     /// </para>
     /// <para>
-    /// <b>Observation equivalence / weak bisimulation</b> (Milner, 1989; Flordal &amp; Malik, 2009):
-    /// parameterized by a set <c>U</c> of unobservable events treated as the silent action <c>tau</c>
-    /// (events in <c>U</c> not appearing in the automaton are ignored). Marking is represented as a
-    /// visible event <c>omega</c> with a self-loop at every marked state (Malik, Streader &amp;
-    /// Reeves, 2006; Flordal &amp; Malik, 2009), so a marked state can only be observationally
-    /// equivalent to states that can reach a marked state via <c>tau</c>-moves. This
-    /// <c>omega</c>-marking convention makes observation equivalence <em>conflict-preserving</em>,
-    /// enabling sound state-space reduction in compositional nonblocking verification of discrete
-    /// event systems.
+    /// <b>Observation equivalence / weak bisimulation</b> (Milner, 1980, 1989; Malik, Streader and
+    /// Reeves, 2006; Flordal and Malik, 2009): parameterized by a set <c>U</c> of unobservable events
+    /// treated as the silent action <c>tau</c> (events in <c>U</c> not appearing in the automaton are
+    /// ignored). Marking is represented as a visible event <c>omega</c> with a self-loop at every marked
+    /// state, so a marked state can only be observationally equivalent to states that can reach a marked
+    /// state via <c>tau</c>-moves. This <c>omega</c>-marking convention makes observation equivalence
+    /// <em>conflict-preserving</em>, enabling sound state-space reduction in compositional nonblocking
+    /// verification of discrete event systems.
     /// </para>
     /// <para>
     /// Formally, define weak moves <c>x ==eps==&gt; y</c> iff <c>y in tau*(x)</c> (reflexive-transitive
@@ -47,22 +46,25 @@ namespace UltraDES.Bisimulation
     /// from a single initial block (since <c>omega</c> encodes marking).
     /// </para>
     /// <para>
-    /// <b>Algorithm and complexity</b>: Partition refinement uses Paige &amp; Tarjan's relational
-    /// coarsest partition algorithm generalized to labelled transition systems (Paige &amp; Tarjan,
+    /// <b>Algorithm and complexity</b>: Partition refinement uses Paige and Tarjan's relational
+    /// coarsest partition algorithm generalized to labelled transition systems (Paige and Tarjan,
     /// 1987; Fernandez, 1990) with the "process the smaller half" rule and per-(state, event,
-    /// compound block) transition counters, running in <c>O((n + m) log n)</c> time (i.e.
-    /// <c>O(m log n)</c> for <c>m &gt;= n</c>) for <c>n</c> states and <c>m</c> transitions.
-    /// Observation equivalence is dominated by the weak-transition saturation step, taking
-    /// <c>O(n^3)</c> / <c>O(n * m_sat)</c> time in the worst case, followed by
-    /// <c>O((n + m_sat) log n)</c> partition refinement.
+    /// compound block) transition counters, running in <c>O((n + m) log n)</c> time and <c>O(n + m)</c>
+    /// space for <c>n</c> states and <c>m</c> deduplicated transitions. Observation equivalence is
+    /// dominated by weak-transition saturation in <c>O(n^3 (|Sigma_o| + 1))</c> worst-case time and
+    /// <c>O(n^2 + m_sat)</c> worst-case space (where <c>m_sat &lt;= n^2 (|Sigma_o| + 2)</c> is the number
+    /// of saturated transitions), followed by <c>O((n + m_sat) log n)</c> time and <c>O(n + m_sat)</c>
+    /// space partition refinement. All public methods are stateless, do not mutate inputs, and are
+    /// thread-safe for concurrent read-only calls.
     /// </para>
     /// <para>
     /// References:
     /// <list type="bullet">
-    ///   <item><description>R. Milner, <em>Communication and Concurrency</em>, Prentice Hall, 1989.</description></item>
-    ///   <item><description>R. Paige and R. E. Tarjan, "Three partition refinement algorithms," <em>SIAM Journal on Computing</em>, vol. 16, no. 6, pp. 973–989, 1987.</description></item>
-    ///   <item><description>J.-C. Fernandez, "An implementation of an efficient algorithm for bisimulation equivalence," <em>Science of Computer Programming</em>, vol. 13, no. 2–3, pp. 219–236, 1990.</description></item>
-    ///   <item><description>H. Flordal and R. Malik, "Compositional verification in supervisory control," <em>SIAM Journal on Control and Optimization</em>, vol. 48, no. 3, pp. 1914–1938, 2009 (see also IEEE TAC / Malik, Streader &amp; Reeves, 2006).</description></item>
+    ///   <item><description>R. Milner, "A Calculus of Communicating Systems", LNCS 92, Springer, 1980. doi:10.1007/3-540-10235-3 (see also R. Milner, "Communication and Concurrency", Prentice Hall, 1989)</description></item>
+    ///   <item><description>R. Paige and R. E. Tarjan, "Three Partition Refinement Algorithms", SIAM Journal on Computing 16(6), 973-989, 1987. doi:10.1137/0216062</description></item>
+    ///   <item><description>J.-C. Fernandez, "An implementation of an efficient algorithm for bisimulation equivalence", Science of Computer Programming 13(2-3), 219-236, 1990. doi:10.1016/0167-6423(90)90071-K</description></item>
+    ///   <item><description>R. Malik, D. Streader and S. Reeves, "Conflicts and Fair Testing", International Journal of Foundations of Computer Science 17(4), 797-813, 2006. doi:10.1142/S012905410600411X</description></item>
+    ///   <item><description>H. Flordal and R. Malik, "Compositional Verification in Supervisory Control", SIAM Journal on Control and Optimization 48(3), 1914-1938, 2009. doi:10.1137/070695526</description></item>
     /// </list>
     /// </para>
     /// </remarks>
@@ -82,22 +84,29 @@ namespace UltraDES.Bisimulation
         /// <c>y --e--&gt; y'</c> with <c>(x', y') in R</c>, and symmetrically. Events are compared with
         /// <see cref="object.Equals(object)"/>; alphabets that differ only by events without transitions
         /// do not affect the result. For DFAs, strong bisimilarity of the accessible parts coincides with
-        /// equality of both generated and marked languages.
+        /// equality of generated and marked languages.
         /// </para>
         /// <para>
-        /// Builds the disjoint union of both automata (so shared <see cref="AbstractState"/> instances
-        /// between <paramref name="first"/> and <paramref name="second"/> are indexed independently) and
-        /// runs Paige–Tarjan labelled partition refinement in <c>O((n + m) log n)</c> time
-        /// (<c>O(m log n)</c> for <c>m &gt;= n</c>), where <c>n</c> and <c>m</c> are the combined state
-        /// and transition counts.
+        /// <b>Algorithm:</b> After validating both automata, returns <c>true</c> immediately if
+        /// <paramref name="first"/> and <paramref name="second"/> are the same reference. Otherwise,
+        /// extracts deterministic state and deduplicated transition tables, builds the disjoint union
+        /// (indexing shared <see cref="AbstractState"/> instances independently while unifying equal
+        /// <see cref="AbstractEvent"/> labels), constructs a reverse CSR adjacency representation, runs
+        /// Paige–Tarjan labelled partition refinement initialized by marking, and tests whether both
+        /// initial states occupy the same final block.
         /// </para>
         /// <para>
-        /// References: Milner (1989), <em>Communication and Concurrency</em>; Paige &amp; Tarjan (1987),
-        /// SIAM J. Comput. 16(6); Fernandez (1990), Sci. Comput. Program. 13(2–3).
+        /// Does not mutate inputs and is thread-safe for concurrent read-only calls.
+        /// Complexity: <c>O((n + m) log n)</c> worst-case time and <c>O(n + m)</c> space, where
+        /// <c>n = |Q1| + |Q2|</c> and <c>m = |delta1| + |delta2|</c> are the combined state and
+        /// deduplicated transition counts.
+        /// </para>
+        /// <para>
+        /// References: Milner (1980, 1989); Paige and Tarjan (1987); Fernandez (1990).
         /// </para>
         /// </remarks>
-        /// <param name="first">The first deterministic finite automaton.</param>
-        /// <param name="second">The second deterministic finite automaton.</param>
+        /// <param name="first">The first deterministic finite automaton. Must not be <c>null</c> and must have an initial state.</param>
+        /// <param name="second">The second deterministic finite automaton. Must not be <c>null</c> and must have an initial state.</param>
         /// <returns><c>true</c> if <paramref name="first"/> and <paramref name="second"/> are strongly bisimilar; otherwise, <c>false</c>.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="first"/> or <paramref name="second"/> is <c>null</c>.</exception>
         /// <exception cref="ArgumentException"><paramref name="first"/> or <paramref name="second"/> has no initial state (empty DFA).</exception>
@@ -132,23 +141,30 @@ namespace UltraDES.Bisimulation
         /// <c>x.IsMarked == y.IsMarked</c>, every transition <c>x --e--&gt; x'</c> is matched by
         /// <c>y --e--&gt; y'</c> with <c>(x', y') in R</c>, and symmetrically. Events are compared with
         /// <see cref="object.Equals(object)"/>; alphabets that differ only by events without transitions
-        /// do not affect the result. For NFAs, the state set comprises all states appearing in
-        /// <see cref="NFA.Transitions"/> together with <see cref="NFA.InitialState"/>.
+        /// do not affect the result. For each NFA, the state set comprises all states appearing in
+        /// <see cref="NondeterministicFiniteAutomaton.Transitions"/> (a <c>null</c> transition sequence is
+        /// treated as empty) together with <see cref="NondeterministicFiniteAutomaton.InitialState"/>.
         /// </para>
         /// <para>
-        /// Builds the disjoint union of both automata (so shared <see cref="AbstractState"/> instances
-        /// between <paramref name="first"/> and <paramref name="second"/> are indexed independently) and
-        /// runs Paige–Tarjan labelled partition refinement in <c>O((n + m) log n)</c> time
-        /// (<c>O(m log n)</c> for <c>m &gt;= n</c>), where <c>n</c> and <c>m</c> are the combined state
-        /// and distinct transition counts.
+        /// <b>Algorithm:</b> After validating both automata, returns <c>true</c> immediately if
+        /// <paramref name="first"/> and <paramref name="second"/> are the same reference. Otherwise,
+        /// builds the disjoint union (so shared <see cref="AbstractState"/> instances are indexed
+        /// independently while equal <see cref="AbstractEvent"/> labels are unified), constructs a reverse
+        /// CSR adjacency representation, runs Paige–Tarjan labelled partition refinement initialized by
+        /// marking, and tests whether both initial states occupy the same final block.
         /// </para>
         /// <para>
-        /// References: Milner (1989), <em>Communication and Concurrency</em>; Paige &amp; Tarjan (1987),
-        /// SIAM J. Comput. 16(6); Fernandez (1990), Sci. Comput. Program. 13(2–3).
+        /// Does not mutate inputs and is thread-safe for concurrent read-only calls.
+        /// Complexity: <c>O((n + m) log n)</c> worst-case time and <c>O(n + m)</c> space, where
+        /// <c>n = |Q1| + |Q2|</c> and <c>m = |delta1| + |delta2|</c> are the combined state and
+        /// deduplicated transition counts.
+        /// </para>
+        /// <para>
+        /// References: Milner (1980, 1989); Paige and Tarjan (1987); Fernandez (1990).
         /// </para>
         /// </remarks>
-        /// <param name="first">The first nondeterministic finite automaton.</param>
-        /// <param name="second">The second nondeterministic finite automaton.</param>
+        /// <param name="first">The first nondeterministic finite automaton. Must not be <c>null</c> and must have an initial state.</param>
+        /// <param name="second">The second nondeterministic finite automaton. Must not be <c>null</c> and must have an initial state.</param>
         /// <returns><c>true</c> if <paramref name="first"/> and <paramref name="second"/> are strongly bisimilar; otherwise, <c>false</c>.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="first"/> or <paramref name="second"/> is <c>null</c>.</exception>
         /// <exception cref="ArgumentException"><paramref name="first"/> or <paramref name="second"/> has no initial state.</exception>
@@ -190,25 +206,34 @@ namespace UltraDES.Bisimulation
         /// </para>
         /// <para>
         /// Marking is encoded as a visible event <c>omega</c> with a self-loop at every marked state
-        /// (Malik, Streader &amp; Reeves, 2006; Flordal &amp; Malik, 2009), so a marked state can only
+        /// (Malik, Streader and Reeves, 2006; Flordal and Malik, 2009), so a marked state can only
         /// be equivalent to states that can reach a marked state via <c>tau</c>-moves. This makes
         /// observation equivalence conflict-preserving for compositional nonblocking verification.
         /// </para>
         /// <para>
-        /// Builds the disjoint union of both automata, saturates the transition relation for <c>eps</c>
-        /// (reflexive-transitive <c>tau*</c>), every observable event, and <c>omega</c>, and runs
-        /// Paige–Tarjan partition refinement from a single initial block. Dominated by saturation:
-        /// <c>O(n^3)</c> / <c>O(n * m_sat)</c> worst-case time, plus <c>O((n + m_sat) log n)</c>
-        /// refinement.
+        /// <b>Algorithm:</b> After validating arguments, returns <c>true</c> immediately if
+        /// <paramref name="first"/> and <paramref name="second"/> are the same reference. Otherwise,
+        /// builds the disjoint union of both automata, computes reflexive-transitive <c>tau*</c> closures
+        /// via BFS from every state, saturates the transition relation for <c>eps</c> (<c>tau*</c>),
+        /// <c>omega</c> (<c>tau* --omega--&gt; tau*</c>), and every observable event
+        /// (<c>tau* --e--&gt; tau*</c>), and runs Paige–Tarjan partition refinement from a single initial
+        /// block before comparing the blocks of the two initial states.
         /// </para>
         /// <para>
-        /// References: Milner (1989); Paige &amp; Tarjan (1987), SIAM J. Comput. 16(6); Fernandez (1990);
-        /// Flordal &amp; Malik (2009), SIAM J. Control Optim. 48(3) (compositional verification).
+        /// Does not mutate inputs and is thread-safe for concurrent read-only calls.
+        /// Complexity: <c>O(n^3 (|Sigma_o| + 1) + (n + m_sat) log n)</c> worst-case time and
+        /// <c>O(n^2 + m_sat)</c> worst-case space, where <c>n = |Q1| + |Q2|</c>, <c>|Sigma_o|</c> is the
+        /// number of distinct observable events labeling transitions, and
+        /// <c>m_sat &lt;= n^2 (|Sigma_o| + 2)</c> is the number of saturated transitions.
+        /// </para>
+        /// <para>
+        /// References: Milner (1980, 1989); Paige and Tarjan (1987); Fernandez (1990);
+        /// Malik, Streader and Reeves (2006); Flordal and Malik (2009).
         /// </para>
         /// </remarks>
-        /// <param name="first">The first deterministic finite automaton.</param>
-        /// <param name="second">The second deterministic finite automaton.</param>
-        /// <param name="unobservableEvents">The set of unobservable events treated as <c>tau</c>.</param>
+        /// <param name="first">The first deterministic finite automaton. Must not be <c>null</c> and must have an initial state.</param>
+        /// <param name="second">The second deterministic finite automaton. Must not be <c>null</c> and must have an initial state.</param>
+        /// <param name="unobservableEvents">The set of unobservable events treated as <c>tau</c>. Must not be <c>null</c>; events absent from both automata are ignored.</param>
         /// <returns><c>true</c> if <paramref name="first"/> and <paramref name="second"/> are observationally equivalent; otherwise, <c>false</c>.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="first"/>, <paramref name="second"/>, or <paramref name="unobservableEvents"/> is <c>null</c>.</exception>
         /// <exception cref="ArgumentException"><paramref name="first"/> or <paramref name="second"/> has no initial state (empty DFA).</exception>
@@ -252,30 +277,40 @@ namespace UltraDES.Bisimulation
         /// Events in <paramref name="unobservableEvents"/> are treated as the silent action <c>tau</c>
         /// (events not appearing in either automaton are ignored). Events are compared using
         /// <see cref="object.Equals(object)"/>; alphabets differing only by events without transitions
-        /// do not affect equivalence. For NFAs, the state set comprises all states appearing in
-        /// <see cref="NFA.Transitions"/> together with <see cref="NFA.InitialState"/>.
+        /// do not affect equivalence. For each NFA, the state set comprises all states appearing in
+        /// <see cref="NondeterministicFiniteAutomaton.Transitions"/> (a <c>null</c> transition sequence is
+        /// treated as empty) together with <see cref="NondeterministicFiniteAutomaton.InitialState"/>.
         /// </para>
         /// <para>
         /// Marking is encoded as a visible event <c>omega</c> with a self-loop at every marked state
-        /// (Malik, Streader &amp; Reeves, 2006; Flordal &amp; Malik, 2009), so a marked state can only
+        /// (Malik, Streader and Reeves, 2006; Flordal and Malik, 2009), so a marked state can only
         /// be equivalent to states that can reach a marked state via <c>tau</c>-moves. This makes
         /// observation equivalence conflict-preserving for compositional nonblocking verification.
         /// </para>
         /// <para>
-        /// Builds the disjoint union of both automata, saturates the transition relation for <c>eps</c>
-        /// (reflexive-transitive <c>tau*</c>), every observable event, and <c>omega</c>, and runs
-        /// Paige–Tarjan partition refinement from a single initial block. Dominated by saturation:
-        /// <c>O(n^3)</c> / <c>O(n * m_sat)</c> worst-case time, plus <c>O((n + m_sat) log n)</c>
-        /// refinement.
+        /// <b>Algorithm:</b> After validating arguments, returns <c>true</c> immediately if
+        /// <paramref name="first"/> and <paramref name="second"/> are the same reference. Otherwise,
+        /// builds the disjoint union of both automata, computes reflexive-transitive <c>tau*</c> closures
+        /// via BFS from every state, saturates the transition relation for <c>eps</c> (<c>tau*</c>),
+        /// <c>omega</c> (<c>tau* --omega--&gt; tau*</c>), and every observable event
+        /// (<c>tau* --e--&gt; tau*</c>), and runs Paige–Tarjan partition refinement from a single initial
+        /// block before comparing the blocks of the two initial states.
         /// </para>
         /// <para>
-        /// References: Milner (1989); Paige &amp; Tarjan (1987), SIAM J. Comput. 16(6); Fernandez (1990);
-        /// Flordal &amp; Malik (2009), SIAM J. Control Optim. 48(3) (compositional verification).
+        /// Does not mutate inputs and is thread-safe for concurrent read-only calls.
+        /// Complexity: <c>O(n^3 (|Sigma_o| + 1) + (n + m_sat) log n)</c> worst-case time and
+        /// <c>O(n^2 + m_sat)</c> worst-case space, where <c>n = |Q1| + |Q2|</c>, <c>|Sigma_o|</c> is the
+        /// number of distinct observable events labeling transitions, and
+        /// <c>m_sat &lt;= n^2 (|Sigma_o| + 2)</c> is the number of saturated transitions.
+        /// </para>
+        /// <para>
+        /// References: Milner (1980, 1989); Paige and Tarjan (1987); Fernandez (1990);
+        /// Malik, Streader and Reeves (2006); Flordal and Malik (2009).
         /// </para>
         /// </remarks>
-        /// <param name="first">The first nondeterministic finite automaton.</param>
-        /// <param name="second">The second nondeterministic finite automaton.</param>
-        /// <param name="unobservableEvents">The set of unobservable events treated as <c>tau</c>.</param>
+        /// <param name="first">The first nondeterministic finite automaton. Must not be <c>null</c> and must have an initial state.</param>
+        /// <param name="second">The second nondeterministic finite automaton. Must not be <c>null</c> and must have an initial state.</param>
+        /// <param name="unobservableEvents">The set of unobservable events treated as <c>tau</c>. Must not be <c>null</c>; events absent from both automata are ignored.</param>
         /// <returns><c>true</c> if <paramref name="first"/> and <paramref name="second"/> are observationally equivalent; otherwise, <c>false</c>.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="first"/>, <paramref name="second"/>, or <paramref name="unobservableEvents"/> is <c>null</c>.</exception>
         /// <exception cref="ArgumentException"><paramref name="first"/> or <paramref name="second"/> has no initial state.</exception>
@@ -327,19 +362,27 @@ namespace UltraDES.Bisimulation
         /// and marked languages.
         /// </para>
         /// <para>
-        /// Blocks are returned in a deterministic order (ordered by the smallest deterministically
-        /// sorted member index). An empty DFA yields an empty list.
+        /// <b>Algorithm:</b> Extracts and deterministically orders all distinct states (ordinally by
+        /// <see cref="object.ToString()"/>, then by <see cref="AbstractState.IsMarked"/>), builds a
+        /// reverse CSR adjacency representation of deduplicated transitions, runs Paige–Tarjan labelled
+        /// partition refinement initialized by marking, and materializes blocks ordered by their
+        /// smallest sorted member index. Does not mutate <paramref name="automaton"/> and is thread-safe
+        /// for concurrent read-only calls.
         /// </para>
         /// <para>
-        /// Complexity: Paige–Tarjan labelled partition refinement runs in <c>O((n + m) log n)</c> time
-        /// (<c>O(m log n)</c> for <c>m &gt;= n</c>).
+        /// Complexity: <c>O((n + m) log n)</c> worst-case time and <c>O(n + m)</c> space for <c>n</c>
+        /// states and <c>m</c> deduplicated transitions.
         /// </para>
         /// <para>
-        /// References: Milner (1989); Paige &amp; Tarjan (1987), SIAM J. Comput. 16(6); Fernandez (1990).
+        /// References: Milner (1980, 1989); Paige and Tarjan (1987); Fernandez (1990).
         /// </para>
         /// </remarks>
-        /// <param name="automaton">The deterministic finite automaton.</param>
-        /// <returns>The equivalence classes of strong bisimulation, each as a <see cref="HashSet{AbstractState}"/> of original state objects.</returns>
+        /// <param name="automaton">The deterministic finite automaton. Must not be <c>null</c>.</param>
+        /// <returns>
+        /// A newly allocated <see cref="List{T}"/> of strong bisimulation equivalence classes, each
+        /// represented as a <see cref="HashSet{T}"/> of original <see cref="AbstractState"/> objects,
+        /// in deterministic order. Returns an empty list if <paramref name="automaton"/> has no states.
+        /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="automaton"/> is <c>null</c>.</exception>
         public static List<HashSet<AbstractState>> BisimulationPartition(this DFA automaton)
         {
@@ -352,8 +395,9 @@ namespace UltraDES.Bisimulation
 
         /// <summary>
         /// Computes the coarsest strong bisimulation partition of all states of
-        /// <paramref name="automaton"/> (the states appearing in <see cref="NFA.Transitions"/> plus
-        /// <see cref="NFA.InitialState"/> if non-null).
+        /// <paramref name="automaton"/> (the states appearing in
+        /// <see cref="NondeterministicFiniteAutomaton.Transitions"/> plus
+        /// <see cref="NondeterministicFiniteAutomaton.InitialState"/> if non-<c>null</c>).
         /// </summary>
         /// <remarks>
         /// <para>
@@ -361,21 +405,33 @@ namespace UltraDES.Bisimulation
         /// the same marking (<see cref="AbstractState.IsMarked"/>) and can match each other's outgoing
         /// transitions step-for-step into equivalent blocks. Events are compared with
         /// <see cref="object.Equals(object)"/>; events without transitions do not affect the partition.
+        /// A <c>null</c> <see cref="NondeterministicFiniteAutomaton.Transitions"/> sequence is treated as
+        /// empty.
         /// </para>
         /// <para>
-        /// Blocks are returned in a deterministic order (ordered by the smallest deterministically
-        /// sorted member index).
+        /// <b>Algorithm:</b> Collects and deterministically orders all distinct states (ordinally by
+        /// <see cref="object.ToString()"/>, then by <see cref="AbstractState.IsMarked"/>), builds a
+        /// reverse CSR adjacency representation of deduplicated transitions, runs Paige–Tarjan labelled
+        /// partition refinement initialized by marking, and materializes blocks ordered by their
+        /// smallest sorted member index. Does not mutate <paramref name="automaton"/> and is thread-safe
+        /// for concurrent read-only calls.
         /// </para>
         /// <para>
-        /// Complexity: Paige–Tarjan labelled partition refinement runs in <c>O((n + m) log n)</c> time
-        /// (<c>O(m log n)</c> for <c>m &gt;= n</c>).
+        /// Complexity: <c>O((n + m) log n)</c> worst-case time and <c>O(n + m)</c> space for <c>n</c>
+        /// states and <c>m</c> deduplicated transitions.
         /// </para>
         /// <para>
-        /// References: Milner (1989); Paige &amp; Tarjan (1987), SIAM J. Comput. 16(6); Fernandez (1990).
+        /// References: Milner (1980, 1989); Paige and Tarjan (1987); Fernandez (1990).
         /// </para>
         /// </remarks>
-        /// <param name="automaton">The nondeterministic finite automaton.</param>
-        /// <returns>The equivalence classes of strong bisimulation, each as a <see cref="HashSet{AbstractState}"/> of original state objects.</returns>
+        /// <param name="automaton">The nondeterministic finite automaton. Must not be <c>null</c>.</param>
+        /// <returns>
+        /// A newly allocated <see cref="List{T}"/> of strong bisimulation equivalence classes, each
+        /// represented as a <see cref="HashSet{T}"/> of original <see cref="AbstractState"/> objects,
+        /// in deterministic order. Returns an empty list if <paramref name="automaton"/> has no states
+        /// (<see cref="NondeterministicFiniteAutomaton.InitialState"/> is <c>null</c> and there are no
+        /// transitions).
+        /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="automaton"/> is <c>null</c>.</exception>
         public static List<HashSet<AbstractState>> BisimulationPartition(this NFA automaton)
         {
@@ -395,28 +451,36 @@ namespace UltraDES.Bisimulation
         /// <para>
         /// Events in <paramref name="unobservableEvents"/> are treated as the silent action <c>tau</c>
         /// (events not present in <paramref name="automaton"/> are ignored). Marking is treated as a
-        /// visible event <c>omega</c> with a self-loop at every marked state (Malik, Streader &amp;
-        /// Reeves, 2006; Flordal &amp; Malik, 2009), making observation equivalence conflict-preserving
+        /// visible event <c>omega</c> with a self-loop at every marked state (Malik, Streader and
+        /// Reeves, 2006; Flordal and Malik, 2009), making observation equivalence conflict-preserving
         /// for compositional nonblocking verification.
         /// </para>
         /// <para>
-        /// Computed by saturating the transition relation for <c>eps</c> (<c>tau*</c>), every
-        /// observable event, and <c>omega</c>, then running Paige–Tarjan partition refinement from a
-        /// single initial block. Blocks are returned in a deterministic order (ordered by the smallest
-        /// member index). An empty DFA yields an empty list.
+        /// <b>Algorithm:</b> Extracts and deterministically orders all distinct states, computes
+        /// reflexive-transitive <c>tau*</c> closures via BFS, saturates the transition relation for
+        /// <c>eps</c> (<c>tau*</c>), <c>omega</c>, and every observable event, runs Paige–Tarjan
+        /// partition refinement from a single initial block, and materializes blocks ordered by their
+        /// smallest sorted member index. Does not mutate inputs and is thread-safe for concurrent
+        /// read-only calls.
         /// </para>
         /// <para>
-        /// Complexity: dominated by saturation at <c>O(n^3)</c> / <c>O(n * m_sat)</c> worst case,
-        /// followed by <c>O((n + m_sat) log n)</c> partition refinement.
+        /// Complexity: <c>O(n^3 (|Sigma_o| + 1) + (n + m_sat) log n)</c> worst-case time and
+        /// <c>O(n^2 + m_sat)</c> worst-case space, where <c>n</c> is the state count, <c>|Sigma_o|</c>
+        /// is the number of distinct observable events labeling transitions, and
+        /// <c>m_sat &lt;= n^2 (|Sigma_o| + 2)</c> is the number of saturated transitions.
         /// </para>
         /// <para>
-        /// References: Milner (1989); Paige &amp; Tarjan (1987), SIAM J. Comput. 16(6); Fernandez (1990);
-        /// Flordal &amp; Malik (2009), SIAM J. Control Optim. 48(3).
+        /// References: Milner (1980, 1989); Paige and Tarjan (1987); Fernandez (1990);
+        /// Malik, Streader and Reeves (2006); Flordal and Malik (2009).
         /// </para>
         /// </remarks>
-        /// <param name="automaton">The deterministic finite automaton.</param>
-        /// <param name="unobservableEvents">The set of unobservable events treated as <c>tau</c>.</param>
-        /// <returns>The equivalence classes of observation equivalence, each as a <see cref="HashSet{AbstractState}"/> of original state objects.</returns>
+        /// <param name="automaton">The deterministic finite automaton. Must not be <c>null</c>.</param>
+        /// <param name="unobservableEvents">The set of unobservable events treated as <c>tau</c>. Must not be <c>null</c>; events not in <paramref name="automaton"/> are ignored.</param>
+        /// <returns>
+        /// A newly allocated <see cref="List{T}"/> of observation equivalence classes, each represented
+        /// as a <see cref="HashSet{T}"/> of original <see cref="AbstractState"/> objects, in
+        /// deterministic order. Returns an empty list if <paramref name="automaton"/> has no states.
+        /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="automaton"/> or <paramref name="unobservableEvents"/> is <c>null</c>.</exception>
         public static List<HashSet<AbstractState>> ObservationEquivalencePartition(
             this DFA automaton,
@@ -433,36 +497,48 @@ namespace UltraDES.Bisimulation
 
         /// <summary>
         /// Computes the coarsest observation equivalence (weak bisimulation) partition of all states
-        /// of <paramref name="automaton"/> (the states appearing in <see cref="NFA.Transitions"/> plus
-        /// <see cref="NFA.InitialState"/> if non-null) with respect to
+        /// of <paramref name="automaton"/> (the states appearing in
+        /// <see cref="NondeterministicFiniteAutomaton.Transitions"/> plus
+        /// <see cref="NondeterministicFiniteAutomaton.InitialState"/> if non-<c>null</c>) with respect to
         /// <paramref name="unobservableEvents"/>.
         /// </summary>
         /// <remarks>
         /// <para>
         /// Events in <paramref name="unobservableEvents"/> are treated as the silent action <c>tau</c>
         /// (events not present in <paramref name="automaton"/> are ignored). Marking is treated as a
-        /// visible event <c>omega</c> with a self-loop at every marked state (Malik, Streader &amp;
-        /// Reeves, 2006; Flordal &amp; Malik, 2009), making observation equivalence conflict-preserving
-        /// for compositional nonblocking verification.
+        /// visible event <c>omega</c> with a self-loop at every marked state (Malik, Streader and
+        /// Reeves, 2006; Flordal and Malik, 2009), making observation equivalence conflict-preserving
+        /// for compositional nonblocking verification. A <c>null</c>
+        /// <see cref="NondeterministicFiniteAutomaton.Transitions"/> sequence is treated as empty.
         /// </para>
         /// <para>
-        /// Computed by saturating the transition relation for <c>eps</c> (<c>tau*</c>), every
-        /// observable event, and <c>omega</c>, then running Paige–Tarjan partition refinement from a
-        /// single initial block. Blocks are returned in a deterministic order (ordered by the smallest
-        /// member index).
+        /// <b>Algorithm:</b> Collects and deterministically orders all distinct states, computes
+        /// reflexive-transitive <c>tau*</c> closures via BFS, saturates the transition relation for
+        /// <c>eps</c> (<c>tau*</c>), <c>omega</c>, and every observable event, runs Paige–Tarjan
+        /// partition refinement from a single initial block, and materializes blocks ordered by their
+        /// smallest sorted member index. Does not mutate inputs and is thread-safe for concurrent
+        /// read-only calls.
         /// </para>
         /// <para>
-        /// Complexity: dominated by saturation at <c>O(n^3)</c> / <c>O(n * m_sat)</c> worst case,
-        /// followed by <c>O((n + m_sat) log n)</c> partition refinement.
+        /// Complexity: <c>O(n^3 (|Sigma_o| + 1) + (n + m_sat) log n)</c> worst-case time and
+        /// <c>O(n^2 + m_sat)</c> worst-case space, where <c>n</c> is the state count, <c>|Sigma_o|</c>
+        /// is the number of distinct observable events labeling transitions, and
+        /// <c>m_sat &lt;= n^2 (|Sigma_o| + 2)</c> is the number of saturated transitions.
         /// </para>
         /// <para>
-        /// References: Milner (1989); Paige &amp; Tarjan (1987), SIAM J. Comput. 16(6); Fernandez (1990);
-        /// Flordal &amp; Malik (2009), SIAM J. Control Optim. 48(3).
+        /// References: Milner (1980, 1989); Paige and Tarjan (1987); Fernandez (1990);
+        /// Malik, Streader and Reeves (2006); Flordal and Malik (2009).
         /// </para>
         /// </remarks>
-        /// <param name="automaton">The nondeterministic finite automaton.</param>
-        /// <param name="unobservableEvents">The set of unobservable events treated as <c>tau</c>.</param>
-        /// <returns>The equivalence classes of observation equivalence, each as a <see cref="HashSet{AbstractState}"/> of original state objects.</returns>
+        /// <param name="automaton">The nondeterministic finite automaton. Must not be <c>null</c>.</param>
+        /// <param name="unobservableEvents">The set of unobservable events treated as <c>tau</c>. Must not be <c>null</c>; events not in <paramref name="automaton"/> are ignored.</param>
+        /// <returns>
+        /// A newly allocated <see cref="List{T}"/> of observation equivalence classes, each represented
+        /// as a <see cref="HashSet{T}"/> of original <see cref="AbstractState"/> objects, in
+        /// deterministic order. Returns an empty list if <paramref name="automaton"/> has no states
+        /// (<see cref="NondeterministicFiniteAutomaton.InitialState"/> is <c>null</c> and there are no
+        /// transitions).
+        /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="automaton"/> or <paramref name="unobservableEvents"/> is <c>null</c>.</exception>
         public static List<HashSet<AbstractState>> ObservationEquivalencePartition(
             this NFA automaton,
@@ -489,28 +565,42 @@ namespace UltraDES.Bisimulation
         /// <para>
         /// Each state of the quotient represents an equivalence class of strong bisimulation: a
         /// singleton block reuses the original <see cref="AbstractState"/> instance, while a block
-        /// with multiple members becomes a <see cref="State"/> named
+        /// with multiple members becomes a new <see cref="State"/> named
         /// <c>"{" + string.Join("|", memberNamesSortedOrdinal) + "}"</c> with the common marking of its
-        /// members. Transitions are <c>[x] --e--&gt; [x']</c> for every original transition
-        /// <c>x --e--&gt; x'</c> (deduplicated), which is deterministic because bisimilar states have
-        /// bisimilar successors. The initial state is the block of <see cref="DFA.InitialState"/>.
+        /// members (appending <c>"#1"</c>, <c>"#2"</c>, etc. if a generated state collides with another
+        /// quotient state). Transitions are <c>[x] --e--&gt; [x']</c> for every original transition
+        /// <c>x --e--&gt; x'</c> (deduplicated, reusing original <see cref="AbstractEvent"/> instances),
+        /// which is deterministic because bisimilar states have bisimilar successors. The initial state
+        /// is the block of <see cref="DeterministicFiniteAutomaton.InitialState"/>.
         /// </para>
         /// <para>
-        /// If <paramref name="automaton"/> is empty (has no states / no initial state), a clone
-        /// (<see cref="DFA.Clone()"/>) is returned. For DFAs, strong bisimilarity of the accessible
-        /// parts coincides with equality of generated and marked languages, so the quotient preserves
-        /// both languages.
+        /// Because the quotient is constructed via the transition-based
+        /// <see cref="DeterministicFiniteAutomaton"/> constructor, events labeling no transitions and
+        /// isolated non-initial blocks with no incident transitions are omitted from the returned
+        /// automaton. If <paramref name="automaton"/> is empty (<see cref="DeterministicFiniteAutomaton.Size"/>
+        /// is 0 or <see cref="DeterministicFiniteAutomaton.InitialState"/> is <c>null</c>), a clone
+        /// (<see cref="DeterministicFiniteAutomaton.Clone()"/>) preserving the original name is returned.
+        /// For DFAs, strong bisimilarity of the accessible parts coincides with equality of generated
+        /// and marked languages, so the quotient preserves both languages.
         /// </para>
         /// <para>
-        /// Complexity: Paige–Tarjan labelled partition refinement in <c>O((n + m) log n)</c> time
-        /// (<c>O(m log n)</c> for <c>m &gt;= n</c>).
+        /// Does not mutate <paramref name="automaton"/> and is thread-safe for concurrent read-only calls.
+        /// Complexity: <c>O((n + m) log n)</c> time and <c>O(n + m)</c> space for Paige–Tarjan
+        /// refinement and quotient transition construction, plus <c>O(m_q (n_q + |Sigma_q|))</c> time to
+        /// construct the resulting <see cref="DeterministicFiniteAutomaton"/> (where <c>n_q &lt;= n</c>,
+        /// <c>m_q &lt;= m</c>, and <c>|Sigma_q|</c> are the quotient's state, transition, and active-event
+        /// counts).
         /// </para>
         /// <para>
-        /// References: Milner (1989); Paige &amp; Tarjan (1987), SIAM J. Comput. 16(6); Fernandez (1990).
+        /// References: Milner (1980, 1989); Paige and Tarjan (1987); Fernandez (1990).
         /// </para>
         /// </remarks>
-        /// <param name="automaton">The deterministic finite automaton.</param>
-        /// <returns>The strong bisimulation quotient as a <see cref="DFA"/>, or a clone if <paramref name="automaton"/> is empty.</returns>
+        /// <param name="automaton">The deterministic finite automaton. Must not be <c>null</c>.</param>
+        /// <returns>
+        /// A new <see cref="DeterministicFiniteAutomaton"/> representing the strong bisimulation
+        /// quotient named <c>"Bisim(&lt;Name&gt;)"</c>, or a clone via
+        /// <see cref="DeterministicFiniteAutomaton.Clone()"/> if <paramref name="automaton"/> is empty.
+        /// </returns>
         /// <exception cref="ArgumentNullException"><paramref name="automaton"/> is <c>null</c>.</exception>
         public static DFA BisimulationQuotient(this DFA automaton)
         {
@@ -544,22 +634,33 @@ namespace UltraDES.Bisimulation
         /// <para>
         /// Each state of the quotient represents an equivalence class of strong bisimulation: a
         /// singleton block reuses the original <see cref="AbstractState"/> instance, while a block
-        /// with multiple members becomes a <see cref="State"/> named
+        /// with multiple members becomes a new <see cref="State"/> named
         /// <c>"{" + string.Join("|", memberNamesSortedOrdinal) + "}"</c> marked iff its members are
-        /// marked. For every original transition <c>x --e--&gt; x'</c>, the quotient contains
-        /// <c>[x] --e--&gt; [x']</c> (deduplicated), keeping the original event objects. The initial
-        /// state is the block of <see cref="NFA.InitialState"/>.
+        /// marked (appending <c>"#1"</c>, <c>"#2"</c>, etc. if a generated state collides with another
+        /// quotient state). For every original transition <c>x --e--&gt; x'</c>, the quotient contains
+        /// <c>[x] --e--&gt; [x']</c> (deduplicated, reusing the original <see cref="AbstractEvent"/>
+        /// instances). The initial state is the block of
+        /// <see cref="NondeterministicFiniteAutomaton.InitialState"/>.
         /// </para>
         /// <para>
-        /// Complexity: Paige–Tarjan labelled partition refinement in <c>O((n + m) log n)</c> time
-        /// (<c>O(m log n)</c> for <c>m &gt;= n</c>).
+        /// Because <see cref="NondeterministicFiniteAutomaton.States"/> is derived from
+        /// <see cref="NondeterministicFiniteAutomaton.Transitions"/>, isolated blocks without incident
+        /// transitions do not appear in <see cref="NondeterministicFiniteAutomaton.States"/>, while
+        /// <see cref="NondeterministicFiniteAutomaton.InitialState"/> is always set to the initial
+        /// block state. A <c>null</c> <see cref="NondeterministicFiniteAutomaton.Transitions"/> sequence
+        /// is treated as empty.
         /// </para>
         /// <para>
-        /// References: Milner (1989); Paige &amp; Tarjan (1987), SIAM J. Comput. 16(6); Fernandez (1990).
+        /// Does not mutate <paramref name="automaton"/> and is thread-safe for concurrent read-only calls.
+        /// Complexity: <c>O((n + m) log n)</c> worst-case time and <c>O(n + m)</c> space for <c>n</c>
+        /// states and <c>m</c> deduplicated transitions.
+        /// </para>
+        /// <para>
+        /// References: Milner (1980, 1989); Paige and Tarjan (1987); Fernandez (1990).
         /// </para>
         /// </remarks>
-        /// <param name="automaton">The nondeterministic finite automaton.</param>
-        /// <returns>The strong bisimulation quotient as an <see cref="NFA"/>.</returns>
+        /// <param name="automaton">The nondeterministic finite automaton. Must not be <c>null</c> and must have an initial state.</param>
+        /// <returns>A new <see cref="NondeterministicFiniteAutomaton"/> named <c>"Bisim(&lt;Name&gt;)"</c> representing the strong bisimulation quotient.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="automaton"/> is <c>null</c>.</exception>
         /// <exception cref="ArgumentException"><paramref name="automaton"/> has no initial state.</exception>
         public static NFA BisimulationQuotient(this NFA automaton)
@@ -592,7 +693,7 @@ namespace UltraDES.Bisimulation
         /// </summary>
         /// <remarks>
         /// <para>
-        /// Uses the <c>omega</c>-marking convention (Malik, Streader &amp; Reeves, 2006; Flordal &amp;
+        /// Uses the <c>omega</c>-marking convention (Malik, Streader and Reeves, 2006; Flordal and
         /// Malik, 2009), where marking is modeled as a visible self-loop event <c>omega</c> at every
         /// marked state, making observation equivalence conflict-preserving for compositional
         /// nonblocking verification.
@@ -600,26 +701,35 @@ namespace UltraDES.Bisimulation
         /// <para>
         /// Each state of the quotient represents an observation equivalence class: a singleton block
         /// reuses the original <see cref="AbstractState"/> instance, while a block with multiple
-        /// members becomes a <see cref="State"/> named
+        /// members becomes a new <see cref="State"/> named
         /// <c>"{" + string.Join("|", memberNamesSortedOrdinal) + "}"</c> that is marked if and only if
-        /// at least one member is marked. For every original transition <c>x --e--&gt; x'</c>, the
-        /// quotient contains <c>[x] --e--&gt; [x']</c> (deduplicated, keeping the original event
-        /// objects), except that self-loops on unobservable events (<c>[x] == [x']</c> with
-        /// <c>e in unobservableEvents</c>) are omitted since silent self-loops do not affect weak
-        /// bisimulation. The initial state is the block of <see cref="DFA.InitialState"/>.
+        /// at least one member is marked (appending <c>"#1"</c>, <c>"#2"</c>, etc. if a generated state
+        /// collides with another quotient state). For every original transition <c>x --e--&gt; x'</c>,
+        /// the quotient contains <c>[x] --e--&gt; [x']</c> (deduplicated, reusing the original
+        /// <see cref="AbstractEvent"/> instances), except that self-loops on unobservable events
+        /// (<c>[x] == [x']</c> with <c>e in unobservableEvents</c>) are omitted since silent self-loops
+        /// do not affect weak bisimulation. Returned as a <see cref="NondeterministicFiniteAutomaton"/>
+        /// because merging observationally equivalent states may introduce nondeterminism; isolated
+        /// blocks without incident transitions do not appear in
+        /// <see cref="NondeterministicFiniteAutomaton.States"/>, while
+        /// <see cref="NondeterministicFiniteAutomaton.InitialState"/> is always set to the block of
+        /// <see cref="DeterministicFiniteAutomaton.InitialState"/>.
         /// </para>
         /// <para>
-        /// Complexity: dominated by weak-transition saturation at <c>O(n^3)</c> / <c>O(n * m_sat)</c>
-        /// worst case, followed by <c>O((n + m_sat) log n)</c> Paige–Tarjan refinement.
+        /// Does not mutate inputs and is thread-safe for concurrent read-only calls.
+        /// Complexity: <c>O(n^3 (|Sigma_o| + 1) + (n + m_sat) log n)</c> worst-case time and
+        /// <c>O(n^2 + m_sat)</c> worst-case space, where <c>n</c> is the state count, <c>|Sigma_o|</c>
+        /// is the number of distinct observable events labeling transitions, and
+        /// <c>m_sat &lt;= n^2 (|Sigma_o| + 2)</c> is the number of saturated transitions.
         /// </para>
         /// <para>
-        /// References: Milner (1989); Paige &amp; Tarjan (1987), SIAM J. Comput. 16(6); Fernandez (1990);
-        /// Flordal &amp; Malik (2009), SIAM J. Control Optim. 48(3).
+        /// References: Milner (1980, 1989); Paige and Tarjan (1987); Fernandez (1990);
+        /// Malik, Streader and Reeves (2006); Flordal and Malik (2009).
         /// </para>
         /// </remarks>
-        /// <param name="automaton">The deterministic finite automaton.</param>
-        /// <param name="unobservableEvents">The set of unobservable events treated as <c>tau</c>.</param>
-        /// <returns>The observation equivalence quotient as an <see cref="NFA"/>.</returns>
+        /// <param name="automaton">The deterministic finite automaton. Must not be <c>null</c> and must have an initial state.</param>
+        /// <param name="unobservableEvents">The set of unobservable events treated as <c>tau</c>. Must not be <c>null</c>; events not in <paramref name="automaton"/> are ignored.</param>
+        /// <returns>A new <see cref="NondeterministicFiniteAutomaton"/> named <c>"OE(&lt;Name&gt;)"</c> representing the observation equivalence quotient.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="automaton"/> or <paramref name="unobservableEvents"/> is <c>null</c>.</exception>
         /// <exception cref="ArgumentException"><paramref name="automaton"/> has no initial state (empty DFA).</exception>
         public static NFA ObservationEquivalenceQuotient(
@@ -644,7 +754,7 @@ namespace UltraDES.Bisimulation
         /// </summary>
         /// <remarks>
         /// <para>
-        /// Uses the <c>omega</c>-marking convention (Malik, Streader &amp; Reeves, 2006; Flordal &amp;
+        /// Uses the <c>omega</c>-marking convention (Malik, Streader and Reeves, 2006; Flordal and
         /// Malik, 2009), where marking is modeled as a visible self-loop event <c>omega</c> at every
         /// marked state, making observation equivalence conflict-preserving for compositional
         /// nonblocking verification.
@@ -652,26 +762,36 @@ namespace UltraDES.Bisimulation
         /// <para>
         /// Each state of the quotient represents an observation equivalence class: a singleton block
         /// reuses the original <see cref="AbstractState"/> instance, while a block with multiple
-        /// members becomes a <see cref="State"/> named
+        /// members becomes a new <see cref="State"/> named
         /// <c>"{" + string.Join("|", memberNamesSortedOrdinal) + "}"</c> that is marked if and only if
-        /// at least one member is marked. For every original transition <c>x --e--&gt; x'</c>, the
-        /// quotient contains <c>[x] --e--&gt; [x']</c> (deduplicated, keeping the original event
-        /// objects), except that self-loops on unobservable events (<c>[x] == [x']</c> with
-        /// <c>e in unobservableEvents</c>) are omitted since silent self-loops do not affect weak
-        /// bisimulation. The initial state is the block of <see cref="NFA.InitialState"/>.
+        /// at least one member is marked (appending <c>"#1"</c>, <c>"#2"</c>, etc. if a generated state
+        /// collides with another quotient state). For every original transition <c>x --e--&gt; x'</c>,
+        /// the quotient contains <c>[x] --e--&gt; [x']</c> (deduplicated, reusing the original
+        /// <see cref="AbstractEvent"/> instances), except that self-loops on unobservable events
+        /// (<c>[x] == [x']</c> with <c>e in unobservableEvents</c>) are omitted since silent self-loops
+        /// do not affect weak bisimulation. Because <see cref="NondeterministicFiniteAutomaton.States"/>
+        /// is derived from <see cref="NondeterministicFiniteAutomaton.Transitions"/>, isolated blocks
+        /// without incident transitions do not appear in
+        /// <see cref="NondeterministicFiniteAutomaton.States"/>, while
+        /// <see cref="NondeterministicFiniteAutomaton.InitialState"/> is always set to the block of
+        /// <paramref name="automaton"/>'s initial state. A <c>null</c>
+        /// <see cref="NondeterministicFiniteAutomaton.Transitions"/> sequence is treated as empty.
         /// </para>
         /// <para>
-        /// Complexity: dominated by weak-transition saturation at <c>O(n^3)</c> / <c>O(n * m_sat)</c>
-        /// worst case, followed by <c>O((n + m_sat) log n)</c> Paige–Tarjan refinement.
+        /// Does not mutate inputs and is thread-safe for concurrent read-only calls.
+        /// Complexity: <c>O(n^3 (|Sigma_o| + 1) + (n + m_sat) log n)</c> worst-case time and
+        /// <c>O(n^2 + m_sat)</c> worst-case space, where <c>n</c> is the state count, <c>|Sigma_o|</c>
+        /// is the number of distinct observable events labeling transitions, and
+        /// <c>m_sat &lt;= n^2 (|Sigma_o| + 2)</c> is the number of saturated transitions.
         /// </para>
         /// <para>
-        /// References: Milner (1989); Paige &amp; Tarjan (1987), SIAM J. Comput. 16(6); Fernandez (1990);
-        /// Flordal &amp; Malik (2009), SIAM J. Control Optim. 48(3).
+        /// References: Milner (1980, 1989); Paige and Tarjan (1987); Fernandez (1990);
+        /// Malik, Streader and Reeves (2006); Flordal and Malik (2009).
         /// </para>
         /// </remarks>
-        /// <param name="automaton">The nondeterministic finite automaton.</param>
-        /// <param name="unobservableEvents">The set of unobservable events treated as <c>tau</c>.</param>
-        /// <returns>The observation equivalence quotient as an <see cref="NFA"/>.</returns>
+        /// <param name="automaton">The nondeterministic finite automaton. Must not be <c>null</c> and must have an initial state.</param>
+        /// <param name="unobservableEvents">The set of unobservable events treated as <c>tau</c>. Must not be <c>null</c>; events not in <paramref name="automaton"/> are ignored.</param>
+        /// <returns>A new <see cref="NondeterministicFiniteAutomaton"/> named <c>"OE(&lt;Name&gt;)"</c> representing the observation equivalence quotient.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="automaton"/> or <paramref name="unobservableEvents"/> is <c>null</c>.</exception>
         /// <exception cref="ArgumentException"><paramref name="automaton"/> has no initial state.</exception>
         public static NFA ObservationEquivalenceQuotient(

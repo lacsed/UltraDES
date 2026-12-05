@@ -10,11 +10,12 @@ namespace UltraDES.Detectability
 
     /// <summary>
     /// Provides verification algorithms for state detectability of discrete event systems
-    /// (strong, weak, strong periodic, and weak periodic detectability) and detector construction.
+    /// (strong, weak, strong periodic, and weak periodic detectability) and polynomial-size
+    /// detector construction for <see cref="DeterministicFiniteAutomaton"/> models.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Following Shu, Lin &amp; Ying (2007) and Shu &amp; Lin (2011), detectability characterizes whether an
+    /// Following Shu, Lin and Ying (2007) and Shu and Lin (2011), detectability characterizes whether an
     /// external observer monitoring only the observable events <c>Sigma_o = Sigma \ Sigma_uo</c> can
     /// determine the current state of a deterministic finite automaton <c>G</c> after a finite number of
     /// observations (either permanently or periodically, along all or some infinite observations).
@@ -22,24 +23,30 @@ namespace UltraDES.Detectability
     /// <para>
     /// Overloads without an explicit <c>initialStates</c> parameter use the singleton initial-state set
     /// <c>X0 = { automaton.InitialState }</c>. Overloads accepting <c>initialStates</c> evaluate
-    /// detectability with respect to that explicit set <c>X0</c>; Shu &amp; Lin's original "initial state
-    /// unknown" setting corresponds to passing <c>automaton.States</c>.
+    /// detectability with respect to that explicit set <c>X0</c>; Shu and Lin's original unknown-initial-state
+    /// setting corresponds to passing <see cref="DeterministicFiniteAutomaton.States"/>.
     /// </para>
     /// <para>
     /// All four properties are evaluated over the <em>infinite observations</em> of <c>G</c> (runs
     /// containing infinitely many observable events), which correspond bijectively to the infinite paths
-    /// of the observer graph. Under the standing assumptions of Shu, Lin &amp; Ying (deadlock-freedom and
-    /// absence of unobservable cycles), this coincides with their definition; without those assumptions,
+    /// of the observer graph. Under the standing assumptions of Shu, Lin and Ying (2007) (deadlock-freedom
+    /// and absence of unobservable cycles), this coincides with their definition; without those assumptions,
     /// runs that deadlock or remain forever in an unobservable cycle yield only finite observations and
     /// are ignored. When <c>G</c> admits no infinite observation at all, strong and strong periodic
     /// detectability hold vacuously (<c>true</c>), whereas weak and weak periodic detectability are
     /// <c>false</c>.
     /// </para>
     /// <para>
+    /// All methods in this class are stateless extension methods that do not mutate the input automaton
+    /// or event sets, do not cache results, and are safe for concurrent read-only invocations provided
+    /// the inputs are not mutated concurrently.
+    /// </para>
+    /// <para>
     /// References:
     /// <list type="bullet">
-    ///   <item><description>S. Shu, F. Lin, and H. Ying, "Detectability of discrete event systems," <em>IEEE Transactions on Automatic Control</em>, vol. 52, no. 12, pp. 2356–2359, 2007.</description></item>
-    ///   <item><description>S. Shu and F. Lin, "Generalized detectability for discrete event systems," <em>Systems &amp; Control Letters</em>, vol. 60, no. 5, pp. 310–317, 2011.</description></item>
+    ///   <item><description>S. Shu, F. Lin and H. Ying, "Detectability of Discrete Event Systems", IEEE Transactions on Automatic Control 52(12), 2356-2359, 2007. doi:10.1109/TAC.2007.910713</description></item>
+    ///   <item><description>S. Shu and F. Lin, "Generalized detectability for discrete event systems", Systems &amp; Control Letters 60(5), 310-317, 2011. doi:10.1016/j.sysconle.2011.02.001</description></item>
+    ///   <item><description>R. E. Tarjan, "Depth-First Search and Linear Graph Algorithms", SIAM Journal on Computing 1(2), 146-160, 1972. doi:10.1137/0201010</description></item>
     /// </list>
     /// </para>
     /// </remarks>
@@ -55,34 +62,39 @@ namespace UltraDES.Detectability
         /// </summary>
         /// <remarks>
         /// <para>
-        /// Uses the singleton initial-state set <c>X0 = { automaton.InitialState }</c>. For Shu &amp; Lin's
-        /// original unknown-initial-state setting, call
-        /// <see cref="IsStronglyDetectable(DFA, HashSet{AbstractEvent}, IEnumerable{AbstractState})"/>
-        /// with <c>automaton.States</c>.
+        /// Delegates to
+        /// <see cref="IsStronglyDetectable(DeterministicFiniteAutomaton, HashSet{AbstractEvent}, IEnumerable{AbstractState})"/>
+        /// with the singleton initial-state set <c>X0 = { automaton.InitialState }</c>. For Shu and Lin's
+        /// original unknown-initial-state setting, call that overload with
+        /// <see cref="DeterministicFiniteAutomaton.States"/>.
         /// </para>
         /// <para>
         /// Quantifies over infinite observations of <c>G</c> (runs with infinitely many observable events).
-        /// Under deadlock-freedom and absence of unobservable cycles this matches Shu, Lin &amp; Ying (2007);
+        /// Under deadlock-freedom and absence of unobservable cycles this matches Shu, Lin and Ying (2007);
         /// without those assumptions, runs that deadlock or end in an unobservable cycle have finite
-        /// observations and are ignored. If <c>G</c> has no infinite observation, strong detectability is
-        /// vacuously <c>true</c>.
+        /// observations and are ignored. If <c>G</c> has no infinite observation, strong detectability holds
+        /// vacuously (<c>true</c>).
         /// </para>
         /// <para>
-        /// Verified in polynomial time using the detector <c>G_det</c> of Shu &amp; Lin (2011), which has
-        /// <c>O(|Q|^2)</c> states and <c>O(|Q|^4 |Sigma_o|)</c> transitions in the worst case, combined with
-        /// observable-liveness analysis on <c>G</c> so the criterion remains exact without deadlock-freedom
-        /// or no-unobservable-cycle assumptions.
+        /// Verified in polynomial time using the detector <c>G_det</c> of Shu and Lin (2011), combined with
+        /// observable-liveness analysis and iterative Tarjan strongly connected component decomposition so
+        /// the criterion remains exact without deadlock-freedom or no-unobservable-cycle assumptions.
+        /// Does not mutate inputs and is thread-safe for concurrent read-only calls.
         /// </para>
         /// <para>
-        /// References: Shu, Lin &amp; Ying (2007), "Detectability of discrete event systems", IEEE TAC 52(12);
-        /// Shu &amp; Lin (2011), "Generalized detectability for discrete event systems", Systems &amp; Control Letters 60(5).
+        /// Complexity: <c>O(|Q|^4 |Sigma_o| + |Q|(|Q| log |Q| + |delta|))</c> worst-case time and
+        /// <c>O(|Q|^4 + |delta|)</c> worst-case space, where <c>|Q|</c>, <c>|delta|</c>, and <c>|Sigma_o|</c>
+        /// are the counts of states, transitions, and observable events of <paramref name="automaton"/>.
+        /// </para>
+        /// <para>
+        /// References: Shu, Lin and Ying (2007); Shu and Lin (2011); Tarjan (1972).
         /// </para>
         /// </remarks>
-        /// <param name="automaton">Deterministic finite automaton <c>G</c>.</param>
-        /// <param name="unobservableEvents">Set of unobservable events <c>Sigma_uo</c> (events not in <paramref name="automaton"/> are ignored).</param>
-        /// <returns><c>true</c> if <paramref name="automaton"/> is strongly detectable; otherwise, <c>false</c>.</returns>
+        /// <param name="automaton">The deterministic finite automaton <c>G</c>. Must not be <c>null</c> and must have an initial state.</param>
+        /// <param name="unobservableEvents">The set of unobservable events <c>Sigma_uo</c>. Must not be <c>null</c>; events not in <paramref name="automaton"/> are ignored.</param>
+        /// <returns><c>true</c> if <paramref name="automaton"/> is strongly detectable (including vacuously when no infinite observation exists); otherwise, <c>false</c>.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="automaton"/> or <paramref name="unobservableEvents"/> is <c>null</c>.</exception>
-        /// <exception cref="ArgumentException"><paramref name="automaton"/> has no initial state.</exception>
+        /// <exception cref="ArgumentException"><paramref name="automaton"/> has no initial state or contains no states.</exception>
         public static bool IsStronglyDetectable(
             this DFA automaton,
             HashSet<AbstractEvent> unobservableEvents)
@@ -100,35 +112,47 @@ namespace UltraDES.Detectability
         /// </summary>
         /// <remarks>
         /// <para>
-        /// Evaluates strong detectability starting from <c>UR(X0)</c>, where <c>X0</c> is the set of states
-        /// given by <paramref name="initialStates"/> (duplicates are ignored). Shu &amp; Lin's original
-        /// unknown-initial-state setting corresponds to passing <c>automaton.States</c>.
+        /// Evaluates strong detectability starting from the unobservable reach <c>UR(X0)</c>, where
+        /// <c>X0</c> is the set of states given by <paramref name="initialStates"/> (duplicates are
+        /// ignored). Shu and Lin's original unknown-initial-state setting corresponds to passing
+        /// <see cref="DeterministicFiniteAutomaton.States"/>.
         /// </para>
         /// <para>
         /// Quantifies over infinite observations of <c>G</c> (runs with infinitely many observable events).
-        /// Under deadlock-freedom and absence of unobservable cycles this matches Shu, Lin &amp; Ying (2007);
+        /// Under deadlock-freedom and absence of unobservable cycles this matches Shu, Lin and Ying (2007);
         /// without those assumptions, runs that deadlock or end in an unobservable cycle have finite
-        /// observations and are ignored. If <c>G</c> has no infinite observation, strong detectability is
-        /// vacuously <c>true</c>.
+        /// observations and are ignored. If <c>G</c> admits no infinite observation from <c>UR(X0)</c>,
+        /// strong detectability holds vacuously (<c>true</c>).
         /// </para>
         /// <para>
-        /// Verified in polynomial time using the detector <c>G_det</c> of Shu &amp; Lin (2011), which has
-        /// <c>O(|Q|^2)</c> states and <c>O(|Q|^4 |Sigma_o|)</c> transitions in the worst case: <c>G</c> is
-        /// not strongly detectable if and only if some detector state <c>S</c> with <c>|S| &gt;= 2</c> that
-        /// contains at least one observably live state of <c>G</c> is reachable from a cycle of the reachable
-        /// detector.
+        /// <b>Algorithm:</b> (1) Precomputes the unobservable reach <c>UR(x)</c> for every state <c>x</c>
+        /// by breadth-first search over unobservable transitions and forms <c>UR(X0)</c>. (2) Computes the
+        /// observably live states of <c>G</c> (states that can reach a cycle containing at least one
+        /// observable transition) using iterative Tarjan strongly connected components on the full transition
+        /// graph of <c>G</c> followed by reverse BFS; if no state in <c>UR(X0)</c> is observably live,
+        /// returns <c>true</c> vacuously. (3) Constructs the reachable polynomial-size detector <c>G_det</c>
+        /// (Shu and Lin, 2011) by BFS from <c>UR(X0)</c> with deduplicated unlabelled adjacency (at most
+        /// <c>1 + |Q| + |Q|(|Q| - 1) / 2 = O(|Q|^2)</c> states). (4) Runs iterative Tarjan SCC on
+        /// <c>G_det</c>, marks all detector states reachable from any cycle (an SCC of size at least 2 or a
+        /// self-loop) via forward BFS, and returns <c>false</c> if and only if some such detector state
+        /// <c>S</c> has <c>|S| &gt;= 2</c> and contains at least one observably live state of <c>G</c>.
         /// </para>
         /// <para>
-        /// References: Shu, Lin &amp; Ying (2007), "Detectability of discrete event systems", IEEE TAC 52(12);
-        /// Shu &amp; Lin (2011), "Generalized detectability for discrete event systems", Systems &amp; Control Letters 60(5).
+        /// Does not mutate inputs, does not cache results, and is thread-safe for concurrent read-only calls.
+        /// Complexity: <c>O(|Q|^4 |Sigma_o| + |Q|(|Q| log |Q| + |delta|))</c> worst-case time and
+        /// <c>O(|Q|^4 + |delta|)</c> worst-case space, where <c>|Q|</c>, <c>|delta|</c>, and <c>|Sigma_o|</c>
+        /// are the counts of states, transitions, and observable events of <paramref name="automaton"/>.
+        /// </para>
+        /// <para>
+        /// References: Shu, Lin and Ying (2007); Shu and Lin (2011); Tarjan (1972).
         /// </para>
         /// </remarks>
-        /// <param name="automaton">Deterministic finite automaton <c>G</c>.</param>
-        /// <param name="unobservableEvents">Set of unobservable events <c>Sigma_uo</c> (events not in <paramref name="automaton"/> are ignored).</param>
-        /// <param name="initialStates">Nonempty set <c>X0</c> of possible initial states belonging to <paramref name="automaton"/> (duplicates are ignored). Pass <c>automaton.States</c> for unknown initial state.</param>
-        /// <returns><c>true</c> if <paramref name="automaton"/> is strongly detectable; otherwise, <c>false</c>.</returns>
+        /// <param name="automaton">The deterministic finite automaton <c>G</c>. Must not be <c>null</c>.</param>
+        /// <param name="unobservableEvents">The set of unobservable events <c>Sigma_uo</c>. Must not be <c>null</c>; events not in <paramref name="automaton"/> are ignored.</param>
+        /// <param name="initialStates">A nonempty sequence of possible initial states <c>X0</c> belonging to <paramref name="automaton"/> (duplicates are ignored; order does not matter). Pass <see cref="DeterministicFiniteAutomaton.States"/> for an unknown initial state.</param>
+        /// <returns><c>true</c> if <paramref name="automaton"/> is strongly detectable (including vacuously when no infinite observation exists); otherwise, <c>false</c>.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="automaton"/>, <paramref name="unobservableEvents"/>, or <paramref name="initialStates"/> is <c>null</c>.</exception>
-        /// <exception cref="ArgumentException"><paramref name="initialStates"/> is empty, contains <c>null</c>, or contains a state not in <paramref name="automaton"/>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="initialStates"/> is empty, contains <c>null</c>, or contains a state not in <see cref="DeterministicFiniteAutomaton.States"/>.</exception>
         public static bool IsStronglyDetectable(
             this DFA automaton,
             HashSet<AbstractEvent> unobservableEvents,
@@ -221,33 +245,39 @@ namespace UltraDES.Detectability
         /// </summary>
         /// <remarks>
         /// <para>
-        /// Uses the singleton initial-state set <c>X0 = { automaton.InitialState }</c>. For Shu &amp; Lin's
-        /// original unknown-initial-state setting, call
-        /// <see cref="IsWeaklyDetectable(DFA, HashSet{AbstractEvent}, IEnumerable{AbstractState})"/>
-        /// with <c>automaton.States</c>.
+        /// Delegates to
+        /// <see cref="IsWeaklyDetectable(DeterministicFiniteAutomaton, HashSet{AbstractEvent}, IEnumerable{AbstractState})"/>
+        /// with the singleton initial-state set <c>X0 = { automaton.InitialState }</c>. For Shu and Lin's
+        /// original unknown-initial-state setting, call that overload with
+        /// <see cref="DeterministicFiniteAutomaton.States"/>.
         /// </para>
         /// <para>
         /// Quantifies over infinite observations of <c>G</c> (runs with infinitely many observable events).
-        /// Under deadlock-freedom and absence of unobservable cycles this matches Shu, Lin &amp; Ying (2007);
+        /// Under deadlock-freedom and absence of unobservable cycles this matches Shu, Lin and Ying (2007);
         /// without those assumptions, runs that deadlock or end in an unobservable cycle have finite
         /// observations and are ignored. If <c>G</c> has no infinite observation, weak detectability is
         /// <c>false</c>.
         /// </para>
         /// <para>
-        /// Verified via the observer graph <c>O</c> (size <c>O(2^|Q|)</c> in the worst case; weak
-        /// detectability is PSPACE-hard in general): <c>G</c> is weakly detectable if and only if the
-        /// subgraph of <c>O</c> induced by singleton estimates contains a cycle.
+        /// Verified via subset construction of the reachable observer graph <c>O</c> and iterative Tarjan
+        /// strongly connected component cycle detection on the subgraph of <c>O</c> induced by singleton
+        /// estimates. Does not mutate inputs and is thread-safe for concurrent read-only calls.
         /// </para>
         /// <para>
-        /// References: Shu, Lin &amp; Ying (2007), "Detectability of discrete event systems", IEEE TAC 52(12);
-        /// Shu &amp; Lin (2011), "Generalized detectability for discrete event systems", Systems &amp; Control Letters 60(5).
+        /// Complexity: Let <c>R &lt;= 2^|Q| - 1</c> be the number of reachable observer estimates.
+        /// Worst-case time is <c>O(R |Q|^2 |Sigma_o| + |Q|(|Q| log |Q| + |delta|))</c> (exponential in
+        /// <c>|Q|</c>, up to <c>O(2^|Q| |Q|^2 |Sigma_o|)</c>) and worst-case space is
+        /// <c>O(R (|Q| + |Sigma_o|) + |Q|^2 + |delta|)</c> (up to <c>O(2^|Q| (|Q| + |Sigma_o|))</c>).
+        /// </para>
+        /// <para>
+        /// References: Shu, Lin and Ying (2007); Shu and Lin (2011); Tarjan (1972).
         /// </para>
         /// </remarks>
-        /// <param name="automaton">Deterministic finite automaton <c>G</c>.</param>
-        /// <param name="unobservableEvents">Set of unobservable events <c>Sigma_uo</c> (events not in <paramref name="automaton"/> are ignored).</param>
-        /// <returns><c>true</c> if <paramref name="automaton"/> is weakly detectable; otherwise, <c>false</c>.</returns>
+        /// <param name="automaton">The deterministic finite automaton <c>G</c>. Must not be <c>null</c> and must have an initial state.</param>
+        /// <param name="unobservableEvents">The set of unobservable events <c>Sigma_uo</c>. Must not be <c>null</c>; events not in <paramref name="automaton"/> are ignored.</param>
+        /// <returns><c>true</c> if <paramref name="automaton"/> is weakly detectable; otherwise, <c>false</c> (including when no infinite observation exists).</returns>
         /// <exception cref="ArgumentNullException"><paramref name="automaton"/> or <paramref name="unobservableEvents"/> is <c>null</c>.</exception>
-        /// <exception cref="ArgumentException"><paramref name="automaton"/> has no initial state.</exception>
+        /// <exception cref="ArgumentException"><paramref name="automaton"/> has no initial state or contains no states.</exception>
         public static bool IsWeaklyDetectable(
             this DFA automaton,
             HashSet<AbstractEvent> unobservableEvents)
@@ -266,32 +296,42 @@ namespace UltraDES.Detectability
         /// <remarks>
         /// <para>
         /// Evaluates weak detectability starting from <c>UR(X0)</c>, where <c>X0</c> is the set of states
-        /// given by <paramref name="initialStates"/> (duplicates are ignored). Shu &amp; Lin's original
-        /// unknown-initial-state setting corresponds to passing <c>automaton.States</c>.
+        /// given by <paramref name="initialStates"/> (duplicates are ignored). Shu and Lin's original
+        /// unknown-initial-state setting corresponds to passing
+        /// <see cref="DeterministicFiniteAutomaton.States"/>.
         /// </para>
         /// <para>
         /// Quantifies over infinite observations of <c>G</c> (runs with infinitely many observable events).
-        /// Under deadlock-freedom and absence of unobservable cycles this matches Shu, Lin &amp; Ying (2007);
+        /// Under deadlock-freedom and absence of unobservable cycles this matches Shu, Lin and Ying (2007);
         /// without those assumptions, runs that deadlock or end in an unobservable cycle have finite
         /// observations and are ignored. If <c>G</c> has no infinite observation, weak detectability is
         /// <c>false</c>.
         /// </para>
         /// <para>
-        /// Verified via the observer graph <c>O</c> (size <c>O(2^|Q|)</c> in the worst case; weak
-        /// detectability is PSPACE-hard in general): <c>G</c> is weakly detectable if and only if the
-        /// subgraph of <c>O</c> induced by singleton estimates contains a cycle.
+        /// <b>Algorithm:</b> (1) Precomputes <c>UR(x)</c> for every state <c>x</c> by BFS over unobservable
+        /// transitions. (2) Performs a breadth-first subset construction from <c>UR(X0)</c> over observable
+        /// events to build the reachable observer graph <c>O</c> with deduplicated unlabelled adjacency and
+        /// singleton flags. (3) Runs iterative Tarjan strongly connected components on the subgraph of
+        /// <c>O</c> induced by singleton estimates and returns <c>true</c> if and only if some singleton
+        /// estimate lies on a cycle (an SCC of size at least 2 or a self-loop).
         /// </para>
         /// <para>
-        /// References: Shu, Lin &amp; Ying (2007), "Detectability of discrete event systems", IEEE TAC 52(12);
-        /// Shu &amp; Lin (2011), "Generalized detectability for discrete event systems", Systems &amp; Control Letters 60(5).
+        /// Does not mutate inputs, does not cache results, and is thread-safe for concurrent read-only calls.
+        /// Complexity: Let <c>R &lt;= 2^|Q| - 1</c> be the number of reachable observer estimates.
+        /// Worst-case time is <c>O(R |Q|^2 |Sigma_o| + |Q|(|Q| log |Q| + |delta|))</c> (exponential in
+        /// <c>|Q|</c>, up to <c>O(2^|Q| |Q|^2 |Sigma_o|)</c>) and worst-case space is
+        /// <c>O(R (|Q| + |Sigma_o|) + |Q|^2 + |delta|)</c> (up to <c>O(2^|Q| (|Q| + |Sigma_o|))</c>).
+        /// </para>
+        /// <para>
+        /// References: Shu, Lin and Ying (2007); Shu and Lin (2011); Tarjan (1972).
         /// </para>
         /// </remarks>
-        /// <param name="automaton">Deterministic finite automaton <c>G</c>.</param>
-        /// <param name="unobservableEvents">Set of unobservable events <c>Sigma_uo</c> (events not in <paramref name="automaton"/> are ignored).</param>
-        /// <param name="initialStates">Nonempty set <c>X0</c> of possible initial states belonging to <paramref name="automaton"/> (duplicates are ignored). Pass <c>automaton.States</c> for unknown initial state.</param>
-        /// <returns><c>true</c> if <paramref name="automaton"/> is weakly detectable; otherwise, <c>false</c>.</returns>
+        /// <param name="automaton">The deterministic finite automaton <c>G</c>. Must not be <c>null</c>.</param>
+        /// <param name="unobservableEvents">The set of unobservable events <c>Sigma_uo</c>. Must not be <c>null</c>; events not in <paramref name="automaton"/> are ignored.</param>
+        /// <param name="initialStates">A nonempty sequence of possible initial states <c>X0</c> belonging to <paramref name="automaton"/> (duplicates are ignored; order does not matter). Pass <see cref="DeterministicFiniteAutomaton.States"/> for an unknown initial state.</param>
+        /// <returns><c>true</c> if <paramref name="automaton"/> is weakly detectable; otherwise, <c>false</c> (including when no infinite observation exists).</returns>
         /// <exception cref="ArgumentNullException"><paramref name="automaton"/>, <paramref name="unobservableEvents"/>, or <paramref name="initialStates"/> is <c>null</c>.</exception>
-        /// <exception cref="ArgumentException"><paramref name="initialStates"/> is empty, contains <c>null</c>, or contains a state not in <paramref name="automaton"/>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="initialStates"/> is empty, contains <c>null</c>, or contains a state not in <see cref="DeterministicFiniteAutomaton.States"/>.</exception>
         public static bool IsWeaklyDetectable(
             this DFA automaton,
             HashSet<AbstractEvent> unobservableEvents,
@@ -324,33 +364,39 @@ namespace UltraDES.Detectability
         /// </summary>
         /// <remarks>
         /// <para>
-        /// Uses the singleton initial-state set <c>X0 = { automaton.InitialState }</c>. For Shu &amp; Lin's
-        /// original unknown-initial-state setting, call
-        /// <see cref="IsStronglyPeriodicallyDetectable(DFA, HashSet{AbstractEvent}, IEnumerable{AbstractState})"/>
-        /// with <c>automaton.States</c>.
+        /// Delegates to
+        /// <see cref="IsStronglyPeriodicallyDetectable(DeterministicFiniteAutomaton, HashSet{AbstractEvent}, IEnumerable{AbstractState})"/>
+        /// with the singleton initial-state set <c>X0 = { automaton.InitialState }</c>. For Shu and Lin's
+        /// original unknown-initial-state setting, call that overload with
+        /// <see cref="DeterministicFiniteAutomaton.States"/>.
         /// </para>
         /// <para>
         /// Quantifies over infinite observations of <c>G</c> (runs with infinitely many observable events).
-        /// Under deadlock-freedom and absence of unobservable cycles this matches Shu, Lin &amp; Ying (2007);
+        /// Under deadlock-freedom and absence of unobservable cycles this matches Shu, Lin and Ying (2007);
         /// without those assumptions, runs that deadlock or end in an unobservable cycle have finite
         /// observations and are ignored. If <c>G</c> has no infinite observation, strong periodic
-        /// detectability is vacuously <c>true</c>.
+        /// detectability holds vacuously (<c>true</c>).
         /// </para>
         /// <para>
-        /// Verified via the observer graph <c>O</c> (size <c>O(2^|Q|)</c> in the worst case): <c>G</c> is
-        /// not strongly periodically detectable if and only if the subgraph of <c>O</c> induced by
-        /// non-singleton estimates contains a cycle.
+        /// Verified via subset construction of the reachable observer graph <c>O</c> and iterative Tarjan
+        /// strongly connected component cycle detection on the subgraph of <c>O</c> induced by non-singleton
+        /// estimates. Does not mutate inputs and is thread-safe for concurrent read-only calls.
         /// </para>
         /// <para>
-        /// References: Shu, Lin &amp; Ying (2007), "Detectability of discrete event systems", IEEE TAC 52(12);
-        /// Shu &amp; Lin (2011), "Generalized detectability for discrete event systems", Systems &amp; Control Letters 60(5).
+        /// Complexity: Let <c>R &lt;= 2^|Q| - 1</c> be the number of reachable observer estimates.
+        /// Worst-case time is <c>O(R |Q|^2 |Sigma_o| + |Q|(|Q| log |Q| + |delta|))</c> (exponential in
+        /// <c>|Q|</c>, up to <c>O(2^|Q| |Q|^2 |Sigma_o|)</c>) and worst-case space is
+        /// <c>O(R (|Q| + |Sigma_o|) + |Q|^2 + |delta|)</c> (up to <c>O(2^|Q| (|Q| + |Sigma_o|))</c>).
+        /// </para>
+        /// <para>
+        /// References: Shu, Lin and Ying (2007); Shu and Lin (2011); Tarjan (1972).
         /// </para>
         /// </remarks>
-        /// <param name="automaton">Deterministic finite automaton <c>G</c>.</param>
-        /// <param name="unobservableEvents">Set of unobservable events <c>Sigma_uo</c> (events not in <paramref name="automaton"/> are ignored).</param>
-        /// <returns><c>true</c> if <paramref name="automaton"/> is strongly periodically detectable; otherwise, <c>false</c>.</returns>
+        /// <param name="automaton">The deterministic finite automaton <c>G</c>. Must not be <c>null</c> and must have an initial state.</param>
+        /// <param name="unobservableEvents">The set of unobservable events <c>Sigma_uo</c>. Must not be <c>null</c>; events not in <paramref name="automaton"/> are ignored.</param>
+        /// <returns><c>true</c> if <paramref name="automaton"/> is strongly periodically detectable (including vacuously when no infinite observation exists); otherwise, <c>false</c>.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="automaton"/> or <paramref name="unobservableEvents"/> is <c>null</c>.</exception>
-        /// <exception cref="ArgumentException"><paramref name="automaton"/> has no initial state.</exception>
+        /// <exception cref="ArgumentException"><paramref name="automaton"/> has no initial state or contains no states.</exception>
         public static bool IsStronglyPeriodicallyDetectable(
             this DFA automaton,
             HashSet<AbstractEvent> unobservableEvents)
@@ -369,32 +415,42 @@ namespace UltraDES.Detectability
         /// <remarks>
         /// <para>
         /// Evaluates strong periodic detectability starting from <c>UR(X0)</c>, where <c>X0</c> is the set
-        /// of states given by <paramref name="initialStates"/> (duplicates are ignored). Shu &amp; Lin's
-        /// original unknown-initial-state setting corresponds to passing <c>automaton.States</c>.
+        /// of states given by <paramref name="initialStates"/> (duplicates are ignored). Shu and Lin's
+        /// original unknown-initial-state setting corresponds to passing
+        /// <see cref="DeterministicFiniteAutomaton.States"/>.
         /// </para>
         /// <para>
         /// Quantifies over infinite observations of <c>G</c> (runs with infinitely many observable events).
-        /// Under deadlock-freedom and absence of unobservable cycles this matches Shu, Lin &amp; Ying (2007);
+        /// Under deadlock-freedom and absence of unobservable cycles this matches Shu, Lin and Ying (2007);
         /// without those assumptions, runs that deadlock or end in an unobservable cycle have finite
         /// observations and are ignored. If <c>G</c> has no infinite observation, strong periodic
-        /// detectability is vacuously <c>true</c>.
+        /// detectability holds vacuously (<c>true</c>).
         /// </para>
         /// <para>
-        /// Verified via the observer graph <c>O</c> (size <c>O(2^|Q|)</c> in the worst case): <c>G</c> is
-        /// not strongly periodically detectable if and only if the subgraph of <c>O</c> induced by
-        /// non-singleton estimates contains a cycle.
+        /// <b>Algorithm:</b> (1) Precomputes <c>UR(x)</c> for every state <c>x</c> by BFS over unobservable
+        /// transitions. (2) Performs a breadth-first subset construction from <c>UR(X0)</c> over observable
+        /// events to build the reachable observer graph <c>O</c>. (3) Runs iterative Tarjan strongly
+        /// connected components on the subgraph of <c>O</c> induced by non-singleton estimates
+        /// (<c>|U| &gt;= 2</c>) and returns <c>false</c> if and only if some non-singleton estimate lies on
+        /// a cycle (an SCC of size at least 2 or a self-loop); otherwise returns <c>true</c>.
         /// </para>
         /// <para>
-        /// References: Shu, Lin &amp; Ying (2007), "Detectability of discrete event systems", IEEE TAC 52(12);
-        /// Shu &amp; Lin (2011), "Generalized detectability for discrete event systems", Systems &amp; Control Letters 60(5).
+        /// Does not mutate inputs, does not cache results, and is thread-safe for concurrent read-only calls.
+        /// Complexity: Let <c>R &lt;= 2^|Q| - 1</c> be the number of reachable observer estimates.
+        /// Worst-case time is <c>O(R |Q|^2 |Sigma_o| + |Q|(|Q| log |Q| + |delta|))</c> (exponential in
+        /// <c>|Q|</c>, up to <c>O(2^|Q| |Q|^2 |Sigma_o|)</c>) and worst-case space is
+        /// <c>O(R (|Q| + |Sigma_o|) + |Q|^2 + |delta|)</c> (up to <c>O(2^|Q| (|Q| + |Sigma_o|))</c>).
+        /// </para>
+        /// <para>
+        /// References: Shu, Lin and Ying (2007); Shu and Lin (2011); Tarjan (1972).
         /// </para>
         /// </remarks>
-        /// <param name="automaton">Deterministic finite automaton <c>G</c>.</param>
-        /// <param name="unobservableEvents">Set of unobservable events <c>Sigma_uo</c> (events not in <paramref name="automaton"/> are ignored).</param>
-        /// <param name="initialStates">Nonempty set <c>X0</c> of possible initial states belonging to <paramref name="automaton"/> (duplicates are ignored). Pass <c>automaton.States</c> for unknown initial state.</param>
-        /// <returns><c>true</c> if <paramref name="automaton"/> is strongly periodically detectable; otherwise, <c>false</c>.</returns>
+        /// <param name="automaton">The deterministic finite automaton <c>G</c>. Must not be <c>null</c>.</param>
+        /// <param name="unobservableEvents">The set of unobservable events <c>Sigma_uo</c>. Must not be <c>null</c>; events not in <paramref name="automaton"/> are ignored.</param>
+        /// <param name="initialStates">A nonempty sequence of possible initial states <c>X0</c> belonging to <paramref name="automaton"/> (duplicates are ignored; order does not matter). Pass <see cref="DeterministicFiniteAutomaton.States"/> for an unknown initial state.</param>
+        /// <returns><c>true</c> if <paramref name="automaton"/> is strongly periodically detectable (including vacuously when no infinite observation exists); otherwise, <c>false</c>.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="automaton"/>, <paramref name="unobservableEvents"/>, or <paramref name="initialStates"/> is <c>null</c>.</exception>
-        /// <exception cref="ArgumentException"><paramref name="initialStates"/> is empty, contains <c>null</c>, or contains a state not in <paramref name="automaton"/>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="initialStates"/> is empty, contains <c>null</c>, or contains a state not in <see cref="DeterministicFiniteAutomaton.States"/>.</exception>
         public static bool IsStronglyPeriodicallyDetectable(
             this DFA automaton,
             HashSet<AbstractEvent> unobservableEvents,
@@ -431,33 +487,39 @@ namespace UltraDES.Detectability
         /// </summary>
         /// <remarks>
         /// <para>
-        /// Uses the singleton initial-state set <c>X0 = { automaton.InitialState }</c>. For Shu &amp; Lin's
-        /// original unknown-initial-state setting, call
-        /// <see cref="IsWeaklyPeriodicallyDetectable(DFA, HashSet{AbstractEvent}, IEnumerable{AbstractState})"/>
-        /// with <c>automaton.States</c>.
+        /// Delegates to
+        /// <see cref="IsWeaklyPeriodicallyDetectable(DeterministicFiniteAutomaton, HashSet{AbstractEvent}, IEnumerable{AbstractState})"/>
+        /// with the singleton initial-state set <c>X0 = { automaton.InitialState }</c>. For Shu and Lin's
+        /// original unknown-initial-state setting, call that overload with
+        /// <see cref="DeterministicFiniteAutomaton.States"/>.
         /// </para>
         /// <para>
         /// Quantifies over infinite observations of <c>G</c> (runs with infinitely many observable events).
-        /// Under deadlock-freedom and absence of unobservable cycles this matches Shu, Lin &amp; Ying (2007);
+        /// Under deadlock-freedom and absence of unobservable cycles this matches Shu, Lin and Ying (2007);
         /// without those assumptions, runs that deadlock or end in an unobservable cycle have finite
         /// observations and are ignored. If <c>G</c> has no infinite observation, weak periodic
         /// detectability is <c>false</c>.
         /// </para>
         /// <para>
-        /// Verified via the observer graph <c>O</c> (size <c>O(2^|Q|)</c> in the worst case): <c>G</c> is
-        /// weakly periodically detectable if and only if some singleton estimate of <c>O</c> lies on a cycle
-        /// of <c>O</c>.
+        /// Verified via subset construction of the reachable observer graph <c>O</c> and iterative Tarjan
+        /// strongly connected component cycle detection on <c>O</c>. Does not mutate inputs and is
+        /// thread-safe for concurrent read-only calls.
         /// </para>
         /// <para>
-        /// References: Shu, Lin &amp; Ying (2007), "Detectability of discrete event systems", IEEE TAC 52(12);
-        /// Shu &amp; Lin (2011), "Generalized detectability for discrete event systems", Systems &amp; Control Letters 60(5).
+        /// Complexity: Let <c>R &lt;= 2^|Q| - 1</c> be the number of reachable observer estimates.
+        /// Worst-case time is <c>O(R |Q|^2 |Sigma_o| + |Q|(|Q| log |Q| + |delta|))</c> (exponential in
+        /// <c>|Q|</c>, up to <c>O(2^|Q| |Q|^2 |Sigma_o|)</c>) and worst-case space is
+        /// <c>O(R (|Q| + |Sigma_o|) + |Q|^2 + |delta|)</c> (up to <c>O(2^|Q| (|Q| + |Sigma_o|))</c>).
+        /// </para>
+        /// <para>
+        /// References: Shu, Lin and Ying (2007); Shu and Lin (2011); Tarjan (1972).
         /// </para>
         /// </remarks>
-        /// <param name="automaton">Deterministic finite automaton <c>G</c>.</param>
-        /// <param name="unobservableEvents">Set of unobservable events <c>Sigma_uo</c> (events not in <paramref name="automaton"/> are ignored).</param>
-        /// <returns><c>true</c> if <paramref name="automaton"/> is weakly periodically detectable; otherwise, <c>false</c>.</returns>
+        /// <param name="automaton">The deterministic finite automaton <c>G</c>. Must not be <c>null</c> and must have an initial state.</param>
+        /// <param name="unobservableEvents">The set of unobservable events <c>Sigma_uo</c>. Must not be <c>null</c>; events not in <paramref name="automaton"/> are ignored.</param>
+        /// <returns><c>true</c> if <paramref name="automaton"/> is weakly periodically detectable; otherwise, <c>false</c> (including when no infinite observation exists).</returns>
         /// <exception cref="ArgumentNullException"><paramref name="automaton"/> or <paramref name="unobservableEvents"/> is <c>null</c>.</exception>
-        /// <exception cref="ArgumentException"><paramref name="automaton"/> has no initial state.</exception>
+        /// <exception cref="ArgumentException"><paramref name="automaton"/> has no initial state or contains no states.</exception>
         public static bool IsWeaklyPeriodicallyDetectable(
             this DFA automaton,
             HashSet<AbstractEvent> unobservableEvents)
@@ -476,32 +538,41 @@ namespace UltraDES.Detectability
         /// <remarks>
         /// <para>
         /// Evaluates weak periodic detectability starting from <c>UR(X0)</c>, where <c>X0</c> is the set of
-        /// states given by <paramref name="initialStates"/> (duplicates are ignored). Shu &amp; Lin's original
-        /// unknown-initial-state setting corresponds to passing <c>automaton.States</c>.
+        /// states given by <paramref name="initialStates"/> (duplicates are ignored). Shu and Lin's original
+        /// unknown-initial-state setting corresponds to passing
+        /// <see cref="DeterministicFiniteAutomaton.States"/>.
         /// </para>
         /// <para>
         /// Quantifies over infinite observations of <c>G</c> (runs with infinitely many observable events).
-        /// Under deadlock-freedom and absence of unobservable cycles this matches Shu, Lin &amp; Ying (2007);
+        /// Under deadlock-freedom and absence of unobservable cycles this matches Shu, Lin and Ying (2007);
         /// without those assumptions, runs that deadlock or end in an unobservable cycle have finite
         /// observations and are ignored. If <c>G</c> has no infinite observation, weak periodic
         /// detectability is <c>false</c>.
         /// </para>
         /// <para>
-        /// Verified via the observer graph <c>O</c> (size <c>O(2^|Q|)</c> in the worst case): <c>G</c> is
-        /// weakly periodically detectable if and only if some singleton estimate of <c>O</c> lies on a cycle
-        /// of <c>O</c>.
+        /// <b>Algorithm:</b> (1) Precomputes <c>UR(x)</c> for every state <c>x</c> by BFS over unobservable
+        /// transitions. (2) Performs a breadth-first subset construction from <c>UR(X0)</c> over observable
+        /// events to build the reachable observer graph <c>O</c>. (3) Runs iterative Tarjan strongly
+        /// connected components on the full observer graph <c>O</c> and returns <c>true</c> if and only if
+        /// some singleton estimate lies on a cycle of <c>O</c> (an SCC of size at least 2 or a self-loop).
         /// </para>
         /// <para>
-        /// References: Shu, Lin &amp; Ying (2007), "Detectability of discrete event systems", IEEE TAC 52(12);
-        /// Shu &amp; Lin (2011), "Generalized detectability for discrete event systems", Systems &amp; Control Letters 60(5).
+        /// Does not mutate inputs, does not cache results, and is thread-safe for concurrent read-only calls.
+        /// Complexity: Let <c>R &lt;= 2^|Q| - 1</c> be the number of reachable observer estimates.
+        /// Worst-case time is <c>O(R |Q|^2 |Sigma_o| + |Q|(|Q| log |Q| + |delta|))</c> (exponential in
+        /// <c>|Q|</c>, up to <c>O(2^|Q| |Q|^2 |Sigma_o|)</c>) and worst-case space is
+        /// <c>O(R (|Q| + |Sigma_o|) + |Q|^2 + |delta|)</c> (up to <c>O(2^|Q| (|Q| + |Sigma_o|))</c>).
+        /// </para>
+        /// <para>
+        /// References: Shu, Lin and Ying (2007); Shu and Lin (2011); Tarjan (1972).
         /// </para>
         /// </remarks>
-        /// <param name="automaton">Deterministic finite automaton <c>G</c>.</param>
-        /// <param name="unobservableEvents">Set of unobservable events <c>Sigma_uo</c> (events not in <paramref name="automaton"/> are ignored).</param>
-        /// <param name="initialStates">Nonempty set <c>X0</c> of possible initial states belonging to <paramref name="automaton"/> (duplicates are ignored). Pass <c>automaton.States</c> for unknown initial state.</param>
-        /// <returns><c>true</c> if <paramref name="automaton"/> is weakly periodically detectable; otherwise, <c>false</c>.</returns>
+        /// <param name="automaton">The deterministic finite automaton <c>G</c>. Must not be <c>null</c>.</param>
+        /// <param name="unobservableEvents">The set of unobservable events <c>Sigma_uo</c>. Must not be <c>null</c>; events not in <paramref name="automaton"/> are ignored.</param>
+        /// <param name="initialStates">A nonempty sequence of possible initial states <c>X0</c> belonging to <paramref name="automaton"/> (duplicates are ignored; order does not matter). Pass <see cref="DeterministicFiniteAutomaton.States"/> for an unknown initial state.</param>
+        /// <returns><c>true</c> if <paramref name="automaton"/> is weakly periodically detectable; otherwise, <c>false</c> (including when no infinite observation exists).</returns>
         /// <exception cref="ArgumentNullException"><paramref name="automaton"/>, <paramref name="unobservableEvents"/>, or <paramref name="initialStates"/> is <c>null</c>.</exception>
-        /// <exception cref="ArgumentException"><paramref name="initialStates"/> is empty, contains <c>null</c>, or contains a state not in <paramref name="automaton"/>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="initialStates"/> is empty, contains <c>null</c>, or contains a state not in <see cref="DeterministicFiniteAutomaton.States"/>.</exception>
         public static bool IsWeaklyPeriodicallyDetectable(
             this DFA automaton,
             HashSet<AbstractEvent> unobservableEvents,
@@ -526,11 +597,18 @@ namespace UltraDES.Detectability
         #region Detector Construction
 
         /// <summary>
-        /// Builds the polynomial-size detector <c>G_det</c> (Shu &amp; Lin, 2011) for
+        /// Builds the polynomial-size detector <c>G_det</c> (Shu and Lin, 2011) for
         /// <paramref name="automaton"/> starting from <c>X0 = { automaton.InitialState }</c> with respect
         /// to <paramref name="unobservableEvents"/>.
         /// </summary>
         /// <remarks>
+        /// <para>
+        /// Delegates to
+        /// <see cref="CreateDetector(DeterministicFiniteAutomaton, HashSet{AbstractEvent}, IEnumerable{AbstractState})"/>
+        /// with the singleton initial-state set <c>X0 = { automaton.InitialState }</c>. For Shu and Lin's
+        /// original unknown-initial-state setting, call that overload with
+        /// <see cref="DeterministicFiniteAutomaton.States"/>.
+        /// </para>
         /// <para>
         /// The detector <c>G_det</c> is a nondeterministic finite automaton over the observable events
         /// <c>Sigma_o = Sigma \ Sigma_uo</c>. Its initial state is the unobservable reach <c>UR(X0)</c>
@@ -540,33 +618,33 @@ namespace UltraDES.Detectability
         /// <c>S --sigma--&gt; {x, y}</c> for every 2-element subset <c>{x, y} &lt;= N</c>.
         /// </para>
         /// <para>
-        /// Uses the singleton initial-state set <c>X0 = { automaton.InitialState }</c>. For Shu &amp; Lin's
-        /// original unknown-initial-state setting, call
-        /// <see cref="CreateDetector(DFA, HashSet{AbstractEvent}, IEnumerable{AbstractState})"/> with
-        /// <c>automaton.States</c>.
+        /// Every detector state is a newly created unmarked <see cref="State"/> named by sorting its member
+        /// states ordinally by <see cref="object.ToString()"/> (breaking ties by
+        /// <see cref="AbstractState.IsMarked"/>), joining their names with <c>"|"</c>, and wrapping the
+        /// result in braces (for example, <c>"{q0|q1}"</c>), appending <c>"#1"</c>, <c>"#2"</c>, etc. if a
+        /// formatted name collides. Transitions reuse the original <see cref="AbstractEvent"/> instances from
+        /// <paramref name="automaton"/>. Because <see cref="NondeterministicFiniteAutomaton.States"/> is
+        /// derived from <see cref="NondeterministicFiniteAutomaton.Transitions"/>, if the detector has no
+        /// transitions the returned <see cref="NondeterministicFiniteAutomaton"/> has empty
+        /// <see cref="NondeterministicFiniteAutomaton.Transitions"/> (and therefore empty
+        /// <see cref="NondeterministicFiniteAutomaton.States"/>) while its
+        /// <see cref="NondeterministicFiniteAutomaton.InitialState"/> is still set to <c>UR(X0)</c>.
         /// </para>
         /// <para>
-        /// Every detector state is unmarked and named by sorting its member state names ordinally, joining
-        /// them with <c>"|"</c>, and wrapping the result in braces (for example, <c>"{q0|q1}"</c>).
-        /// Because <see cref="NFA.States"/> is derived from <see cref="NFA.Transitions"/>, if the detector
-        /// has no transitions the returned <see cref="NFA"/> has empty <see cref="NFA.Transitions"/> (and
-        /// therefore empty <see cref="NFA.States"/>) while its <see cref="NFA.InitialState"/> is still set
-        /// to the initial detector state <c>UR(X0)</c>.
+        /// Does not mutate inputs and is thread-safe for concurrent read-only calls.
+        /// Complexity: At most <c>1 + |Q| + |Q|(|Q| - 1) / 2 = O(|Q|^2)</c> detector states and
+        /// <c>O(|Q|^4 |Sigma_o|)</c> transitions; <c>O(|Q|^4 |Sigma_o| + |Q|(|Q| log |Q| + |delta|))</c>
+        /// worst-case time and <c>O(|Q|^4 |Sigma_o| + |Q|^2 + |delta|)</c> worst-case space.
         /// </para>
         /// <para>
-        /// Complexity: <c>O(|Q|^2)</c> detector states and <c>O(|Q|^4 |Sigma_o|)</c> transitions in the
-        /// worst case.
-        /// </para>
-        /// <para>
-        /// References: Shu, Lin &amp; Ying (2007), "Detectability of discrete event systems", IEEE TAC 52(12);
-        /// Shu &amp; Lin (2011), "Generalized detectability for discrete event systems", Systems &amp; Control Letters 60(5).
+        /// References: Shu, Lin and Ying (2007); Shu and Lin (2011).
         /// </para>
         /// </remarks>
-        /// <param name="automaton">Deterministic finite automaton <c>G</c>.</param>
-        /// <param name="unobservableEvents">Set of unobservable events <c>Sigma_uo</c> (events not in <paramref name="automaton"/> are ignored).</param>
-        /// <returns>The reachable detector <c>G_det</c> as a <see cref="NFA"/>.</returns>
+        /// <param name="automaton">The deterministic finite automaton <c>G</c>. Must not be <c>null</c> and must have an initial state.</param>
+        /// <param name="unobservableEvents">The set of unobservable events <c>Sigma_uo</c>. Must not be <c>null</c>; events not in <paramref name="automaton"/> are ignored.</param>
+        /// <returns>A new <see cref="NondeterministicFiniteAutomaton"/> named <c>"Detector(&lt;Name&gt;)"</c> representing the reachable detector <c>G_det</c>.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="automaton"/> or <paramref name="unobservableEvents"/> is <c>null</c>.</exception>
-        /// <exception cref="ArgumentException"><paramref name="automaton"/> has no initial state.</exception>
+        /// <exception cref="ArgumentException"><paramref name="automaton"/> has no initial state or contains no states.</exception>
         public static NFA CreateDetector(
             this DFA automaton,
             HashSet<AbstractEvent> unobservableEvents)
@@ -576,7 +654,7 @@ namespace UltraDES.Detectability
         }
 
         /// <summary>
-        /// Builds the polynomial-size detector <c>G_det</c> (Shu &amp; Lin, 2011) for
+        /// Builds the polynomial-size detector <c>G_det</c> (Shu and Lin, 2011) for
         /// <paramref name="automaton"/> with respect to an explicit set <paramref name="initialStates"/>
         /// (<c>X0</c>) of possible initial states and <paramref name="unobservableEvents"/>.
         /// </summary>
@@ -590,32 +668,44 @@ namespace UltraDES.Detectability
         /// <c>S --sigma--&gt; {x, y}</c> for every 2-element subset <c>{x, y} &lt;= N</c>.
         /// </para>
         /// <para>
-        /// Shu &amp; Lin's original unknown-initial-state setting corresponds to passing
-        /// <c>automaton.States</c> as <paramref name="initialStates"/>.
+        /// Shu and Lin's original unknown-initial-state setting corresponds to passing
+        /// <see cref="DeterministicFiniteAutomaton.States"/> as <paramref name="initialStates"/>.
         /// </para>
         /// <para>
-        /// Every detector state is unmarked and named by sorting its member state names ordinally, joining
-        /// them with <c>"|"</c>, and wrapping the result in braces (for example, <c>"{q0|q1}"</c>).
-        /// Because <see cref="NFA.States"/> is derived from <see cref="NFA.Transitions"/>, if the detector
-        /// has no transitions the returned <see cref="NFA"/> has empty <see cref="NFA.Transitions"/> (and
-        /// therefore empty <see cref="NFA.States"/>) while its <see cref="NFA.InitialState"/> is still set
-        /// to the initial detector state <c>UR(X0)</c>.
+        /// <b>Algorithm and representation:</b> Precomputes <c>UR(x)</c> for every state <c>x</c> via BFS
+        /// over unobservable transitions, then explores reachable detector states by BFS from <c>UR(X0)</c>
+        /// processing active observable events in deterministic ordinal order (breaking ties by
+        /// <see cref="AbstractEvent.Controllability"/>). Every detector state is a newly created unmarked
+        /// <see cref="State"/> named by sorting its member states ordinally by
+        /// <see cref="object.ToString()"/> (breaking ties by <see cref="AbstractState.IsMarked"/>), joining
+        /// their names with <c>"|"</c>, and wrapping the result in braces (for example, <c>"{q0|q1}"</c>),
+        /// appending <c>"#1"</c>, <c>"#2"</c>, etc. if a formatted name collides. Transitions reuse the
+        /// original <see cref="AbstractEvent"/> instances from <paramref name="automaton"/>.
         /// </para>
         /// <para>
-        /// Complexity: <c>O(|Q|^2)</c> detector states and <c>O(|Q|^4 |Sigma_o|)</c> transitions in the
-        /// worst case.
+        /// Because <see cref="NondeterministicFiniteAutomaton.States"/> is derived from
+        /// <see cref="NondeterministicFiniteAutomaton.Transitions"/>, if the detector has no transitions the
+        /// returned <see cref="NondeterministicFiniteAutomaton"/> has empty
+        /// <see cref="NondeterministicFiniteAutomaton.Transitions"/> (and therefore empty
+        /// <see cref="NondeterministicFiniteAutomaton.States"/>) while its
+        /// <see cref="NondeterministicFiniteAutomaton.InitialState"/> is still set to <c>UR(X0)</c>.
         /// </para>
         /// <para>
-        /// References: Shu, Lin &amp; Ying (2007), "Detectability of discrete event systems", IEEE TAC 52(12);
-        /// Shu &amp; Lin (2011), "Generalized detectability for discrete event systems", Systems &amp; Control Letters 60(5).
+        /// Does not mutate inputs and is thread-safe for concurrent read-only calls.
+        /// Complexity: At most <c>1 + |Q| + |Q|(|Q| - 1) / 2 = O(|Q|^2)</c> detector states and
+        /// <c>O(|Q|^4 |Sigma_o|)</c> transitions; <c>O(|Q|^4 |Sigma_o| + |Q|(|Q| log |Q| + |delta|))</c>
+        /// worst-case time and <c>O(|Q|^4 |Sigma_o| + |Q|^2 + |delta|)</c> worst-case space.
+        /// </para>
+        /// <para>
+        /// References: Shu, Lin and Ying (2007); Shu and Lin (2011).
         /// </para>
         /// </remarks>
-        /// <param name="automaton">Deterministic finite automaton <c>G</c>.</param>
-        /// <param name="unobservableEvents">Set of unobservable events <c>Sigma_uo</c> (events not in <paramref name="automaton"/> are ignored).</param>
-        /// <param name="initialStates">Nonempty set <c>X0</c> of possible initial states belonging to <paramref name="automaton"/> (duplicates are ignored). Pass <c>automaton.States</c> for unknown initial state.</param>
-        /// <returns>The reachable detector <c>G_det</c> as a <see cref="NFA"/>.</returns>
+        /// <param name="automaton">The deterministic finite automaton <c>G</c>. Must not be <c>null</c>.</param>
+        /// <param name="unobservableEvents">The set of unobservable events <c>Sigma_uo</c>. Must not be <c>null</c>; events not in <paramref name="automaton"/> are ignored.</param>
+        /// <param name="initialStates">A nonempty sequence of possible initial states <c>X0</c> belonging to <paramref name="automaton"/> (duplicates are ignored; order does not matter). Pass <see cref="DeterministicFiniteAutomaton.States"/> for an unknown initial state.</param>
+        /// <returns>A new <see cref="NondeterministicFiniteAutomaton"/> named <c>"Detector(&lt;Name&gt;)"</c> representing the reachable detector <c>G_det</c>.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="automaton"/>, <paramref name="unobservableEvents"/>, or <paramref name="initialStates"/> is <c>null</c>.</exception>
-        /// <exception cref="ArgumentException"><paramref name="initialStates"/> is empty, contains <c>null</c>, or contains a state not in <paramref name="automaton"/>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="initialStates"/> is empty, contains <c>null</c>, or contains a state not in <see cref="DeterministicFiniteAutomaton.States"/>.</exception>
         public static NFA CreateDetector(
             this DFA automaton,
             HashSet<AbstractEvent> unobservableEvents,
