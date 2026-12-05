@@ -17,66 +17,136 @@ namespace UltraDES
     using NFA = NondeterministicFiniteAutomaton;
 
     /// <summary>
-    /// Class NondeterministicFiniteAutomaton.
+    /// Represents a nondeterministic finite automaton (NFA) G_nd = (Q, Sigma, delta, q0, Qm), optionally containing
+    /// silent epsilon-transitions labeled with <see cref="Epsilon.EpsilonEvent"/>.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Unlike <see cref="DeterministicFiniteAutomaton"/>, this class stores its transitions directly as an
+    /// <see cref="IEnumerable{T}"/> together with <see cref="InitialState"/> and <see cref="Name"/>, allowing
+    /// multiple outgoing transitions for the same <c>(state, event)</c> pair as well as epsilon-transitions.
+    /// Use <see cref="Determinize"/> to convert an instance into a language-equivalent
+    /// <see cref="DeterministicFiniteAutomaton"/> via the subset construction with epsilon-closure.
+    /// </para>
+    /// <para>
+    /// References:
+    /// C. G. Cassandras and S. Lafortune, "Introduction to Discrete Event Systems", 2nd ed., Springer, 2008.
+    /// doi:10.1007/978-0-387-68612-7;
+    /// J. E. Hopcroft, R. Motwani and J. D. Ullman, "Introduction to Automata Theory, Languages, and Computation",
+    /// 2nd/3rd ed., Addison-Wesley/Pearson (2001/2006).
+    /// </para>
+    /// </remarks>
     [Serializable]
     public class NondeterministicFiniteAutomaton
     {
         /// <summary>
-        /// Gets the transitions.
+        /// Gets the transition sequence of this automaton as supplied at construction.
         /// </summary>
-        /// <value>The transitions.</value>
+        /// <value>
+        /// The <see cref="IEnumerable{T}"/> of <see cref="Transition"/> instances stored by this automaton (returned
+        /// directly without copying or materializing).
+        /// </value>
         public IEnumerable<Transition> Transitions { get; }
         /// <summary>
-        /// Gets the initial state.
+        /// Gets the initial state (q0) of this automaton.
         /// </summary>
-        /// <value>The initial state.</value>
+        /// <value>The initial <see cref="AbstractState"/> supplied at construction.</value>
         public AbstractState InitialState { get; }
         /// <summary>
-        /// Gets the name.
+        /// Gets the display name of this automaton.
         /// </summary>
-        /// <value>The name.</value>
+        /// <value>The name string supplied at construction, which may be <c>null</c> or empty.</value>
         public string Name { get; }
 
         /// <summary>
-        /// Gets the states.
+        /// Gets the distinct states appearing as the <see cref="Transition.Origin"/> or
+        /// <see cref="Transition.Destination"/> of any transition in <see cref="Transitions"/>.
         /// </summary>
-        /// <value>The states.</value>
+        /// <value>
+        /// A lazily evaluated sequence of distinct <see cref="AbstractState"/> instances referenced by
+        /// <see cref="Transitions"/>, or an empty sequence if <see cref="Transitions"/> is empty.
+        /// </value>
+        /// <exception cref="ArgumentNullException">Thrown when <see cref="Transitions"/> is <c>null</c>.</exception>
+        /// <remarks>
+        /// Uses deferred execution. Note that <see cref="InitialState"/> is not added automatically: if
+        /// <see cref="InitialState"/> has no incident transitions in <see cref="Transitions"/>, it is omitted from
+        /// this sequence (whereas <see cref="Determinize"/> always seeds from <see cref="InitialState"/>). Full
+        /// enumeration runs in O(|delta|) expected time and O(|Q|) space.
+        /// </remarks>
         public IEnumerable<AbstractState> States =>
             Transitions.SelectMany(t => new[] {t.Origin, t.Destination}).Distinct();
 
         /// <summary>
-        /// Gets the marked states.
+        /// Gets the distinct marked (accepting) states appearing in <see cref="States"/>.
         /// </summary>
-        /// <value>The marked states.</value>
+        /// <value>
+        /// A lazily evaluated sequence of all states in <see cref="States"/> for which
+        /// <see cref="AbstractState.IsMarked"/> is <c>true</c>, or an empty sequence if none exist.
+        /// </value>
+        /// <exception cref="ArgumentNullException">Thrown when <see cref="Transitions"/> is <c>null</c>.</exception>
+        /// <remarks>
+        /// Uses deferred execution and inherits <see cref="States"/>'s behavior of including only states incident to
+        /// at least one transition in <see cref="Transitions"/>.
+        /// </remarks>
         public IEnumerable<AbstractState> MarkedStates => States.Where(s => s.IsMarked);
 
         /// <summary>
-        /// Gets the events.
+        /// Gets the distinct trigger events (including <see cref="Epsilon.EpsilonEvent"/>, if present) appearing on
+        /// transitions in <see cref="Transitions"/>.
         /// </summary>
-        /// <value>The events.</value>
+        /// <value>
+        /// A lazily evaluated sequence of distinct <see cref="AbstractEvent"/> instances labeling
+        /// <see cref="Transitions"/>, or an empty sequence if <see cref="Transitions"/> is empty.
+        /// </value>
+        /// <exception cref="ArgumentNullException">Thrown when <see cref="Transitions"/> is <c>null</c>.</exception>
         public IEnumerable<AbstractEvent> Events => Transitions.Select(t => t.Trigger).Distinct();
 
         /// <summary>
-        /// Converts this (possibly epsilon-) nondeterministic automaton into an equivalent deterministic one
-        /// using the subset construction with epsilon-closure (Cassandras &amp; Lafortune).
+        /// Converts this (possibly epsilon-) nondeterministic automaton into a language-equivalent
+        /// <see cref="DeterministicFiniteAutomaton"/> using the subset construction with epsilon-closure.
         /// </summary>
+        /// <value>
+        /// A newly constructed <see cref="DeterministicFiniteAutomaton"/> named <c>P(Name)</c> whose generated
+        /// language L(Det) equals L(NFA) and whose marked language Lm(Det) equals Lm(NFA) when
+        /// <see cref="Epsilon.EpsilonEvent"/> is interpreted as the empty word.
+        /// </value>
+        /// <exception cref="ArgumentNullException">
+        /// Thrown when <see cref="Transitions"/> is <c>null</c>, <see cref="InitialState"/> is <c>null</c>, or any
+        /// transition has a <c>null</c> <see cref="Transition.Origin"/>, <see cref="Transition.Destination"/>, or
+        /// <see cref="Transition.Trigger"/>.
+        /// </exception>
         /// <remarks>
         /// <para>
-        /// The epsilon-closure of a set of states S is the set of all states reachable from S through
-        /// transitions labeled with <see cref="Epsilon.EpsilonEvent"/> only (cycles of epsilon transitions are
-        /// handled). The initial state of the result corresponds to the closure of {<see cref="InitialState"/>};
-        /// from a subset P and an observable event e the successor is the closure of all e-successors of the
-        /// states of P (no transition is created when that set is empty). Only subsets reachable from the
-        /// initial subset are built.
+        /// <b>Algorithm:</b> Indexes all states (with <see cref="InitialState"/> at index 0) and non-epsilon events
+        /// into adjacency lists separating epsilon-transitions from observable transitions. Starting from the
+        /// epsilon-closure of <c>{InitialState}</c> (computed by iterative DFS with a visited array so epsilon-cycles
+        /// terminate), performs a breadth-first subset construction over canonical sorted state-index arrays. For each
+        /// reachable subset P and each observable event e enabled in at least one state of P, computes the
+        /// epsilon-closure of all e-successors of P and emits the corresponding deterministic transition. Only subsets
+        /// reachable from the initial subset are constructed.
         /// </para>
         /// <para>
-        /// A subset is marked if and only if it contains at least one marked state, so L(Det) = L(NFA) and
-        /// Lm(Det) = Lm(NFA), where epsilon is treated as the empty word. A singleton subset {q} is represented
-        /// by q itself; a larger subset is represented by the compound state obtained by merging its members
-        /// (in a stable order) with <see cref="AbstractState.MergeWith(AbstractState, bool)"/>.
+        /// <b>State naming and marking:</b> A subset is marked if and only if at least one constituent state is
+        /// marked. A singleton subset <c>{q}</c> is represented by <c>q</c> itself; larger subsets are merged in
+        /// sorted index order via <see cref="AbstractState.MergeWith(AbstractState, bool)"/> with
+        /// <c>allMarked = false</c>. If a merged state collides with an original state or another subset's state, it
+        /// is disambiguated with a new <see cref="State"/> named <c>"&lt;baseName&gt;#&lt;suffix&gt;"</c>.
         /// </para>
-        /// <para>The resulting automaton is named <c>P(Name)</c>.</para>
+        /// <para>
+        /// <b>Side effects and complexity:</b> Does not mutate this automaton; recomputed on every access (not
+        /// cached). Let |Q| be the number of NFA states, |Sigma| the number of observable events, |delta| the number
+        /// of NFA transitions, and R &lt;= 2^|Q| the number of reachable subsets. Worst-case time and space are
+        /// exponential in |Q| when R approaches 2^|Q| (specifically O(R * (|Q| * |Sigma| * (|Q| log |Q| + |delta_eps|)
+        /// + |delta|)) subset-construction work and O(R * (|Q| + |Sigma|)) space, plus the cost of constructing the
+        /// resulting <see cref="DeterministicFiniteAutomaton"/>).
+        /// </para>
+        /// <para>
+        /// References:
+        /// C. G. Cassandras and S. Lafortune, "Introduction to Discrete Event Systems", 2nd ed., Springer, 2008.
+        /// doi:10.1007/978-0-387-68612-7;
+        /// J. E. Hopcroft, R. Motwani and J. D. Ullman, "Introduction to Automata Theory, Languages, and Computation",
+        /// 2nd/3rd ed., Addison-Wesley/Pearson (2001/2006).
+        /// </para>
         /// </remarks>
         public DeterministicFiniteAutomaton Determinize
         {
@@ -286,15 +356,28 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Returns a <see cref="System.String" /> that represents this instance.
+        /// Returns the display name of this automaton.
         /// </summary>
-        /// <returns>A <see cref="System.String" /> that represents this instance.</returns>
+        /// <returns>The value of <see cref="Name"/>, which may be <c>null</c>.</returns>
         public override string ToString() => Name;
 
         /// <summary>
-        /// Converts to dotcode.
+        /// Gets a Graphviz DOT <c>digraph</c> representation of this automaton.
         /// </summary>
-        /// <value>To dot code.</value>
+        /// <value>
+        /// A newly built DOT string (<c>rankdir=TB</c>) declaring marked states in <see cref="States"/> as
+        /// <c>doublecircle</c>, unmarked states as <c>circle</c>, a point node <c>Initial</c> pointing to
+        /// <see cref="InitialState"/>, and directed edges grouping parallel transitions between the same origin and
+        /// destination into comma-separated labels.
+        /// </value>
+        /// <exception cref="ArgumentNullException">Thrown when <see cref="Transitions"/> is <c>null</c>.</exception>
+        /// <remarks>
+        /// Not cached; rebuilt on each access. Because state declarations are taken from <see cref="States"/>, an
+        /// isolated <see cref="InitialState"/> with no incident transitions is not declared under the
+        /// <c>doublecircle</c> or <c>circle</c> node statements (it still appears in the <c>Initial -&gt; ...</c>
+        /// edge). Runs in O(|Q| + |delta|) time and space (with quadratic label-concatenation cost in the number of
+        /// parallel transitions sharing an origin-destination pair).
+        /// </remarks>
         public string ToDotCode
         {
             get
@@ -327,16 +410,47 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Shows the automaton.
+        /// Obsolete alias for <see cref="ShowAutomaton(string)"/>. Renders this automaton in an HTML viewer using
+        /// Graphviz DOT and Viz.js.
         /// </summary>
-        /// <param name="name">The name.</param>
+        /// <param name="name">
+        /// Base file name and HTML page title. If empty (<c>""</c>), <see cref="Name"/> is used.
+        /// </param>
+        /// <exception cref="ArgumentNullException">Thrown when <see cref="Transitions"/> is <c>null</c>.</exception>
+        /// <exception cref="System.IO.IOException">
+        /// Thrown when creating or writing the generated HTML file fails.
+        /// </exception>
+        /// <exception cref="UnauthorizedAccessException">
+        /// Thrown when the process lacks permission to write the HTML file.
+        /// </exception>
+        /// <exception cref="System.ComponentModel.Win32Exception">
+        /// Thrown when launching the system viewer process fails.
+        /// </exception>
         [Obsolete("This method will soon be deprecated. Use ShowAutomaton instead.")]
         public void showAutomaton(string name = "") => ShowAutomaton(name);
 
         /// <summary>
-        /// Shows the automaton.
+        /// Generates <see cref="ToDotCode"/>, writes a self-contained HTML file that renders this automaton via Viz.js
+        /// (with SVG and PNG export buttons), and opens it in the system's default browser.
         /// </summary>
-        /// <param name="name">The name.</param>
+        /// <param name="name">
+        /// Base file name (without extension) and HTML page title. If empty (<c>""</c>), <see cref="Name"/> is used.
+        /// Invalid filename characters are replaced with <c>'_'</c> and <c>"||"</c> is replaced with <c>"-"</c>. Must
+        /// not resolve to <c>null</c>.
+        /// </param>
+        /// <exception cref="ArgumentNullException">Thrown when <see cref="Transitions"/> is <c>null</c>.</exception>
+        /// <exception cref="System.IO.IOException">
+        /// Thrown when creating or writing the <c>.html</c> file fails.
+        /// </exception>
+        /// <exception cref="UnauthorizedAccessException">
+        /// Thrown when the process lacks permission to write the output file.
+        /// </exception>
+        /// <exception cref="System.ComponentModel.Win32Exception">
+        /// Thrown when launching <c>xdg-open</c> (on Linux) or <c>cmd.exe</c> (on other platforms) fails.
+        /// </exception>
+        /// <remarks>
+        /// Blocks the calling thread for 1 second after launching the viewer process.
+        /// </remarks>
         public void ShowAutomaton(string name = "")
         {
             if (name == "") name = Name;
@@ -344,11 +458,21 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Initializes a new instance of the <see cref="NondeterministicFiniteAutomaton"/> class.
+        /// Initializes a new instance of the <see cref="NondeterministicFiniteAutomaton"/> class with the specified
+        /// transitions, initial state, and name.
         /// </summary>
-        /// <param name="transitions">The transitions.</param>
-        /// <param name="initial">The initial.</param>
-        /// <param name="name">The name.</param>
+        /// <param name="transitions">
+        /// The sequence of transitions of the automaton, which may include nondeterministic branches and
+        /// <see cref="Epsilon.EpsilonEvent"/> transitions. Stored directly by reference without copying or validation;
+        /// should be non-<c>null</c> with non-<c>null</c> elements for subsequent operations.
+        /// </param>
+        /// <param name="initial">
+        /// The initial state of the automaton. Should be non-<c>null</c> if <see cref="Determinize"/> is called.
+        /// </param>
+        /// <param name="name">The display name of the automaton. May be <c>null</c> or empty.</param>
+        /// <remarks>
+        /// Runs in O(1) time and space; does not enumerate or copy <paramref name="transitions"/>.
+        /// </remarks>
         public NondeterministicFiniteAutomaton(IEnumerable<Transition> transitions, AbstractState initial, string name)
         {
             Transitions = transitions;
