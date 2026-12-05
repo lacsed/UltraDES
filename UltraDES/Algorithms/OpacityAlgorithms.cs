@@ -5,19 +5,85 @@ using System.Text;
 
 namespace UltraDES.Opacity
 {
+    /// <summary>
+    /// Provides verification algorithms for opacity properties of partially observed discrete event systems:
+    /// language-based opacity, initial-state opacity, initial-and-final-state opacity, current-step (current-state)
+    /// opacity, and K-step opacity.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Opacity is an information-flow security property characterizing whether a passive intruder who knows the system
+    /// model and observes only events in <c>Sigma_o = Sigma \ Sigma_uo</c> can ever deduce with certainty that a
+    /// secret behavior or state occurred.
+    /// </para>
+    /// <para>
+    /// State-based opacity methods construct a deterministic estimator automaton via breadth-first search over the
+    /// observable alphabet and return it through an <c>out</c> parameter without mutating the input automaton.
+    /// Overloads without an explicit <c>initialStates</c> parameter evaluate opacity from the singleton set
+    /// <c>X0 = { automaton.InitialState }</c>; overloads accepting <c>initialStates</c> evaluate opacity with respect
+    /// to an explicit nonempty set <c>X0 &lt;= Q</c> (passing <see cref="DeterministicFiniteAutomaton.States"/> treats
+    /// every state as a possible initial state).
+    /// </para>
+    /// <para>
+    /// References:
+    /// A. Saboori and C. N. Hadjicostis, "Notions of security and opacity in discrete event systems",
+    /// 46th IEEE CDC, 5056-5061, 2007. doi:10.1109/CDC.2007.4434515;
+    /// A. Saboori and C. N. Hadjicostis, "Verification of K-Step Opacity and Analysis of Its Complexity",
+    /// IEEE Transactions on Automation Science and Engineering 8(3), 549-559, 2011. doi:10.1109/TASE.2011.2106775;
+    /// A. Saboori and C. N. Hadjicostis, "Verification of initial-state opacity in security applications of discrete event systems",
+    /// Information Sciences 246, 115-132, 2013. doi:10.1016/j.ins.2013.05.033;
+    /// F. Lin, "Opacity of discrete event systems and its applications",
+    /// Automatica 47(3), 496-503, 2011. doi:10.1016/j.automatica.2011.01.002;
+    /// Y.-C. Wu and S. Lafortune, "Comparative analysis of related notions of opacity in centralized and coordinated architectures",
+    /// Discrete Event Dynamic Systems 23(3), 307-339, 2013. doi:10.1007/s10626-012-0145-z
+    /// </para>
+    /// </remarks>
     public static class OpacityAlgorithms
     {
         #region Projection and Language-Based Opacity
 
         /// <summary>
-        /// Checks Language-Based Opacity: whether the projection of the secret language is contained
-        /// in the projection of the non-secret language, i.e., P(Ls) &lt;= P(Lns).
-        /// Because this method operates on regular expressions rather than an automaton, it has no initial state.
+        /// Verifies language-based opacity (LBO): determines whether the natural projection of
+        /// <paramref name="secretLanguage"/> is contained in the natural projection of
+        /// <paramref name="nonSecretLanguage"/>, i.e., <c>P(L_s) &lt;= P(L_ns)</c>.
         /// </summary>
-        /// <param name="secretLanguage">Regular expression defining the secret language.</param>
-        /// <param name="nonSecretLanguage">Regular expression defining the non-secret language.</param>
-        /// <param name="unobservableEvents">Set of unobservable events.</param>
-        /// <returns>True if P(Ls) is a subset of P(Lns); false otherwise.</returns>
+        /// <param name="secretLanguage">
+        /// Regular expression defining the secret language <c>L_s</c>. Must not be <c>null</c>.
+        /// </param>
+        /// <param name="nonSecretLanguage">
+        /// Regular expression defining the non-secret language <c>L_ns</c>. Must not be <c>null</c>.
+        /// </param>
+        /// <param name="unobservableEvents">
+        /// Set of unobservable events <c>Sigma_uo</c> erased by the natural projection <c>P</c>, or <c>null</c> to
+        /// treat all events as observable.
+        /// </param>
+        /// <returns>
+        /// <c>true</c> if <c>P(L_s) &lt;= P(L_ns)</c> (including when <c>L_s</c> is empty); otherwise, <c>false</c>.
+        /// </returns>
+        /// <remarks>
+        /// <para>
+        /// <b>Algorithm:</b> Computes the projected regular expressions via
+        /// <see cref="RegularExpression.Projection(HashSet{AbstractEvent})"/>, converts each to a minimized
+        /// deterministic finite automaton (<see cref="RegularExpression.ToDFA"/> followed by
+        /// <see cref="DeterministicFiniteAutomaton.Minimal"/>), and checks marked-language inclusion
+        /// <c>L_m(G_s) &lt;= L_m(G_ns)</c> via breadth-first search over reachable state pairs <c>(q_s, q_ns)</c>
+        /// (with <c>q_ns = null</c> representing a missing transition / dead state in <c>G_ns</c>). Returns
+        /// <c>false</c> as soon as a reachable pair has <c>q_s</c> marked while <c>q_ns</c> is <c>null</c> or
+        /// unmarked. Because this method operates on regular expressions rather than a system automaton, it does not
+        /// take an initial-state set. None of the arguments are mutated.
+        /// </para>
+        /// <para>
+        /// <b>Complexity:</b> Determinizing each projected regular expression via subset construction takes worst-case
+        /// exponential time and space <c>O(2^|E_s|)</c> and <c>O(2^|E_ns|)</c> in the expression tree sizes
+        /// <c>|E_s|</c> and <c>|E_ns|</c>, followed by DFA minimization. The subsequent product BFS inclusion test
+        /// takes <c>O(|Q_s| * (|Q_ns| + 1) * |Sigma_o|)</c> time and
+        /// <c>O(|Q_s| * (|Q_ns| + 1) + |delta_s| + |delta_ns|)</c> space, where <c>|Q_s|</c> and <c>|Q_ns|</c> are the
+        /// state counts of the minimized projected DFAs and <c>|Sigma_o|</c> is the observable alphabet size.
+        /// </para>
+        /// <para>
+        /// References: Lin (2011); Wu and Lafortune (2013).
+        /// </para>
+        /// </remarks>
         public static bool LanguageBasedOpacity(RegularExpression secretLanguage, RegularExpression nonSecretLanguage,
             HashSet<AbstractEvent> unobservableEvents )
         {
@@ -800,24 +866,48 @@ namespace UltraDES.Opacity
         #region Initial State Opacity (ISO)
 
         /// <summary>
-        /// Checks Initial State Opacity (ISO) starting from the automaton's initial state
-        /// (<c>X0 = { automaton.InitialState }</c>). Internally creates an estimator with pairs of states
-        /// and verifies that, in every reachable nonempty pair-estimate, there is at least one non-secret
-        /// possible initial state.
+        /// Verifies initial-state opacity (ISO) of <paramref name="automaton"/> starting from the singleton initial
+        /// state set <c>X0 = { automaton.InitialState }</c>, and outputs the constructed initial-state estimator.
         /// </summary>
+        /// <param name="automaton">
+        /// Deterministic finite automaton <c>G</c> to verify. Must not be <c>null</c> and must have a non-<c>null</c>
+        /// <see cref="DeterministicFiniteAutomaton.InitialState"/> and at least one state.
+        /// </param>
+        /// <param name="unobservableEvents">
+        /// Set of unobservable events <c>Sigma_uo</c>, or <c>null</c> to treat all events as observable. Events not
+        /// belonging to <paramref name="automaton"/> are ignored.
+        /// </param>
+        /// <param name="secretStates">
+        /// Set of secret states <c>S</c>, or <c>null</c> to treat the secret set as empty (vacuously opaque).
+        /// </param>
+        /// <param name="estimator">
+        /// When this method returns, receives a newly constructed <see cref="DeterministicFiniteAutomaton"/> named
+        /// <c>"ISOAutomaton"</c> representing the pair-mapping estimator over observable events.
+        /// </param>
+        /// <returns>
+        /// <c>true</c> if every reachable nonempty pair-estimate contains at least one pair whose initial component is
+        /// not in <paramref name="secretStates"/>; otherwise, <c>false</c>.
+        /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// Thrown when <paramref name="automaton"/> is <c>null</c>.
+        /// </exception>
+        /// <exception cref="ArgumentException">
+        /// Thrown when <paramref name="automaton"/> has no initial state or no states.
+        /// </exception>
         /// <remarks>
-        /// Following Saboori &amp; Hadjicostis (2013, "Verification of initial-state opacity in security applications of DES"),
-        /// initial-state opacity is defined over a set <c>X0</c> of possible initial states with secret set <c>S &lt;= X0</c>.
-        /// With the default singleton <c>X0 = { automaton.InitialState }</c>, if the initial state is secret the system is
-        /// never initial-state opaque (because the only possible initial state is secret). For a meaningful ISO check,
-        /// use the overload accepting an explicit <c>initialStates</c> set <c>X0</c> containing both secret and non-secret
-        /// initial states (or pass <c>automaton.States</c> to reproduce the previous behaviour where every state may be initial).
+        /// <para>
+        /// Delegates to
+        /// <see cref="InitialStateOpacity(DeterministicFiniteAutomaton, HashSet{AbstractEvent}, HashSet{AbstractState}, IEnumerable{AbstractState}, out DeterministicFiniteAutomaton)"/>
+        /// with <c>X0 = { automaton.InitialState }</c>. Because <c>X0</c> is a singleton, the system is immediately
+        /// non-opaque whenever <c>automaton.InitialState</c> is in <paramref name="secretStates"/> and vacuously
+        /// opaque otherwise. For a non-trivial ISO check, call the overload accepting an explicit <c>initialStates</c>
+        /// set <c>X0</c> containing both secret and non-secret states (or pass
+        /// <see cref="DeterministicFiniteAutomaton.States"/> to allow any state to be initial).
+        /// </para>
+        /// <para>
+        /// Reference: Saboori and Hadjicostis (2013).
+        /// </para>
         /// </remarks>
-        /// <param name="automaton">Deterministic finite automaton.</param>
-        /// <param name="unobservableEvents">Set of non-observable events.</param>
-        /// <param name="secretStates">Set of secret states.</param>
-        /// <param name="estimator">Returns the generated estimator (auxiliary DFA).</param>
-        /// <returns>True if the system is opaque with respect to the initial state; false otherwise.</returns>
         public static bool InitialStateOpacity(
             DeterministicFiniteAutomaton automaton,
             HashSet<AbstractEvent> unobservableEvents,
@@ -833,24 +923,65 @@ namespace UltraDES.Opacity
         }
 
         /// <summary>
-        /// Checks Initial State Opacity (ISO) with respect to an explicit set <paramref name="initialStates"/>
-        /// (<c>X0</c>) of possible initial states. Internally creates an estimator with pairs of states
-        /// <c>(x0, x)</c> starting from <c>{ (x0, x) : x0 in X0, x in UR(x0) }</c>, and verifies that no
-        /// reachable nonempty pair-estimate has all of its first components contained in <paramref name="secretStates"/>.
+        /// Verifies initial-state opacity (ISO) of <paramref name="automaton"/> with respect to an explicit nonempty
+        /// set <paramref name="initialStates"/> (<c>X0</c>) of possible initial states, and outputs the constructed
+        /// pair-mapping estimator.
         /// </summary>
+        /// <param name="automaton">
+        /// Deterministic finite automaton <c>G</c> to verify. Must not be <c>null</c>.
+        /// </param>
+        /// <param name="unobservableEvents">
+        /// Set of unobservable events <c>Sigma_uo</c>, or <c>null</c> to treat all events as observable. Events not
+        /// belonging to <paramref name="automaton"/> are ignored.
+        /// </param>
+        /// <param name="secretStates">
+        /// Set of secret states <c>S</c>, or <c>null</c> to treat the secret set as empty (vacuously opaque). Secret
+        /// states outside <paramref name="initialStates"/> do not affect the result.
+        /// </param>
+        /// <param name="initialStates">
+        /// Nonempty sequence of possible initial states <c>X0</c>. Must not be <c>null</c>, empty, or contain
+        /// <c>null</c>; every element must belong to <paramref name="automaton"/> (duplicates are ignored). Pass
+        /// <see cref="DeterministicFiniteAutomaton.States"/> to treat every state as a possible initial state.
+        /// </param>
+        /// <param name="estimator">
+        /// When this method returns, receives a newly constructed <see cref="DeterministicFiniteAutomaton"/> named
+        /// <c>"ISOAutomaton"</c> whose states represent reachable sets of <c>(initial, current)</c> state pairs.
+        /// </param>
+        /// <returns>
+        /// <c>true</c> if <paramref name="automaton"/> is initial-state opaque with respect to
+        /// <paramref name="initialStates"/> and <paramref name="secretStates"/> (no reachable nonempty pair-estimate
+        /// has all of its first components in <paramref name="secretStates"/>); otherwise, <c>false</c>.
+        /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// Thrown when <paramref name="automaton"/> or <paramref name="initialStates"/> is <c>null</c>.
+        /// </exception>
+        /// <exception cref="ArgumentException">
+        /// Thrown when <paramref name="initialStates"/> is empty, contains a <c>null</c> state, or contains a state
+        /// that does not belong to <paramref name="automaton"/>.
+        /// </exception>
         /// <remarks>
-        /// Following Saboori &amp; Hadjicostis (2013, "Verification of initial-state opacity in security applications of DES"),
-        /// initial-state opacity is defined over a set <c>X0</c> of possible initial states with secret set <c>S &lt;= X0</c>
-        /// (secret states outside <c>X0</c> do not affect the result). For a meaningful ISO check, provide an explicit
-        /// <c>X0</c> containing both secret and non-secret initial states; pass <c>automaton.States</c> to reproduce
-        /// the previous behaviour where every state may be initial.
+        /// <para>
+        /// <b>Algorithm:</b> Indexes all states and observable events of <paramref name="automaton"/> and precomputes
+        /// the unobservable reach <c>UR(x)</c> (reflexive-transitive closure under <paramref name="unobservableEvents"/>)
+        /// for every state via BFS. Next, constructs the initial-state pair-mapping estimator via BFS over observable
+        /// events starting from <c>M_0 = { (x_0, x) : x_0 in X0, x in UR(x_0) }</c> with transitions
+        /// <c>Next(M, sigma) = { (x_0, y) : (x_0, x) in M, y in UR(delta(x, sigma)) }</c> (omitted when empty). Each
+        /// distinct pair-estimate is assigned a unique <see cref="State"/> labeled by its sorted <c>(x_0, x)</c> pairs
+        /// (disambiguated with <c>#n</c> suffixes if formatted names collide). Finally, verifies that no reachable
+        /// nonempty estimate <c>M</c> satisfies <c>{ x_0 : (x_0, x) in M } &lt;= S</c>. None of the inputs are mutated.
+        /// </para>
+        /// <para>
+        /// <b>Complexity:</b> Precomputing <c>UR(x)</c> takes <c>O(|Q| * (|Q| + |delta_uo|))</c> time and
+        /// <c>O(|Q|^2)</c> space. Because each pair-estimate is a subset of <c>X0 x Q</c>, there are up to
+        /// <c>2^(|X0| * |Q|)</c> reachable estimator states in the worst case, giving
+        /// <c>O(2^(|X0| * |Q|) * |X0| * |Q|^2 * |Sigma_o|)</c> worst-case time and
+        /// <c>O(2^(|X0| * |Q|) * (|X0| * |Q| + |Sigma_o|))</c> space (plus final DFA indexing).
+        /// </para>
+        /// <para>
+        /// Reference: A. Saboori and C. N. Hadjicostis, "Verification of initial-state opacity in security applications
+        /// of discrete event systems", Information Sciences 246, 115-132, 2013. doi:10.1016/j.ins.2013.05.033
+        /// </para>
         /// </remarks>
-        /// <param name="automaton">Deterministic finite automaton.</param>
-        /// <param name="unobservableEvents">Set of non-observable events.</param>
-        /// <param name="secretStates">Set of secret states.</param>
-        /// <param name="initialStates">Nonempty set <c>X0</c> of possible initial states (all must belong to <paramref name="automaton"/>; duplicates are ignored). Pass <c>automaton.States</c> to treat every state as a possible initial state.</param>
-        /// <param name="estimator">Returns the generated estimator (auxiliary DFA).</param>
-        /// <returns>True if the system is opaque with respect to the initial state; false otherwise.</returns>
         public static bool InitialStateOpacity(
             DeterministicFiniteAutomaton automaton,
             HashSet<AbstractEvent> unobservableEvents,
@@ -902,24 +1033,53 @@ namespace UltraDES.Opacity
         #region Initial-Final State Opacity (IFSO)
 
         /// <summary>
-        /// Checks Initial-Final State Opacity (IFSO) starting from the automaton's initial state
-        /// (<c>X0 = { automaton.InitialState }</c>). Creates an estimator of pairs <c>(x0, x)</c> and verifies
-        /// that no reachable nonempty pair-estimate is entirely contained in <paramref name="secretPairs"/>.
+        /// Verifies initial-and-final-state opacity (IFSO) of <paramref name="automaton"/> starting from the singleton
+        /// initial state set <c>X0 = { automaton.InitialState }</c>, and outputs the constructed pair-mapping
+        /// estimator.
         /// </summary>
+        /// <param name="automaton">
+        /// Deterministic finite automaton <c>G</c> to verify. Must not be <c>null</c> and must have a non-<c>null</c>
+        /// <see cref="DeterministicFiniteAutomaton.InitialState"/> and at least one state.
+        /// </param>
+        /// <param name="unobservableEvents">
+        /// Set of unobservable events <c>Sigma_uo</c>, or <c>null</c> to treat all events as observable. Events not
+        /// belonging to <paramref name="automaton"/> are ignored.
+        /// </param>
+        /// <param name="secretPairs">
+        /// Set of secret <c>(initial, final)</c> state pairs, or <c>null</c> to treat the secret pair set as empty
+        /// (vacuously opaque). Every tuple's <c>initial</c> (and <c>final</c> when <c>initial</c> belongs to
+        /// <paramref name="automaton"/>) must be non-<c>null</c>; pairs referencing states outside
+        /// <paramref name="automaton"/> are ignored.
+        /// </param>
+        /// <param name="estimator">
+        /// When this method returns, receives a newly constructed <see cref="DeterministicFiniteAutomaton"/> named
+        /// <c>"IFSOAutomaton"</c> representing the pair-mapping estimator over observable events.
+        /// </param>
+        /// <returns>
+        /// <c>true</c> if no reachable nonempty pair-estimate is entirely contained in <paramref name="secretPairs"/>;
+        /// otherwise, <c>false</c>.
+        /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// Thrown when <paramref name="automaton"/> is <c>null</c>, or when <paramref name="secretPairs"/> contains a
+        /// tuple with a <c>null</c> <c>initial</c> state (or a <c>null</c> <c>final</c> state paired with a valid
+        /// <c>initial</c> state).
+        /// </exception>
+        /// <exception cref="ArgumentException">
+        /// Thrown when <paramref name="automaton"/> has no initial state or no states.
+        /// </exception>
         /// <remarks>
-        /// As in initial-state opacity (Saboori &amp; Hadjicostis, 2013, "Verification of initial-state opacity in security
-        /// applications of DES"), initial-final state opacity is defined over a set <c>X0</c> of possible initial states.
-        /// With the default singleton <c>X0 = { automaton.InitialState }</c>, the initial component is uniquely fixed to
-        /// <c>automaton.InitialState</c> (so a secret initial state removes initial-state ambiguity). For a meaningful
-        /// IFSO check, use the overload accepting an explicit <c>initialStates</c> set <c>X0</c> containing secret and
-        /// non-secret initial states (or pass <c>automaton.States</c> to reproduce the previous behaviour where every
-        /// state may be initial).
+        /// <para>
+        /// Delegates to
+        /// <see cref="InitialFinalStateOpacity(DeterministicFiniteAutomaton, HashSet{AbstractEvent}, HashSet{ValueTuple{AbstractState, AbstractState}}, IEnumerable{AbstractState}, out DeterministicFiniteAutomaton)"/>
+        /// with <c>X0 = { automaton.InitialState }</c>. Because the initial component is fixed to
+        /// <c>automaton.InitialState</c>, only ambiguity over the current (final) state can preserve opacity under
+        /// this overload. For initial-state ambiguity as well, call the overload accepting an explicit
+        /// <c>initialStates</c> set <c>X0</c> (or pass <see cref="DeterministicFiniteAutomaton.States"/>).
+        /// </para>
+        /// <para>
+        /// References: Wu and Lafortune (2013); Saboori and Hadjicostis (2013).
+        /// </para>
         /// </remarks>
-        /// <param name="automaton">Deterministic finite automaton.</param>
-        /// <param name="unobservableEvents">Set of non-observable events.</param>
-        /// <param name="secretPairs">Set of secret (initial, final) state pairs.</param>
-        /// <param name="estimator">Returns the generated estimator.</param>
-        /// <returns>True if the system is opaque with respect to initial and final states; false otherwise.</returns>
         public static bool InitialFinalStateOpacity(
             DeterministicFiniteAutomaton automaton,
             HashSet<AbstractEvent> unobservableEvents,
@@ -935,23 +1095,67 @@ namespace UltraDES.Opacity
         }
 
         /// <summary>
-        /// Checks Initial-Final State Opacity (IFSO) with respect to an explicit set <paramref name="initialStates"/>
-        /// (<c>X0</c>) of possible initial states. Creates an estimator of pairs <c>(x0, x)</c> starting from
-        /// <c>{ (x0, x) : x0 in X0, x in UR(x0) }</c>, and verifies that no reachable nonempty pair-estimate is
-        /// entirely contained in <paramref name="secretPairs"/>.
+        /// Verifies initial-and-final-state opacity (IFSO) of <paramref name="automaton"/> with respect to an explicit
+        /// nonempty set <paramref name="initialStates"/> (<c>X0</c>) of possible initial states, and outputs the
+        /// constructed pair-mapping estimator.
         /// </summary>
+        /// <param name="automaton">
+        /// Deterministic finite automaton <c>G</c> to verify. Must not be <c>null</c>.
+        /// </param>
+        /// <param name="unobservableEvents">
+        /// Set of unobservable events <c>Sigma_uo</c>, or <c>null</c> to treat all events as observable. Events not
+        /// belonging to <paramref name="automaton"/> are ignored.
+        /// </param>
+        /// <param name="secretPairs">
+        /// Set of secret <c>(initial, final)</c> state pairs <c>S_p &lt;= Q x Q</c>, or <c>null</c> to treat the secret
+        /// pair set as empty (vacuously opaque). Every tuple's <c>initial</c> (and <c>final</c> when <c>initial</c>
+        /// belongs to <paramref name="automaton"/>) must be non-<c>null</c>; pairs referencing states outside
+        /// <paramref name="automaton"/> are ignored.
+        /// </param>
+        /// <param name="initialStates">
+        /// Nonempty sequence of possible initial states <c>X0</c>. Must not be <c>null</c>, empty, or contain
+        /// <c>null</c>; every element must belong to <paramref name="automaton"/> (duplicates are ignored). Pass
+        /// <see cref="DeterministicFiniteAutomaton.States"/> to treat every state as a possible initial state.
+        /// </param>
+        /// <param name="estimator">
+        /// When this method returns, receives a newly constructed <see cref="DeterministicFiniteAutomaton"/> named
+        /// <c>"IFSOAutomaton"</c> whose states represent reachable sets of <c>(initial, current)</c> state pairs.
+        /// </param>
+        /// <returns>
+        /// <c>true</c> if <paramref name="automaton"/> is initial-and-final-state opaque (no reachable nonempty
+        /// pair-estimate is a subset of <paramref name="secretPairs"/>); otherwise, <c>false</c>.
+        /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// Thrown when <paramref name="automaton"/> or <paramref name="initialStates"/> is <c>null</c>, or when
+        /// <paramref name="secretPairs"/> contains a tuple with a <c>null</c> <c>initial</c> state (or a <c>null</c>
+        /// <c>final</c> state paired with a valid <c>initial</c> state).
+        /// </exception>
+        /// <exception cref="ArgumentException">
+        /// Thrown when <paramref name="initialStates"/> is empty, contains a <c>null</c> state, or contains a state
+        /// that does not belong to <paramref name="automaton"/>.
+        /// </exception>
         /// <remarks>
-        /// As in initial-state opacity (Saboori &amp; Hadjicostis, 2013, "Verification of initial-state opacity in security
-        /// applications of DES"), initial-final state opacity is defined over a set <c>X0</c> of possible initial states.
-        /// For a meaningful IFSO check, provide an explicit <c>X0</c> containing both secret and non-secret initial states;
-        /// pass <c>automaton.States</c> to reproduce the previous behaviour where every state may be initial.
+        /// <para>
+        /// <b>Algorithm:</b> Precomputes unobservable reach <c>UR(x)</c> for every state and builds the pair-mapping
+        /// estimator via BFS over observable events starting from
+        /// <c>M_0 = { (x_0, x) : x_0 in X0, x in UR(x_0) }</c>, using transitions
+        /// <c>Next(M, sigma) = { (x_0, y) : (x_0, x) in M, y in UR(delta(x, sigma)) }</c> (omitted when empty). Returns
+        /// <c>false</c> if any reachable nonempty pair-estimate <c>M</c> satisfies <c>M &lt;= secretPairs</c>, and
+        /// <c>true</c> otherwise. None of the inputs are mutated.
+        /// </para>
+        /// <para>
+        /// <b>Complexity:</b> Precomputing <c>UR(x)</c> takes <c>O(|Q| * (|Q| + |delta_uo|))</c> time and
+        /// <c>O(|Q|^2)</c> space. Because each pair-estimate is a subset of <c>X0 x Q</c>, there are up to
+        /// <c>2^(|X0| * |Q|)</c> reachable estimator states in the worst case, giving
+        /// <c>O(2^(|X0| * |Q|) * |X0| * |Q|^2 * |Sigma_o| + |secretPairs|)</c> worst-case time and
+        /// <c>O(2^(|X0| * |Q|) * (|X0| * |Q| + |Sigma_o|) + |secretPairs|)</c> space (plus final DFA indexing).
+        /// </para>
+        /// <para>
+        /// References: Y.-C. Wu and S. Lafortune, "Comparative analysis of related notions of opacity in centralized
+        /// and coordinated architectures", Discrete Event Dynamic Systems 23(3), 307-339, 2013.
+        /// doi:10.1007/s10626-012-0145-z; Saboori and Hadjicostis (2013).
+        /// </para>
         /// </remarks>
-        /// <param name="automaton">Deterministic finite automaton.</param>
-        /// <param name="unobservableEvents">Set of non-observable events.</param>
-        /// <param name="secretPairs">Set of secret (initial, final) state pairs.</param>
-        /// <param name="initialStates">Nonempty set <c>X0</c> of possible initial states (all must belong to <paramref name="automaton"/>; duplicates are ignored). Pass <c>automaton.States</c> to treat every state as a possible initial state.</param>
-        /// <param name="estimator">Returns the generated estimator.</param>
-        /// <returns>True if the system is opaque with respect to initial and final states; false otherwise.</returns>
         public static bool InitialFinalStateOpacity(
             DeterministicFiniteAutomaton automaton,
             HashSet<AbstractEvent> unobservableEvents,
@@ -1009,20 +1213,46 @@ namespace UltraDES.Opacity
         #region Current Step Opacity
 
         /// <summary>
-        /// Checks Current Step Opacity (CSO) starting from the automaton's initial state
-        /// (<c>X0 = { automaton.InitialState }</c>), by building an estimator starting from <c>UR(X0)</c>
-        /// and checking that no reachable nonempty estimate is contained in <paramref name="secretStates"/>.
+        /// Verifies current-step (current-state) opacity (CSO) of <paramref name="automaton"/> starting from the
+        /// singleton initial state set <c>X0 = { automaton.InitialState }</c>, and outputs the constructed
+        /// current-state estimator.
         /// </summary>
+        /// <param name="automaton">
+        /// Deterministic finite automaton <c>G</c> to verify. Must not be <c>null</c> and must have a non-<c>null</c>
+        /// <see cref="DeterministicFiniteAutomaton.InitialState"/> and at least one state.
+        /// </param>
+        /// <param name="unobservableEvents">
+        /// Set of unobservable events <c>Sigma_uo</c>, or <c>null</c> to treat all events as observable. Events not
+        /// belonging to <paramref name="automaton"/> are ignored.
+        /// </param>
+        /// <param name="secretStates">
+        /// Set of secret states <c>S</c>, or <c>null</c> to treat the secret set as empty (vacuously opaque).
+        /// </param>
+        /// <param name="estimator">
+        /// When this method returns, receives a newly constructed <see cref="DeterministicFiniteAutomaton"/> named
+        /// <c>"CurrentStepAutomaton"</c> representing the observer (current-state estimator) over observable events.
+        /// </param>
+        /// <returns>
+        /// <c>true</c> if every reachable nonempty current-state estimate contains at least one state not in
+        /// <paramref name="secretStates"/>; otherwise, <c>false</c>.
+        /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// Thrown when <paramref name="automaton"/> is <c>null</c>.
+        /// </exception>
+        /// <exception cref="ArgumentException">
+        /// Thrown when <paramref name="automaton"/> has no initial state or no states.
+        /// </exception>
         /// <remarks>
-        /// To check opacity over an explicit set <c>X0</c> of possible initial states (or to reproduce the previous
-        /// behaviour where every state may be initial by passing <c>automaton.States</c>), use the overload accepting
-        /// <c>initialStates</c>.
+        /// <para>
+        /// Delegates to
+        /// <see cref="CurrentStepOpacity(DeterministicFiniteAutomaton, HashSet{AbstractEvent}, HashSet{AbstractState}, IEnumerable{AbstractState}, out DeterministicFiniteAutomaton)"/>
+        /// with <c>X0 = { automaton.InitialState }</c>. To verify current-state opacity over a larger set of possible
+        /// initial states (or all states via <see cref="DeterministicFiniteAutomaton.States"/>), use that overload.
+        /// </para>
+        /// <para>
+        /// References: Saboori and Hadjicostis (2007); Wu and Lafortune (2013).
+        /// </para>
         /// </remarks>
-        /// <param name="automaton">Deterministic finite automaton.</param>
-        /// <param name="unobservableEvents">Set of non-observable events.</param>
-        /// <param name="secretStates">Set of secret states.</param>
-        /// <param name="estimator">Returns the generated estimator.</param>
-        /// <returns>True if the system is opaque in the current step; false otherwise.</returns>
         public static bool CurrentStepOpacity(
             DeterministicFiniteAutomaton automaton,
             HashSet<AbstractEvent> unobservableEvents,
@@ -1038,20 +1268,60 @@ namespace UltraDES.Opacity
         }
 
         /// <summary>
-        /// Checks Current Step Opacity (CSO) with respect to an explicit set <paramref name="initialStates"/>
-        /// (<c>X0</c>) of possible initial states, by building an estimator starting from <c>UR(X0)</c> and
-        /// checking that no reachable nonempty estimate is contained in <paramref name="secretStates"/>.
+        /// Verifies current-step (current-state) opacity (CSO) of <paramref name="automaton"/> with respect to an
+        /// explicit nonempty set <paramref name="initialStates"/> (<c>X0</c>) of possible initial states, and outputs
+        /// the constructed current-state estimator.
         /// </summary>
+        /// <param name="automaton">
+        /// Deterministic finite automaton <c>G</c> to verify. Must not be <c>null</c>.
+        /// </param>
+        /// <param name="unobservableEvents">
+        /// Set of unobservable events <c>Sigma_uo</c>, or <c>null</c> to treat all events as observable. Events not
+        /// belonging to <paramref name="automaton"/> are ignored.
+        /// </param>
+        /// <param name="secretStates">
+        /// Set of secret states <c>S</c>, or <c>null</c> to treat the secret set as empty (vacuously opaque).
+        /// </param>
+        /// <param name="initialStates">
+        /// Nonempty sequence of possible initial states <c>X0</c>. Must not be <c>null</c>, empty, or contain
+        /// <c>null</c>; every element must belong to <paramref name="automaton"/> (duplicates are ignored). Pass
+        /// <see cref="DeterministicFiniteAutomaton.States"/> to treat every state as a possible initial state.
+        /// </param>
+        /// <param name="estimator">
+        /// When this method returns, receives a newly constructed <see cref="DeterministicFiniteAutomaton"/> named
+        /// <c>"CurrentStepAutomaton"</c> representing the observer (subset construction with unobservable reach) over
+        /// observable events.
+        /// </param>
+        /// <returns>
+        /// <c>true</c> if <paramref name="automaton"/> is current-state opaque (no reachable nonempty state estimate is
+        /// contained in <paramref name="secretStates"/>); otherwise, <c>false</c>.
+        /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// Thrown when <paramref name="automaton"/> or <paramref name="initialStates"/> is <c>null</c>.
+        /// </exception>
+        /// <exception cref="ArgumentException">
+        /// Thrown when <paramref name="initialStates"/> is empty, contains a <c>null</c> state, or contains a state
+        /// that does not belong to <paramref name="automaton"/>.
+        /// </exception>
         /// <remarks>
-        /// Pass <c>automaton.States</c> as <paramref name="initialStates"/> to reproduce the previous behaviour
-        /// where every state may be initial.
+        /// <para>
+        /// <b>Algorithm:</b> Precomputes unobservable reach <c>UR(x)</c> for every state of <paramref name="automaton"/>
+        /// and performs subset construction via BFS over observable events starting from <c>E_0 = UR(X0)</c>, with
+        /// transitions <c>Next(E, sigma) = UR({ delta(x, sigma) : x in E })</c> (omitted when empty). Returns
+        /// <c>false</c> if any reachable nonempty estimate <c>E</c> satisfies <c>E &lt;= secretStates</c>, and
+        /// <c>true</c> otherwise. None of the inputs are mutated.
+        /// </para>
+        /// <para>
+        /// <b>Complexity:</b> Precomputing <c>UR(x)</c> takes <c>O(|Q| * (|Q| + |delta_uo|))</c> time and
+        /// <c>O(|Q|^2)</c> space. Subset construction explores up to <c>2^|Q| - 1</c> reachable estimates in the worst
+        /// case, taking <c>O(2^|Q| * |Q|^2 * |Sigma_o|)</c> worst-case time and <c>O(2^|Q| * (|Q| + |Sigma_o|))</c>
+        /// space (plus final DFA indexing).
+        /// </para>
+        /// <para>
+        /// References: A. Saboori and C. N. Hadjicostis, "Notions of security and opacity in discrete event systems",
+        /// 46th IEEE CDC, 5056-5061, 2007. doi:10.1109/CDC.2007.4434515; Wu and Lafortune (2013).
+        /// </para>
         /// </remarks>
-        /// <param name="automaton">Deterministic finite automaton.</param>
-        /// <param name="unobservableEvents">Set of non-observable events.</param>
-        /// <param name="secretStates">Set of secret states.</param>
-        /// <param name="initialStates">Nonempty set <c>X0</c> of possible initial states (all must belong to <paramref name="automaton"/>; duplicates are ignored). Pass <c>automaton.States</c> to treat every state as a possible initial state.</param>
-        /// <param name="estimator">Returns the generated estimator.</param>
-        /// <returns>True if the system is opaque in the current step; false otherwise.</returns>
         public static bool CurrentStepOpacity(
             DeterministicFiniteAutomaton automaton,
             HashSet<AbstractEvent> unobservableEvents,
@@ -1103,23 +1373,54 @@ namespace UltraDES.Opacity
         #region K-Steps Opacity
 
         /// <summary>
-        /// Checks opacity considering K steps starting from the automaton's initial state
-        /// (<c>X0 = { automaton.InitialState }</c>). Builds an estimator tracking windows of states of length
-        /// <c>k+1</c> starting from <c>{ (x, ..., x) : x in UR(X0) }</c>, and checks that no delayed estimate
-        /// within the K-step window is entirely contained in <paramref name="secretStates"/>.
+        /// Verifies K-step opacity of <paramref name="automaton"/> starting from the singleton initial state set
+        /// <c>X0 = { automaton.InitialState }</c>, and outputs the constructed K-step estimator.
         /// </summary>
+        /// <param name="automaton">
+        /// Deterministic finite automaton <c>G</c> to verify. Must not be <c>null</c> and must have a non-<c>null</c>
+        /// <see cref="DeterministicFiniteAutomaton.InitialState"/> and at least one state.
+        /// </param>
+        /// <param name="unobservableEvents">
+        /// Set of unobservable events <c>Sigma_uo</c>, or <c>null</c> to treat all events as observable. Events not
+        /// belonging to <paramref name="automaton"/> are ignored.
+        /// </param>
+        /// <param name="secretStates">
+        /// Set of secret states <c>S</c>, or <c>null</c> to treat the secret set as empty (vacuously opaque).
+        /// </param>
+        /// <param name="k">
+        /// Non-negative delay horizon <c>K &gt;= 0</c> (in number of observable events). When <c>0</c>, this reduces to
+        /// current-step opacity.
+        /// </param>
+        /// <param name="estimator">
+        /// When this method returns, receives a newly constructed <see cref="DeterministicFiniteAutomaton"/> named
+        /// <c>"KStepsAutomaton"</c> when <paramref name="k"/> &gt; 0, or <c>"CurrentStepAutomaton"</c> when
+        /// <paramref name="k"/> is 0.
+        /// </param>
+        /// <returns>
+        /// <c>true</c> if <paramref name="automaton"/> is <paramref name="k"/>-step opaque from
+        /// <c>{ automaton.InitialState }</c>; otherwise, <c>false</c>.
+        /// </returns>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// Thrown when <paramref name="k"/> is negative.
+        /// </exception>
+        /// <exception cref="ArgumentNullException">
+        /// Thrown when <paramref name="automaton"/> is <c>null</c>.
+        /// </exception>
+        /// <exception cref="ArgumentException">
+        /// Thrown when <paramref name="automaton"/> has no initial state or no states.
+        /// </exception>
         /// <remarks>
-        /// When <paramref name="k"/> is 0, this method delegates to <see cref="CurrentStepOpacity(DeterministicFiniteAutomaton, HashSet{AbstractEvent}, HashSet{AbstractState}, IEnumerable{AbstractState}, out DeterministicFiniteAutomaton)"/>.
-        /// To check opacity over an explicit set <c>X0</c> of possible initial states (or to reproduce the previous
-        /// behaviour where every state may be initial by passing <c>automaton.States</c>), use the overload accepting
-        /// <c>initialStates</c>.
+        /// <para>
+        /// Delegates to
+        /// <see cref="KStepsOpacity(DeterministicFiniteAutomaton, HashSet{AbstractEvent}, HashSet{AbstractState}, int, IEnumerable{AbstractState}, out DeterministicFiniteAutomaton)"/>
+        /// with <c>X0 = { automaton.InitialState }</c>. When <paramref name="k"/> is <c>0</c>, that overload delegates
+        /// directly to
+        /// <see cref="CurrentStepOpacity(DeterministicFiniteAutomaton, HashSet{AbstractEvent}, HashSet{AbstractState}, IEnumerable{AbstractState}, out DeterministicFiniteAutomaton)"/>.
+        /// </para>
+        /// <para>
+        /// Reference: Saboori and Hadjicostis (2011).
+        /// </para>
         /// </remarks>
-        /// <param name="automaton">Deterministic finite automaton.</param>
-        /// <param name="unobservableEvents">Set of non-observable events.</param>
-        /// <param name="secretStates">Set of secret states.</param>
-        /// <param name="k">Number of steps to consider (K &gt;= 0).</param>
-        /// <param name="estimator">Returns the generated estimator.</param>
-        /// <returns>True if the system is K-opaque; false otherwise.</returns>
         public static bool KStepsOpacity(
             DeterministicFiniteAutomaton automaton,
             HashSet<AbstractEvent> unobservableEvents,
@@ -1140,23 +1441,80 @@ namespace UltraDES.Opacity
         }
 
         /// <summary>
-        /// Checks opacity considering K steps with respect to an explicit set <paramref name="initialStates"/>
-        /// (<c>X0</c>) of possible initial states. Builds an estimator tracking windows of states of length
-        /// <c>k+1</c> starting from <c>{ (x, ..., x) : x in UR(X0) }</c>, and checks that no delayed estimate
-        /// within the K-step window is entirely contained in <paramref name="secretStates"/>.
+        /// Verifies K-step opacity of <paramref name="automaton"/> with respect to an explicit nonempty set
+        /// <paramref name="initialStates"/> (<c>X0</c>) of possible initial states, and outputs the constructed
+        /// K-step sliding-window estimator.
         /// </summary>
+        /// <param name="automaton">
+        /// Deterministic finite automaton <c>G</c> to verify. Must not be <c>null</c>.
+        /// </param>
+        /// <param name="unobservableEvents">
+        /// Set of unobservable events <c>Sigma_uo</c>, or <c>null</c> to treat all events as observable. Events not
+        /// belonging to <paramref name="automaton"/> are ignored.
+        /// </param>
+        /// <param name="secretStates">
+        /// Set of secret states <c>S</c>, or <c>null</c> to treat the secret set as empty (vacuously opaque).
+        /// </param>
+        /// <param name="k">
+        /// Non-negative delay horizon <c>K &gt;= 0</c> (in number of observable events). When <c>0</c>, delegates to
+        /// <see cref="CurrentStepOpacity(DeterministicFiniteAutomaton, HashSet{AbstractEvent}, HashSet{AbstractState}, IEnumerable{AbstractState}, out DeterministicFiniteAutomaton)"/>.
+        /// </param>
+        /// <param name="initialStates">
+        /// Nonempty sequence of possible initial states <c>X0</c>. Must not be <c>null</c>, empty, or contain
+        /// <c>null</c>; every element must belong to <paramref name="automaton"/> (duplicates are ignored). Pass
+        /// <see cref="DeterministicFiniteAutomaton.States"/> to treat every state as a possible initial state.
+        /// </param>
+        /// <param name="estimator">
+        /// When this method returns, receives a newly constructed <see cref="DeterministicFiniteAutomaton"/> named
+        /// <c>"KStepsAutomaton"</c> when <paramref name="k"/> &gt; 0 (with states representing sets of
+        /// <c>(k + 1)</c>-state trajectory windows), or <c>"CurrentStepAutomaton"</c> when <paramref name="k"/> is 0.
+        /// </param>
+        /// <returns>
+        /// <c>true</c> if <paramref name="automaton"/> is <paramref name="k"/>-step opaque (for every reachable
+        /// nonempty window-estimate <c>E</c> and every delay position <c>j in {0, ..., k}</c>, at least one window in
+        /// <c>E</c> has a non-secret state at index <c>j</c>); otherwise, <c>false</c>.
+        /// </returns>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// Thrown when <paramref name="k"/> is negative.
+        /// </exception>
+        /// <exception cref="ArgumentNullException">
+        /// Thrown when <paramref name="automaton"/> or <paramref name="initialStates"/> is <c>null</c>.
+        /// </exception>
+        /// <exception cref="ArgumentException">
+        /// Thrown when <paramref name="initialStates"/> is empty, contains a <c>null</c> state, or contains a state
+        /// that does not belong to <paramref name="automaton"/>.
+        /// </exception>
         /// <remarks>
-        /// When <paramref name="k"/> is 0, this method delegates to <see cref="CurrentStepOpacity(DeterministicFiniteAutomaton, HashSet{AbstractEvent}, HashSet{AbstractState}, IEnumerable{AbstractState}, out DeterministicFiniteAutomaton)"/>
-        /// with the same <paramref name="initialStates"/>. Pass <c>automaton.States</c> as <paramref name="initialStates"/>
-        /// to reproduce the previous behaviour where every state may be initial.
+        /// <para>
+        /// <b>Algorithm:</b> When <paramref name="k"/> is <c>0</c>, delegates to
+        /// <see cref="CurrentStepOpacity(DeterministicFiniteAutomaton, HashSet{AbstractEvent}, HashSet{AbstractState}, IEnumerable{AbstractState}, out DeterministicFiniteAutomaton)"/>.
+        /// For <paramref name="k"/> &gt; 0, precomputes unobservable reach <c>UR(x)</c> for every state and builds a
+        /// sliding-window estimator via BFS over observable events whose states are sets of <c>(k + 1)</c>-tuples
+        /// <c>(w_0, ..., w_k)</c>:
+        /// </para>
+        /// <list type="bullet">
+        ///   <item><description>Initial estimate: <c>E_0 = { (x, ..., x) : x in UR(X0) }</c>.</description></item>
+        ///   <item><description>Transition on <c>sigma in Sigma_o</c>: <c>Next(E, sigma) = { (w_1, ..., w_k, y) : (w_0, ..., w_k) in E, b in UR(w_k), y in UR(delta(b, sigma)) }</c> (omitted when empty), allowing unobservable moves from <c>w_k</c> before <c>sigma</c> while keeping <c>w_k</c> as the state recorded for that observation interval.</description></item>
+        /// </list>
+        /// <para>
+        /// Returns <c>false</c> if any reachable nonempty estimate <c>E</c> and delay index <c>j in 0..k</c> satisfy
+        /// <c>{ w[j] : w in E } &lt;= secretStates</c>, and <c>true</c> otherwise. None of the inputs are mutated.
+        /// </para>
+        /// <para>
+        /// <b>Complexity:</b> For <paramref name="k"/> == 0, complexity matches
+        /// <see cref="CurrentStepOpacity(DeterministicFiniteAutomaton, HashSet{AbstractEvent}, HashSet{AbstractState}, IEnumerable{AbstractState}, out DeterministicFiniteAutomaton)"/>.
+        /// For <paramref name="k"/> &gt; 0, unlike the <c>O(|Q| * (|Sigma_o| + 1)^k * 2^|Q|)</c> delayed-state
+        /// constructions of Saboori and Hadjicostis (2011), this implementation tracks explicit sets of
+        /// <c>(k + 1)</c>-state windows from <c>Q^(k + 1)</c>, yielding a theoretical worst-case bound of up to
+        /// <c>2^(|Q|^(k + 1))</c> estimator states (and <c>O(|E| * |Q|^2 * |Sigma_o|)</c> work per expanded estimate
+        /// <c>E</c>), though in practice only reachable synchronized windows are explored.
+        /// </para>
+        /// <para>
+        /// Reference: A. Saboori and C. N. Hadjicostis, "Verification of K-Step Opacity and Analysis of Its
+        /// Complexity", IEEE Transactions on Automation Science and Engineering 8(3), 549-559, 2011.
+        /// doi:10.1109/TASE.2011.2106775
+        /// </para>
         /// </remarks>
-        /// <param name="automaton">Deterministic finite automaton.</param>
-        /// <param name="unobservableEvents">Set of non-observable events.</param>
-        /// <param name="secretStates">Set of secret states.</param>
-        /// <param name="k">Number of steps to consider (K &gt;= 0).</param>
-        /// <param name="initialStates">Nonempty set <c>X0</c> of possible initial states (all must belong to <paramref name="automaton"/>; duplicates are ignored). Pass <c>automaton.States</c> to treat every state as a possible initial state.</param>
-        /// <param name="estimator">Returns the generated estimator.</param>
-        /// <returns>True if the system is K-opaque; false otherwise.</returns>
         public static bool KStepsOpacity(
             DeterministicFiniteAutomaton automaton,
             HashSet<AbstractEvent> unobservableEvents,

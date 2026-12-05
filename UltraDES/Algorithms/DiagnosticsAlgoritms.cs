@@ -6,6 +6,35 @@ using System.Text;
 
 namespace UltraDES.Diagnosability
 {
+    /// <summary>
+    /// Provides algorithms for observer (diagnoser) construction and fault diagnosability verification of partially
+    /// observed discrete event systems.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Fault diagnosability requires that any occurrence of an unobservable fault event can be detected within a
+    /// uniformly bounded number of subsequent events based solely on the sequence of observable events. The standard
+    /// workflow composes a plant <c>G</c> in parallel with a fault-labeler automaton (normal state <c>N</c>, faulty
+    /// state <c>Y</c>) to form <c>K = Labeler || G</c>, constructs an observer via
+    /// <see cref="CreateObserver(DeterministicFiniteAutomaton, HashSet{AbstractEvent})"/>, and verifies diagnosability
+    /// via <see cref="IsDiagnosable(DeterministicFiniteAutomaton)"/>.
+    /// </para>
+    /// <para>
+    /// Observers created by <see cref="CreateObserver(DeterministicFiniteAutomaton, HashSet{AbstractEvent})"/> are
+    /// weakly associated with their originating plant and unobservable event set in an internal
+    /// <see cref="ConditionalWeakTable{TKey, TValue}"/> so that <see cref="IsDiagnosable(DeterministicFiniteAutomaton)"/>
+    /// can execute the exact polynomial-time twin-plant verifier without retaining observers in memory.
+    /// </para>
+    /// <para>
+    /// References:
+    /// M. Sampath, R. Sengupta, S. Lafortune, K. Sinnamohideen and D. Teneketzis, "Diagnosability of discrete-event systems",
+    /// IEEE Transactions on Automatic Control 40(9), 1555-1575, 1995. doi:10.1109/9.412626;
+    /// S. Jiang, Z. Huang, V. Chandra and R. Kumar, "A polynomial algorithm for testing diagnosability of discrete-event systems",
+    /// IEEE Transactions on Automatic Control 46(8), 1318-1321, 2001. doi:10.1109/9.940942;
+    /// T.-S. Yoo and S. Lafortune, "Polynomial-time verification of diagnosability of partially observed discrete-event systems",
+    /// IEEE Transactions on Automatic Control 47(9), 1491-1495, 2002. doi:10.1109/TAC.2002.802763
+    /// </para>
+    /// </remarks>
     public static class DiagnosticsAlgoritms
     {
         private sealed class ObserverRegistration
@@ -24,11 +53,54 @@ namespace UltraDES.Diagnosability
 
         private static readonly ConditionalWeakTable<DeterministicFiniteAutomaton, ObserverRegistration> _observerRegistry = new();
         /// <summary>
-        /// Creates an observer automaton from a given DFA (automaton), considering observable and unobservable events.
+        /// Constructs the observer (diagnoser) automaton of <paramref name="automaton"/> with respect to
+        /// <paramref name="nonObservableEvents"/> via subset construction with unobservable reach, and registers the
+        /// source plant for exact diagnosability verification in <see cref="IsDiagnosable(DeterministicFiniteAutomaton)"/>.
         /// </summary>
-        /// <param name="automaton">Original deterministic finite automaton.</param>
-        /// <param name="nonObservableEvents">Set of unobservable events.</param>
-        /// <returns>The resulting observer automaton.</returns>
+        /// <param name="automaton">
+        /// The deterministic finite automaton <c>G</c> (or fault-labeled plant <c>K = Labeler || G</c>) from which to
+        /// build the observer. Must not be <c>null</c> and must have a non-<c>null</c>
+        /// <see cref="DeterministicFiniteAutomaton.InitialState"/>.
+        /// </param>
+        /// <param name="nonObservableEvents">
+        /// The set of unobservable events <c>Sigma_uo</c>, or <c>null</c> to treat all events as observable. A
+        /// defensive copy is stored internally.
+        /// </param>
+        /// <returns>
+        /// A newly constructed <see cref="DeterministicFiniteAutomaton"/> named <c>"Observer"</c> over the observable
+        /// events <c>Sigma \ Sigma_uo</c>. Each observer state is a <see cref="CompoundState"/> of its constituent
+        /// states ordered lexicographically by <see cref="AbstractState.ToString"/>, marked if and only if at least one
+        /// constituent state is marked.
+        /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// Thrown when <c>automaton.InitialState</c> is <c>null</c> (an empty automaton).
+        /// </exception>
+        /// <remarks>
+        /// <para>
+        /// <b>Algorithm:</b> Performs breadth-first subset construction over observable events: the initial observer
+        /// state is the unobservable reach <c>UR(q_0)</c> (computed by depth-first search along transitions in
+        /// <paramref name="nonObservableEvents"/>), and from any estimate <c>X</c> the transition on observable event
+        /// <c>e</c> leads to <c>UR({ delta(x, e) : x in X })</c> whenever that target set is nonempty.
+        /// </para>
+        /// <para>
+        /// <b>Side effects and thread safety:</b> Neither <paramref name="automaton"/> nor
+        /// <paramref name="nonObservableEvents"/> is mutated. The returned observer is weakly registered in a
+        /// thread-safe <see cref="ConditionalWeakTable{TKey, TValue}"/> mapping it to <paramref name="automaton"/> and
+        /// the copied unobservable event set so <see cref="IsDiagnosable(DeterministicFiniteAutomaton)"/> can run the
+        /// exact twin-plant verifier without preventing garbage collection of the observer.
+        /// </para>
+        /// <para>
+        /// <b>Complexity:</b> Let <c>|Q|</c> and <c>|delta|</c> be the state and transition counts of
+        /// <paramref name="automaton"/>, <c>|Sigma_o|</c> be the number of observable events, and
+        /// <c>|Q_obs| &lt;= 2^|Q| - 1</c> be the number of reachable observer states. Worst-case time complexity is
+        /// exponential, <c>O(|Q_obs| * |Sigma_o| * (|delta| + |Q| log |Q|))</c> (plus final DFA indexing), and space
+        /// complexity is <c>O(|Q_obs| * (|Q| + |Sigma_o|) + |delta|)</c>.
+        /// </para>
+        /// <para>
+        /// References: C. G. Cassandras and S. Lafortune, "Introduction to Discrete Event Systems", 2nd ed., Springer,
+        /// 2008. doi:10.1007/978-0-387-68612-7; Sampath et al. (1995).
+        /// </para>
+        /// </remarks>
         public static DeterministicFiniteAutomaton CreateObserver(
             DeterministicFiniteAutomaton automaton,
             HashSet<AbstractEvent> nonObservableEvents)
@@ -120,36 +192,63 @@ namespace UltraDES.Diagnosability
         }
 
         /// <summary>
-        /// Determines whether the system represented by <paramref name="observador"/> is diagnosable.
+        /// Determines whether the discrete event system represented by <paramref name="observador"/> is fault
+        /// diagnosable.
         /// </summary>
+        /// <param name="observador">
+        /// The observer/diagnoser automaton to test, or <c>null</c>. Passing an instance returned by
+        /// <see cref="CreateObserver(DeterministicFiniteAutomaton, HashSet{AbstractEvent})"/> enables exact
+        /// twin-plant verification; passing an externally constructed observer triggers the conservative fallback test.
+        /// </param>
+        /// <returns>
+        /// <c>true</c> if the system is diagnosable (or if <paramref name="observador"/> is <c>null</c>, empty, or
+        /// contains no faulty states); otherwise, <c>false</c>.
+        /// </returns>
         /// <remarks>
         /// <para>
-        /// <b>Fault-labeling convention:</b> The plant <c>G</c> is composed in parallel with a labeler automaton
-        /// having normal state <c>N</c> and faulty state <c>Y</c> (transitions <c>N -f-&gt; Y</c>, <c>Y -f-&gt; Y</c>
-        /// for fault events <c>f</c>), producing <c>K = Labeler || G</c>. A state of <c>K</c> is considered faulty
-        /// if and only if it is a <see cref="CompoundState"/> having a component (recursively) named exactly
-        /// <c>"Y"</c>, or (if non-compound) splitting its name on <c>'|'</c> yields a trimmed token equal to <c>"Y"</c>.
+        /// <b>Fault-labeling convention:</b> The plant <c>G</c> is composed in parallel with a fault-labeler automaton
+        /// having normal state <c>N</c> and faulty state <c>Y</c> (transitions <c>N -f-&gt; Y</c> and
+        /// <c>Y -f-&gt; Y</c> for fault events <c>f</c>), producing <c>K = Labeler || G</c>. A state of <c>K</c> is
+        /// treated as faulty if and only if it is a <see cref="CompoundState"/> having a component (checked
+        /// recursively) labeled <c>"Y"</c>, or (for non-compound states) splitting its <see cref="AbstractState.ToString"/>
+        /// representation on <c>'|'</c> yields a trimmed token equal to <c>"Y"</c> (ordinal comparison).
         /// </para>
         /// <para>
         /// <b>Exact verification (registered observers):</b> When <paramref name="observador"/> was returned by
-        /// <see cref="CreateObserver(DeterministicFiniteAutomaton, HashSet{AbstractEvent})"/>, this method uses the
-        /// polynomial-time twin-plant verifier (Jiang et al. 2001 / Yoo &amp; Lafortune 2002) on the registered plant
-        /// <c>K</c>. The system is not diagnosable if and only if the reachable verifier contains a cycle of
-        /// <c>(faulty, non-faulty)</c> state pairs with at least one transition advancing the faulty component,
-        /// detected in linear time via strongly connected components (iterative Tarjan).
+        /// <see cref="CreateObserver(DeterministicFiniteAutomaton, HashSet{AbstractEvent})"/>, this method retrieves
+        /// the registered plant <c>K</c> and unobservable event set and builds the reachable twin-plant verifier over
+        /// pairs <c>(x_1, x_2)</c> via BFS from <c>(q_0, q_0)</c>, with synchronized observable transitions and
+        /// asynchronous unobservable transitions in either component. It extracts the induced subgraph of
+        /// <c>(faulty, non-faulty)</c> pairs and uses iterative Tarjan's strongly connected components algorithm to
+        /// check whether any SCC contains an internal edge (including a self-loop) that advances the faulty component
+        /// <c>x_1</c>. The system is non-diagnosable if and only if such a cycle exists. Worst-case time and space
+        /// complexity are <c>O(|Q|^2 + |Q| * |delta|)</c> (at most <c>O(|Q|^2 * |Sigma|)</c>) in the size of the
+        /// registered plant <c>K</c>.
         /// </para>
         /// <para>
-        /// <b>Fallback (unregistered observers):</b> When <paramref name="observador"/> was constructed outside
-        /// <see cref="CreateObserver(DeterministicFiniteAutomaton, HashSet{AbstractEvent})"/>, this method falls back
-        /// to checking whether the observer contains a reachable cycle made solely of uncertain states (states whose
-        /// components include both faulty and non-faulty <c>K</c> states). Note that this fallback checks only the
-        /// necessary condition of Sampath et al. and can report <c>false</c> (not diagnosable) for a diagnosable
-        /// system; pass an observer returned by <see cref="CreateObserver(DeterministicFiniteAutomaton, HashSet{AbstractEvent})"/>
-        /// to obtain the exact test.
+        /// <b>Fallback (unregistered observers):</b> When <paramref name="observador"/> was not created by
+        /// <see cref="CreateObserver(DeterministicFiniteAutomaton, HashSet{AbstractEvent})"/>, this method collects
+        /// all reachable states of <paramref name="observador"/>, restricts to uncertain states (states whose
+        /// components—or tokens delimited by commas, whitespace, or braces for non-compound states—include both faulty
+        /// and non-faulty labels), and checks via iterative Tarjan SCC whether the uncertain subgraph contains any
+        /// cycle (including self-loops). This runs in <c>O(|Q_obs| + |delta_obs|)</c> time and space, but tests only
+        /// the necessary condition of Sampath et al. (1995) and may conservatively return <c>false</c> for a
+        /// diagnosable system (an uncertain cycle need not be indeterminate). Pass an observer produced by
+        /// <see cref="CreateObserver(DeterministicFiniteAutomaton, HashSet{AbstractEvent})"/> for exact verification.
+        /// Neither <paramref name="observador"/> nor the registered plant is mutated.
+        /// </para>
+        /// <para>
+        /// References:
+        /// S. Jiang, Z. Huang, V. Chandra and R. Kumar, "A polynomial algorithm for testing diagnosability of discrete-event systems",
+        /// IEEE Transactions on Automatic Control 46(8), 1318-1321, 2001. doi:10.1109/9.940942;
+        /// T.-S. Yoo and S. Lafortune, "Polynomial-time verification of diagnosability of partially observed discrete-event systems",
+        /// IEEE Transactions on Automatic Control 47(9), 1491-1495, 2002. doi:10.1109/TAC.2002.802763;
+        /// M. Sampath, R. Sengupta, S. Lafortune, K. Sinnamohideen and D. Teneketzis, "Diagnosability of discrete-event systems",
+        /// IEEE Transactions on Automatic Control 40(9), 1555-1575, 1995. doi:10.1109/9.412626;
+        /// R. E. Tarjan, "Depth-First Search and Linear Graph Algorithms",
+        /// SIAM Journal on Computing 1(2), 146-160, 1972. doi:10.1137/0201010
         /// </para>
         /// </remarks>
-        /// <param name="observador">The DFA observer/diagnoser.</param>
-        /// <returns><c>true</c> if diagnosable; otherwise <c>false</c>.</returns>
         public static bool IsDiagnosable(DeterministicFiniteAutomaton observador)
         {
             if (observador == null)
