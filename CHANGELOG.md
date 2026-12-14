@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 The package published on [nuget.org](https://www.nuget.org/packages/UltraDES) is `UltraDES`. The latest published version before this release is **2.2.5.3** (11 August 2026). This repository historically used a four-part version (`2.2.5.3`); from 3.0.0 onwards the package uses a three-part SemVer version.
 
-## [Unreleased]
+## [3.0.1] - 2026-12-14
 
 The public and protected API changes are **additive only** (no existing signature was removed or changed).
 
@@ -97,5 +97,5 @@ Target framework is unchanged: `netstandard2.1`.
 | System.Numerics.Vectors | 4.6.0 | 4.6.0 |
 | System.Formats.Nrbf | — | **10.0.15** (new) |
 
-[Unreleased]: https://github.com/lacsed/UltraDES/compare/3.0...HEAD
+[3.0.1]: https://github.com/lacsed/UltraDES/compare/3.0...v3.0.1
 [3.0.0]: https://github.com/lacsed/UltraDES/blob/master/CHANGELOG.md

@@ -6,12 +6,12 @@
 - a C# IDE or editor, such as Visual Studio, VS Code, Rider, or LINQPad;
 - either the UltraDES NuGet package or a reference to `UltraDES/UltraDES.csproj`.
 
-The library is published on NuGet as [`UltraDES`](https://www.nuget.org/packages/UltraDES). The current version is **3.0.0** (see [CHANGELOG.md](../CHANGELOG.md) for behaviour changes and migration notes, including the ULDS serialization format and the opacity default initial set).
+The library is published on NuGet as [`UltraDES`](https://www.nuget.org/packages/UltraDES). The current version is **3.0.1** (see [CHANGELOG.md](../CHANGELOG.md) for behaviour changes and migration notes, including the ULDS serialization format and the opacity default initial set).
 
 Install or update the package in an existing project:
 
 ```bash
-dotnet add package UltraDES --version 3.0.0
+dotnet add package UltraDES --version 3.0.1
 ```
 
 To work from this repository instead:
