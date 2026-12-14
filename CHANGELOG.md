@@ -5,6 +5,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 The package published on [nuget.org](https://www.nuget.org/packages/UltraDES) is `UltraDES`. The latest published version before this release is **2.2.5.3** (11 August 2026). This repository historically used a four-part version (`2.2.5.3`); from 3.0.0 onwards the package uses a three-part SemVer version.
 
+## [Unreleased]
+
+The public and protected API changes are **additive only** (no existing signature was removed or changed).
+
+### Added
+
+- Extended finite automata (`UltraDES.Efa`): `ExtendedFiniteAutomaton`, `EfaVariable` (bounded integer and Boolean variables), `EfaExpression`, `EfaUpdate`, `EfaTransition`, `EfaState`, and `EfaSystem` with `EfaRole` (`Plant` / `Specification`), shared variables, state invariants, event conditions, and marking conditions.
+- Two EFA supervisor synthesis routes: explicit flattening (`EfaSystem.Flatten`, `EfaSystem.FlattenedMonolithicSupervisor`, `ExtendedFiniteAutomaton.Flatten`) and symbolic BDD synthesis (`EfaSystem.SymbolicSupervisor` returning `EfaSymbolicSupervisor`) with readable per-event guards (`EfaGuard`).
+- CIF bridge for EFAs (`EfaSystem.ToCifModel` and `EfaSystem.FromCifModel`) and a `DiscreteClock` helper for tick-counting EFA variables.
+- Discrete-time timed DES (`UltraDES.Timed`, Brandin and Wonham): `ActivityTransitionGraph` with event time bounds and `ToTimedTransitionGraph`, plus `TdesSupervisoryControl` (`DefaultTick`, `IsControllable`, `ControllabilityViolations`, `SupremalControllableSublanguage`, `MonolithicSupervisor`, `TickPreemptions`, and `IsActivityLoopFree`).
+- Documentation in `wiki/EFA-and-timed-DES.md` and xUnit test suites (`EfaTests`, `TdesTests`).
+
+### Changed
+
+- CIF symbolic synthesis engine (`UltraDES.Cif`): now supports several automata assigning the same discrete variable on an event (per-event variable ownership).
+
 ## [3.0.0] - 2026-12-05
 
 A major feature release. The public and protected API is **additive only** (no existing signature was removed or changed). A major version is used because two existing methods change their observable behaviour in a way that can affect callers, and because several corrected algorithms now return textbook-correct results that differ from 2.2.5.3. See [Migration](#migration-from-2253).
@@ -81,4 +97,5 @@ Target framework is unchanged: `netstandard2.1`.
 | System.Numerics.Vectors | 4.6.0 | 4.6.0 |
 | System.Formats.Nrbf | — | **10.0.15** (new) |
 
+[Unreleased]: https://github.com/lacsed/UltraDES/compare/3.0...HEAD
 [3.0.0]: https://github.com/lacsed/UltraDES/blob/master/CHANGELOG.md

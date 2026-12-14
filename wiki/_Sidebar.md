@@ -7,6 +7,7 @@
 - [Supervisory control](Supervisory-control.md)
 - [Symbolic (BDD) synthesis](Symbolic-synthesis.md)
 - [CIF models](CIF-models.md)
+- [Extended finite automata and timed DES](EFA-and-timed-DES.md)
 - [Input, output, and visualization](Input-output-and-visualization.md)
 - [Regular expressions](Regular-expressions.md)
 - [Observer, diagnosability, and opacity](Observer-diagnosability-and-opacity.md)

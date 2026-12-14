@@ -39,6 +39,12 @@ marked "no DOI". The XML documentation of each algorithm points to the short for
 - [ESCET23] W. J. Fokkink, Y. Goorden, D. Hendriks, D. A. van Beek et al., "Eclipse ESCET: The Eclipse Supervisory Control Engineering Toolkit", TACAS 2023 (Lecture Notes in Computer Science), 44-52. doi:10.1007/978-3-031-30820-8_6
 - Eclipse ESCET documentation, "CIF language reference" and "CIF data-based synthesis tool", https://eclipse.dev/escet/cif/ (version 0.9 is the one the UltraDES CIF importer follows).
 
+## Extended finite automata and timed DES
+- [SAF07] M. Skoldstam, K. Akesson and M. Fabian, "Modeling of discrete event systems using finite automata with variables", 46th IEEE Conference on Decision and Control (CDC 2007), 3387-3392, 2007. doi:10.1109/CDC.2007.4434894
+- [MAL08] S. Miremadi, K. Akesson and B. Lennartson, "Extraction and representation of a supervisor using guards in extended finite automata", 9th International Workshop on Discrete Event Systems (WODES 2008), 193-199, 2008. doi:10.1109/WODES.2008.4605944
+- [OKMA11] L. Ouedraogo, R. Kumar, R. Malik and K. Akesson, "Nonblocking and safe control of discrete-event systems modeled as extended finite automata", IEEE Transactions on Automation Science and Engineering 8(3), 560-569, 2011. doi:10.1109/TASE.2011.2124457
+- [BW94] B. A. Brandin and W. M. Wonham, "Supervisory control of timed discrete-event systems", IEEE Transactions on Automatic Control 39(2), 329-342, 1994. doi:10.1109/9.272327
+
 ## Observation: opacity, diagnosability, detectability, observers
 - [SHJ07] A. Saboori and C. N. Hadjicostis, "Notions of security and opacity in discrete event systems", 46th IEEE CDC, 5056-5061, 2007. doi:10.1109/CDC.2007.4434515
 - [SH11] A. Saboori and C. N. Hadjicostis, "Verification of K-Step Opacity and Analysis of Its Complexity", IEEE Transactions on Automation Science and Engineering 8(3), 549-559, 2011. doi:10.1109/TASE.2011.2106775

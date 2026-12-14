@@ -8,12 +8,13 @@
 2. [Automata modeling](Automata-modeling.md)
 3. [Automata operations](Automata-operations.md)
 4. [Supervisory control](Supervisory-control.md)
-5. [Input, output, and visualization](Input-output-and-visualization.md)
-6. [Regular expressions](Regular-expressions.md)
-7. [Observer, diagnosability, and opacity](Observer-diagnosability-and-opacity.md)
-8. [Petri nets](Petri-nets.md)
-9. [Graph algorithms](Graph-algorithms.md)
-10. [References](References.md)
+5. [Extended finite automata and timed DES](EFA-and-timed-DES.md)
+6. [Input, output, and visualization](Input-output-and-visualization.md)
+7. [Regular expressions](Regular-expressions.md)
+8. [Observer, diagnosability, and opacity](Observer-diagnosability-and-opacity.md)
+9. [Petri nets](Petri-nets.md)
+10. [Graph algorithms](Graph-algorithms.md)
+11. [References](References.md)
 
 ## Conventions used in this wiki
 

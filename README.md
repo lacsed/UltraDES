@@ -135,6 +135,63 @@ var Gp = G1.ParallelCompositionWith(G2);
  G.ShowAutomaton("G");
  ```
 
+## Extended finite automata and timed DES
+
+`UltraDES.Efa` models extended finite automata (EFAs) with bounded integer/Boolean variables, guards, updates, invariants, explicit flattening, and symbolic (BDD) supervisor synthesis with readable guards. `UltraDES.Timed` implements discrete-time timed DES (Brandin and Wonham) with time-bounded activity transition graphs, forcible events, and tick preemption. See [wiki/EFA-and-timed-DES.md](wiki/EFA-and-timed-DES.md) for full details and conventions.
+
+### Extended finite automata (`UltraDES.Efa`)
+
+```cs
+using UltraDES;
+using UltraDES.Efa;
+
+var s1 = new Event("s1", Controllability.Controllable);
+var f1 = new Event("f1", Controllability.Uncontrollable);
+var s2 = new Event("s2", Controllability.Controllable);
+var f2 = new Event("f2", Controllability.Uncontrollable);
+
+var m1 = new ExtendedFiniteAutomaton("M1", new[] { "idle", "busy" }, "idle", new[] { "idle" })
+    .AddTransition("idle", s1, "busy").AddTransition("busy", f1, "idle");
+var m2 = new ExtendedFiniteAutomaton("M2", new[] { "idle", "busy" }, "idle", new[] { "idle" })
+    .AddTransition("idle", s2, "busy").AddTransition("busy", f2, "idle");
+
+var count = new EfaVariable("count", 0, 2, initialValue: 0, markedValues: new[] { 0 });
+var buffer = new ExtendedFiniteAutomaton("Buffer", new[] { "b" }, "b", new[] { "b" })
+    .AddTransition("b", f1, "b", count < 2, count.Increment())
+    .AddTransition("b", s2, "b", count > 0, count.Decrement());
+
+var system = new EfaSystem().AddPlant(m1).AddPlant(m2).AddSpecification(buffer);
+EfaSymbolicSupervisor sup = system.SymbolicSupervisor();
+Console.WriteLine(sup.GetGuard(s1)); // s1: [count <= 1]
+```
+
+### Timed discrete-event systems (`UltraDES.Timed`)
+
+```cs
+using UltraDES;
+using UltraDES.Timed;
+
+var tick = TdesSupervisoryControl.DefaultTick;
+var j = new Event("j", Controllability.Controllable);
+var p = new Event("p", Controllability.Uncontrollable);
+
+var car = new ActivityTransitionGraph("CAR", new[] { "a", "g" }, "a", new[] { "g" })
+    .AddTransition("a", p, "g", lower: 2, upper: 2).ToTimedTransitionGraph();
+var ped = new ActivityTransitionGraph("PED", new[] { "r", "c" }, "r", new[] { "c" })
+    .AddTransition("r", j, "c", lower: 1, upper: null).ToTimedTransitionGraph();
+
+var s0 = new State("s0", Marking.Marked);
+var s1 = new State("s1", Marking.Marked);
+var spec = new DeterministicFiniteAutomaton(new[]
+{
+    new Transition(s0, tick, s0), new Transition(s0, j, s1),
+    new Transition(s1, tick, s1), new Transition(s1, p, s1)
+}, s0, "JumpFirst");
+
+var sup = TdesSupervisoryControl.MonolithicSupervisor(new[] { car, ped }, new[] { spec }, new[] { j });
+var preemptions = TdesSupervisoryControl.TickPreemptions(car.ParallelCompositionWith(ped), sup, new[] { j });
+```
+
 ## Other examples
 
 For more examples on how to create more complex automata or how to use the methods, read the other projects. 
