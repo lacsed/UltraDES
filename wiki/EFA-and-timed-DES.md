@@ -249,6 +249,24 @@ var violations = TdesSupervisoryControl.ControllabilityViolations(plant, sup, Ar
 var emptySup = TdesSupervisoryControl.SupremalControllableSublanguage(plant, spec, Array.Empty<AbstractEvent>());
 ```
 
+
+## Scaling of the two synthesis routes
+
+Transfer line of n machines with n-1 buffers of capacity k (`EfaBenchmark`, "line": the buffer counters are shared plant variables whose range violation is the specification; "spec": the same buffers as specification EFAs). Measured on a Colab TPU V5E1 VM (AMD EPYC 7B13, 24 vCPU, 47 GB RAM, .NET 8.0.428; one case per process, 300 s timeout). "Flatten" is `Flatten` plus `MonolithicSupervisor`; "symbolic" is `SymbolicSupervisor` (default options) plus guard extraction.
+
+| n | k | state space | supervisor states | flatten (s) | symbolic (s) |
+|---|---|---|---|---|---|
+| 6 | 2 | 15,552 | 6,250 | 0.8 | 0.07 |
+| 8 | 2 | 559,872 | 156,250 | 23 | 0.08 |
+| 9 | 2 | 3.4e6 | 781,250 | 145 (14.7 GB) | 0.09 |
+| 10 | 2 | 2.0e7 | 3.9e6 | timeout | 0.11 |
+| 15 | 2 | 1.6e11 | 1.2e10 | - | 0.22 |
+| 3 | 100 | 81,608 | 80,802 | 1.9 | 0.28 |
+| 3 | 1000 | 8.0e6 | 8.0e6 | 184 (19 GB) | 13.8 |
+| 3 | 3000 | 7.2e7 | 7.2e7 | timeout | 148 |
+
+Flattening grows with the number of states (about 6x per added machine); the symbolic route is nearly flat in the number of machines, but its cost grows quickly with the counter range because plain binary encodings of `count + 1` and `count - 1` have large BDDs. The specification-EFA variant behaves similarly.
+
 ---
 
 ## Limitations
