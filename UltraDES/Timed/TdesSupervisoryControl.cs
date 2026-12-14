@@ -343,7 +343,7 @@ public static class TdesSupervisoryControl
                     if (seen.Add(kv.Value)) queue.Enqueue(kv.Value);
                 }
             }
-            return new DeterministicFiniteAutomaton(transitions, S(0), name, _alphabet);
+            return DeterministicFiniteAutomaton.FromTransitionList(transitions, S(0), name, _alphabet);
         }
 
         private static (AbstractState[] States, Dictionary<AbstractEvent, int>[] Delta) Index(DeterministicFiniteAutomaton dfa)

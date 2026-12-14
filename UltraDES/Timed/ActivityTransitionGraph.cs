@@ -245,7 +245,7 @@ public sealed class ActivityTransitionGraph
             }
         }
 
-        return new DeterministicFiniteAutomaton(transitions, init, Name, events.Append(tick));
+        return DeterministicFiniteAutomaton.FromTransitionList(transitions, init, Name, events.Append(tick));
     }
 
     private string StateName(int activity, AbstractEvent[] events, int[] timers)

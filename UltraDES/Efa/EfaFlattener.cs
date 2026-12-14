@@ -86,7 +86,7 @@ internal static class EfaFlattener
             }
         }
 
-        return new DeterministicFiniteAutomaton(transitions, initState, name, alphabet);
+        return DeterministicFiniteAutomaton.FromTransitionList(transitions, initState, name, alphabet);
     }
 
     private static void Expand(EfaCompiledSystem c, int[] participants, int e, int[] cur, bool plantOnly,
