@@ -3,7 +3,7 @@
 All notable changes to the UltraDES library are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version numbers follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-The package published on [nuget.org](https://www.nuget.org/packages/UltraDES) is `UltraDES`. The latest published version before this release is **2.2.5.3** (11 August 2026). This repository historically used a four-part version (`2.2.5.3`); from 3.0.0 onwards the package uses a three-part SemVer version.
+The package published on [nuget.org](https://www.nuget.org/packages/UltraDES) is `UltraDES`. The latest published version before 3.0.0 was **2.2.5.3** (11 August 2026); 3.0.0 was published on nuget.org on 6 December 2026. This repository historically used a four-part version (`2.2.5.3`); from 3.0.0 onwards the package uses a three-part SemVer version.
 
 ## [3.0.1] - 2026-12-14
 
