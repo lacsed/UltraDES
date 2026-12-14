@@ -935,6 +935,7 @@ internal sealed class CifSynthesisEngine
         var modSet = _modifiedVarSets[eventIndex];
         var locVar = aut.LocationVariable;
         var locModified = modSet.Contains(locVar.Index);
+        var ownedVars = aut.GetOwnedVariables(eventIndex);
 
         if (!_edgesByAutAndEvent[autIndex].TryGetValue(eventIndex, out var edges) || edges.Count == 0)
         {
@@ -943,7 +944,7 @@ internal sealed class CifSynthesisEngine
             var emptyRels = new List<int>(includeMonitorFallback ? 1 : 0);
             if (includeMonitorFallback)
             {
-                var identity = EncodeAutomatonIdentity(aut, modSet);
+                var identity = EncodeAutomatonIdentity(aut, modSet, eventIndex);
                 if (identity != BddManager.False)
                     emptyRels.Add(identity);
             }
@@ -986,9 +987,9 @@ internal sealed class CifSynthesisEngine
             var edgeViol = BddManager.False;
             _bdd.AddRef(edgeViol);
 
-            for (var d = 0; d < aut.DiscreteVariables.Count; d++)
+            for (var d = 0; d < ownedVars.Count; d++)
             {
-                var dv = aut.DiscreteVariables[d];
+                var dv = ownedVars[d];
                 if (assignedMap.TryGetValue(dv.Index, out var rhsExpr))
                 {
                     var (updRel, updViol) = _compiler.CompileUpdate(dv, rhsExpr);
@@ -1041,17 +1042,17 @@ internal sealed class CifSynthesisEngine
         var aut = _model.Automata[autIndex];
         var modSet = _modifiedVarSets[eventIndex];
         if (rawGuard == BddManager.False)
-            return EncodeAutomatonIdentity(aut, modSet);
+            return EncodeAutomatonIdentity(aut, modSet, eventIndex);
 
         var notGuard = _bdd.AddRef(_bdd.Not(rawGuard));
-        var identity = EncodeAutomatonIdentity(aut, modSet);
+        var identity = EncodeAutomatonIdentity(aut, modSet, eventIndex);
         var fallback = _bdd.AddRef(_bdd.And(notGuard, identity));
         _bdd.DelRef(notGuard);
         _bdd.DelRef(identity);
         return fallback;
     }
 
-    private int EncodeAutomatonIdentity(CifAutomaton aut, HashSet<int> modSet)
+    private int EncodeAutomatonIdentity(CifAutomaton aut, HashSet<int> modSet, int eventIndex)
     {
         var acc = BddManager.True;
         _bdd.AddRef(acc);
@@ -1063,9 +1064,10 @@ internal sealed class CifSynthesisEngine
             _bdd.DelRef(locId);
         }
 
-        for (var i = 0; i < aut.DiscreteVariables.Count; i++)
+        var ownedVars = aut.GetOwnedVariables(eventIndex);
+        for (var i = 0; i < ownedVars.Count; i++)
         {
-            var dv = aut.DiscreteVariables[i];
+            var dv = ownedVars[i];
             if (!modSet.Contains(dv.Index)) continue;
             var dvId = _compiler.EncodeVarIdentity(dv);
             ReplaceRef(ref acc, _bdd.And(acc, dvId));

@@ -321,6 +321,23 @@ public sealed class CifAutomaton
     }
 
     /// <summary>
+    /// Optional per-event ownership of discrete variables, used by models built from extended finite automata
+    /// (<see cref="UltraDES.Efa.EfaSystem"/>) in which several automata may update a shared variable. When <c>null</c>
+    /// (every imported CIF model), an automaton owns <see cref="DiscreteVariables"/> for every event, as in CIF.
+    /// </summary>
+    internal IReadOnlyDictionary<int, IReadOnlyList<CifVariable>> EventOwnedVariables { get; set; }
+
+    /// <summary>
+    /// Returns the discrete variables whose next value this automaton constrains when it takes part in the event with
+    /// index <paramref name="eventIndex"/>: assigned on an edge, or kept unchanged by the frame condition otherwise.
+    /// </summary>
+    internal IReadOnlyList<CifVariable> GetOwnedVariables(int eventIndex)
+    {
+        if (EventOwnedVariables == null) return DiscreteVariables;
+        return EventOwnedVariables.TryGetValue(eventIndex, out var owned) ? owned : Array.Empty<CifVariable>();
+    }
+
+    /// <summary>
     /// Returns the absolute dotted name of this automaton (<see cref="Name"/>).
     /// </summary>
     /// <returns>The value of <see cref="Name"/>.</returns>

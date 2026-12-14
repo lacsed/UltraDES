@@ -121,6 +121,15 @@ public sealed class CifSymbolicSupervisor
         }
     }
 
+    // Internal views used by UltraDES.Efa.EfaSymbolicSupervisor for guard extraction.
+    internal BddManager Bdd => _bdd;
+    internal int[] BitCount => _bitCount;
+    internal int[] FirstVar => _firstVar;
+    internal int ControlledBehaviorNode => _controlledBehavior;
+    internal int ReachableNode => ReachableSet;
+    internal int ControllableGuardNode(int eventIndex) => _controllableGuards[eventIndex];
+    internal int TransitionNode(int eventIndex) => _transitions[eventIndex];
+
     /// <summary>
     /// Gets the elaborated <see cref="CifModel"/> for which this supervisor was synthesized.
     /// </summary>
