@@ -2,7 +2,12 @@
 
 UltraDES is a .NET library for **modeling, analysis and control of discrete-event systems**. It is developed at [LACSED](http://www.lacsed.eng.ufmg.br) | UFMG.
 
-The package targets `netstandard2.1` and can be used from .NET Core, .NET 5+ and .NET Framework 4.7.2+ (and other `netstandard2.1` runtimes).
+The package targets `netstandard2.1` and `net8.0`:
+
+- **.NET Core 3.0 and later, .NET 5 and later, Mono 6.4 and later, and Unity 2021.2 and later** use the `netstandard2.1` build.
+- **.NET 8 and later** use the optimized `net8.0` build, which adds the .NET 8-only conveniences.
+- **.NET Framework is not supported.** .NET Framework does not implement `netstandard2.1`.
+- Building from source requires the .NET 9 SDK.
 
 ```bash
 dotnet add package UltraDES
@@ -39,7 +44,7 @@ var supervisor = DeterministicFiniteAutomaton.MonolithicSupervisor(
 - [Wiki](https://github.com/lacsed/UltraDES/tree/master/wiki) (modeling, operations, supervisory control, symbolic synthesis, CIF, I/O)
 - [Changelog](https://github.com/lacsed/UltraDES/blob/master/CHANGELOG.md) (behaviour changes and migration notes for 3.0.0)
 - [References](https://github.com/lacsed/UltraDES/blob/master/wiki/References.md) cited by the XML documentation
-- XML IntelliSense documentation is included in this package (`lib/netstandard2.1/UltraDES.xml`)
+- XML IntelliSense documentation is included in this package (`lib/netstandard2.1/UltraDES.xml` and `lib/net8.0/UltraDES.xml`)
 
 ## Licence
 
