@@ -213,8 +213,9 @@ public static class MaxPlusFormat
     /// <param name="rows">The number of rows.</param>
     /// <param name="cols">The number of columns.</param>
     /// <param name="data">The row-major carrier values.</param>
+    /// <param name="epsilonValue">The carrier value of ε (−∞ in max-plus, +∞ in min-plus).</param>
     /// <returns>Whether parsing succeeded (false also for ragged rows).</returns>
-    internal static bool TryParseMatrix(string? text, IFormatProvider? provider, out int rows, out int cols, out double[] data)
+    internal static bool TryParseMatrix(string? text, IFormatProvider? provider, out int rows, out int cols, out double[] data, double epsilonValue = double.NegativeInfinity)
     {
         rows = 0;
         cols = 0;
@@ -227,7 +228,7 @@ public static class MaxPlusFormat
         {
             if (row.Trim().Length == 0) continue;
             var before = list.Count;
-            if (!TryParseRow(row, provider, double.NegativeInfinity, list)) return false;
+            if (!TryParseRow(row, provider, epsilonValue, list)) return false;
             var n = list.Count - before;
             if (n == 0) return false;
             if (colCount < 0) colCount = n;
