@@ -51,6 +51,13 @@ The public and protected API changes are **additive only**. No existing signatur
 - **Fault diagnosis with basis markings** (Cabasino, Giua and Seatzu 2010), namespace UltraDES.PetriNets.Diagnosis: BasisMarkingDiagnoser (minimal explanations, basis markings with j-vectors, diagnosis states 0–3 per fault class), BasisMarkingObserver for online use, and BasisReachabilityGraph (BRG) for bounded nets. The unobservable subnet must be acyclic.
 - **Deadlock prevention for S³PR nets** (Ezpeleta, Colom and Martínez 1995): S3prNet validates the S³PR structure and computes strict minimal siphons and their complementary sets. PreventDeadlocks (or PetriNet.PreventS3prDeadlocks) adds one monitor per strict minimal siphon and returns S3prPreventionResult.
 - **Stochastic Petri nets** (Molloy 1982; Ajmone Marsan, Balbo, Conte et al. 1984, 1995), namespace UltraDES.PetriNets.Stochastic: GeneralizedStochasticPetriNet with exponential timed transitions (constant, infinite-server or marking-dependent rates) and immediate transitions (weights and priorities). Solve removes vanishing markings, builds the ContinuousTimeMarkovChain of tangible markings and returns GspnSolution: steady-state probabilities, mean tokens, throughputs and predicate probabilities.
+- **Model conversions** (see wiki/Model-conversions.md for the full table):
+  - PetriNet and ExtendedPetriNet to DeterministicFiniteAutomaton / NondeterministicFiniteAutomaton through the reachability graph (ToDeterministicFiniteAutomaton, ToNondeterministicFiniteAutomaton; optional event mapping, final markings and maxMarkings), and PetriNet.ToLabeledPetriNet.
+  - NondeterministicFiniteAutomaton.ToDeterministicFiniteAutomaton, ToLabeledPetriNet and ToRegularExpression; DeterministicFiniteAutomaton.ToNondeterministicFiniteAutomaton.
+  - DeterministicFiniteAutomaton.ToExtendedFiniteAutomaton and ToEfaSystem, and EfaSystem.FromAutomata, so DFA models can use EFA synthesis.
+  - RegularExpression.ToDeterministicFiniteAutomaton and RegularExpression.FromAutomaton.
+  - TimedEventGraph.ToPetriNet, FromPetriNet, TryFromPetriNet and FromArcs.
+  - Exploring conversions throw StateSpaceLimitExceededException above their limit; unbounded nets and invalid inputs throw ArgumentException or InvalidOperationException.
 - **Timed event graphs:** TimedEventGraph and TimedEventGraphArc, a data model ready for max-plus analysis.
 - **Modern C# conveniences:**
   - PetriNets.Marking implements IReadOnlyDictionary<Place, uint?> and supports collection expressions (MarkingBuilder). It also gains Marking.Of, With, a name indexer, HasOmega and TokenCount.
@@ -59,8 +66,8 @@ The public and protected API changes are **additive only**. No existing signatur
   - IEquatable<T> on Event, State, Transition and Arc.
   - Event.Parse / TryParse.
   - IFormattable on Event, Place, PetriNets.Transition and Marking. A null or unknown format specifier gives the same text as ToString().
-- **Documentation:** wiki/Pipe-operators-and-common-interfaces.md and new sections in wiki/Petri-nets.md.
-- **Tests:** about 650 new xUnit tests. They cover textbook examples and seeded random nets and automata checked against brute force.
+- **Documentation:** wiki/Pipe-operators-and-common-interfaces.md, wiki/Model-conversions.md and new sections in wiki/Petri-nets.md.
+- **Tests:** about 680 new xUnit tests. They cover textbook examples and seeded random nets and automata checked against brute force.
 
 ### Notes
 

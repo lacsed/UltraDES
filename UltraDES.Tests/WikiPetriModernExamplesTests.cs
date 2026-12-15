@@ -226,4 +226,46 @@ public class WikiPetriModernExamplesTests
         Assert.Equal(0.75, solution.Throughput(t["fail"]), 9);                          // lambda * P(up)
         Assert.Equal(2, solution.Chain.StateCount);
     }
+
+    [Fact]
+    public void ModelConversions()
+    {
+        // Petri net -> DFA through the reachability graph (transition names become controllable events).
+        var net = new PetriNetBuilder("buffer")
+            .Place("empty").Place("full")
+            .Arc("empty", "put").Arc("put", "full").Arc("full", "get").Arc("get", "empty")
+            .Build();
+        var p = net.Places.ToDictionary(x => x.ToString());
+        var m0 = PetriMarking.Of((p["empty"], 1));
+        DeterministicFiniteAutomaton g = net.ToDeterministicFiniteAutomaton(m0, maxMarkings: 10_000);
+        Assert.Equal(2, g.States.Count());
+        Assert.Equal(g.States.Count(), g.ToNondeterministicFiniteAutomaton().ToDeterministicFiniteAutomaton().States.Count());
+
+        // DFA plant and specification -> EFA system -> the same supervisor as the DFA synthesis.
+        var i = new State("i", UltraDES.Marking.Marked); var w = new State("w", UltraDES.Marking.Unmarked);
+        var a = new Event("a", Controllability.Controllable); var b = new Event("b", Controllability.Uncontrollable);
+        var c = new Event("c", Controllability.Controllable);
+        var plant = new DeterministicFiniteAutomaton(new[]
+        {
+            new UltraDES.Transition(i, a, w), new UltraDES.Transition(w, b, i), new UltraDES.Transition(i, c, i)
+        }, i, "G");
+        var s0 = new State("s0", UltraDES.Marking.Marked); var s1 = new State("s1", UltraDES.Marking.Marked);
+        var spec = new DeterministicFiniteAutomaton(new[]
+        {
+            new UltraDES.Transition(s0, a, s1), new UltraDES.Transition(s1, c, s0), new UltraDES.Transition(s1, b, s1)
+        }, s0, "E");
+        var system = UltraDES.Efa.EfaSystem.FromAutomata(new[] { plant }, new[] { spec });
+        var viaEfa = system.FlattenedMonolithicSupervisor();
+        var viaDfa = DeterministicFiniteAutomaton.MonolithicSupervisor(new[] { plant }, new[] { spec });
+        Assert.Equal(viaDfa.Size, viaEfa.Size);
+
+        // Timed event graph <-> marked graph.
+        var t1 = new PetriTransition("t1"); var t2 = new PetriTransition("t2");
+        var teg = TimedEventGraph.FromArcs(new[] { (t1, t2, 3.0, 0u), (t2, t1, 1.0, 1u) });
+        var (markedGraph, marking) = teg.ToPetriNet();
+        Assert.True(markedGraph.IsMarkedGraph());
+        var again = TimedEventGraph.FromPetriNet(markedGraph, marking,
+            teg.Places.ToDictionary(x => x, x => teg.HoldingTime(x)));
+        Assert.Equal(teg.Arcs.Count, again.Arcs.Count);
+    }
 }

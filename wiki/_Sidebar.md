@@ -13,5 +13,6 @@
 - [Observer, diagnosability, and opacity](Observer-diagnosability-and-opacity.md)
 - [Petri nets](Petri-nets.md)
 - [Pipe operators and common interfaces](Pipe-operators-and-common-interfaces.md)
+- [Model conversions](Model-conversions.md)
 - [Graph algorithms](Graph-algorithms.md)
 - [References](References.md)
