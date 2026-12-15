@@ -35,7 +35,7 @@ namespace UltraDES.PetriNets;
 /// matrices map internal transitions to <see cref="SinkTransitions"/>.
 /// </para>
 /// </remarks>
-public sealed class TimedEventGraph
+public sealed partial class TimedEventGraph
 {
     private readonly Dictionary<Place, double> _holdingTimes;
     private readonly Dictionary<Transition, double> _firingTimes;
