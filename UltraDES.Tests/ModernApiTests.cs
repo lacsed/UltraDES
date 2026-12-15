@@ -143,7 +143,7 @@ public class ModernApiTests
 
         Assert.Equal(m.ToString(), m.ToString("G", CultureInfo.InvariantCulture));
         Assert.Equal(m.ToString(), m.ToString(null, CultureInfo.InvariantCulture));
-        Assert.Throws<FormatException>(() => m.ToString("X", CultureInfo.InvariantCulture));
+        Assert.Equal(m.ToString(), m.ToString("X", CultureInfo.InvariantCulture)); // unknown specifiers are ignored
 
         Span<char> buffer = stackalloc char[64];
         Assert.True(m.TryFormat(buffer, out int written, default, CultureInfo.InvariantCulture));
@@ -186,13 +186,13 @@ public class ModernApiTests
         Assert.Equal("buf", new string(buf.Slice(0, pw)));
         Assert.False(p.TryFormat(buf.Slice(0, 2), out pw, default, null));
         Assert.Equal(0, pw);
-        Assert.Throws<FormatException>(() => p.ToString("Z", null));
+        Assert.Equal(p.ToString(), p.ToString("Z", null));
 
         Assert.True(t.TryFormat(buf, out int tw, "G", null));
         Assert.Equal("send", new string(buf.Slice(0, tw)));
         Assert.False(t.TryFormat(buf.Slice(0, 2), out tw, default, null));
         Assert.Equal(0, tw);
-        Assert.Throws<FormatException>(() => t.ToString("Z", null));
+        Assert.Equal(t.ToString(), t.ToString("Z", null));
     }
 
     [Fact]
@@ -469,7 +469,7 @@ public class ModernApiTests
         Assert.Equal("start:c", cEvt.ToString("F", null));
         Assert.Equal("m1:fail", uEvt.ToString("G", null));
         Assert.Equal("m1:fail:u", uEvt.ToString("R", null));
-        Assert.Throws<FormatException>(() => cEvt.ToString("X", null));
+        Assert.Equal(cEvt.ToString(), cEvt.ToString("X", null));
 
         // Round-trip through R format
         Assert.Equal(cEvt, Event.Parse(cEvt.ToString("R", null)));

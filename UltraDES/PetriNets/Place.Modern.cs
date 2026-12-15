@@ -33,9 +33,6 @@ namespace UltraDES.PetriNets
         /// </param>
         /// <param name="formatProvider">Unused; accepted to satisfy <see cref="IFormattable"/>.</param>
         /// <returns>The value of <see cref="Alias"/>.</returns>
-        /// <exception cref="FormatException">
-        /// Thrown when <paramref name="format"/> is not <c>null</c>, empty, or <c>"G"</c>/<c>"g"</c>.
-        /// </exception>
         public string ToString(string? format, IFormatProvider? formatProvider)
         {
             ValidatePlaceFormat(format.AsSpan());
@@ -57,9 +54,6 @@ namespace UltraDES.PetriNets
         /// <returns>
         /// <c>true</c> if the alias fit into <paramref name="destination"/>; otherwise, <c>false</c>.
         /// </returns>
-        /// <exception cref="FormatException">
-        /// Thrown when <paramref name="format"/> is not empty or <c>"G"</c>/<c>"g"</c>.
-        /// </exception>
         public bool TryFormat(
             Span<char> destination,
             out int charsWritten,
@@ -81,7 +75,8 @@ namespace UltraDES.PetriNets
         {
             if (format.IsEmpty) return;
             if (format.Length == 1 && (format[0] == 'G' || format[0] == 'g')) return;
-            throw new FormatException($"Unsupported format specifier '{format.ToString()}' for Place. Supported specifier is 'G'.");
+            // Any other specifier is ignored (as it was before this type implemented IFormattable), so existing
+            // composite format strings keep working.
         }
     }
 }

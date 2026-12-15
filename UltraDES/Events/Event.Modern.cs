@@ -237,9 +237,6 @@ namespace UltraDES
         /// </param>
         /// <param name="formatProvider">Unused; accepted to satisfy <see cref="IFormattable"/>.</param>
         /// <returns>The formatted string representation of this event.</returns>
-        /// <exception cref="FormatException">
-        /// Thrown when <paramref name="format"/> is not a supported format specifier.
-        /// </exception>
         public string ToString(string? format, IFormatProvider? formatProvider)
         {
             var includeControllability = ParseEventFormat(format.AsSpan());
@@ -264,9 +261,6 @@ namespace UltraDES
         /// <returns>
         /// <c>true</c> if the formatted text fit into <paramref name="destination"/>; otherwise, <c>false</c>.
         /// </returns>
-        /// <exception cref="FormatException">
-        /// Thrown when <paramref name="format"/> is not a supported format specifier.
-        /// </exception>
         public bool TryFormat(
             Span<char> destination,
             out int charsWritten,
@@ -302,8 +296,9 @@ namespace UltraDES
                 if (format[0] == 'G' || format[0] == 'g') return false;
                 if (format[0] == 'R' || format[0] == 'r' || format[0] == 'F' || format[0] == 'f') return true;
             }
-            throw new FormatException(
-                $"Unsupported format specifier '{format.ToString()}' for Event. Supported specifiers are 'G' (alias only) and 'R'/'F' (round-trip with ':c' or ':u').");
+            // Any other specifier means the plain alias (as before Event implemented IFormattable), so existing
+            // composite format strings keep working.
+            return false;
         }
     }
 }

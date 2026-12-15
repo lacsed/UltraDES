@@ -190,9 +190,6 @@ namespace UltraDES.PetriNets
         /// </param>
         /// <param name="formatProvider">An optional format provider used to format numeric token counts.</param>
         /// <returns>The formatted string representation of this marking.</returns>
-        /// <exception cref="FormatException">
-        /// Thrown when <paramref name="format"/> is not <c>null</c>, empty, or <c>"G"</c>/<c>"g"</c>.
-        /// </exception>
         public string ToString(string? format, IFormatProvider? formatProvider)
         {
             ValidateMarkingFormat(format.AsSpan());
@@ -230,9 +227,6 @@ namespace UltraDES.PetriNets
         /// <returns>
         /// <c>true</c> if the formatting succeeded within <paramref name="destination"/>; otherwise, <c>false</c>.
         /// </returns>
-        /// <exception cref="FormatException">
-        /// Thrown when <paramref name="format"/> is not empty or <c>"G"</c>/<c>"g"</c>.
-        /// </exception>
         public bool TryFormat(
             Span<char> destination,
             out int charsWritten,
@@ -299,7 +293,8 @@ namespace UltraDES.PetriNets
         {
             if (format.IsEmpty) return;
             if (format.Length == 1 && (format[0] == 'G' || format[0] == 'g')) return;
-            throw new FormatException($"Unsupported format specifier '{format.ToString()}' for Marking. Supported specifier is 'G'.");
+            // Any other specifier is ignored (as it was before this type implemented IFormattable), so existing
+            // composite format strings keep working.
         }
     }
 
