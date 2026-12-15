@@ -12,7 +12,7 @@
 6. [Input, output, and visualization](Input-output-and-visualization.md)
 7. [Regular expressions](Regular-expressions.md)
 8. [Observer, diagnosability, and opacity](Observer-diagnosability-and-opacity.md)
-9. [Petri nets](Petri-nets.md)
+9. [Petri nets](Petri-nets.md) and [pipe operators and common interfaces](Pipe-operators-and-common-interfaces.md)
 10. [Graph algorithms](Graph-algorithms.md)
 11. [References](References.md)
 

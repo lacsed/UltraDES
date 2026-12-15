@@ -5,6 +5,64 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 The package published on [nuget.org](https://www.nuget.org/packages/UltraDES) is `UltraDES`. The latest published version before 3.0.0 was **2.2.5.3** (11 August 2026); 3.0.0 was published on nuget.org on 6 December 2026. This repository historically used a four-part version (`2.2.5.3`); from 3.0.0 onwards the package uses a three-part SemVer version.
 
+## [Unreleased]
+
+The public and protected API changes are **additive only**. No existing signature was removed or changed. Some existing classes now implement extra interfaces, and the API check accepts a type that keeps its base class and only gains interfaces.
+
+### Added
+
+- **Build:** the package targets netstandard2.1 and net8.0 and uses C# 13.
+  - The netstandard2.1 build is unchanged.
+  - .NET 8-only conveniences (IParsable, ISpanParsable, ISpanFormattable) are compiled only into the net8.0 build.
+- **Common interfaces** (UltraDES.Systems): ITransitionRelation, IDeterministicTransitionRelation, ILabelledTransitionSystem, IDeterministicTransitionSystem, IFiniteTransitionSystem, IDiscreteEventSystem, plus the DeterministicTransitionSystemBase and FiniteTransitionSystem classes.
+  - Implemented by DeterministicFiniteAutomaton, NondeterministicFiniteAutomaton and PetriNet.
+  - Also implemented by the new PetriNetSystem, LabeledPetriNet, ExtendedPetriNet, PetriReachabilityGraph and EfaTransitionSystem (with EfaConfiguration).
+  - New exceptions: UndefinedTransitionException and StateSpaceLimitExceededException.
+- **Generic algorithms** (TransitionSystemAlgorithms): Reachable, ReachabilityGraph, Deadlocks, IsDeadlockFree, IsNonblocking, IsReversible, Accepts, Generates, Traces, StronglyConnectedComponents and ToDeterministicFiniteAutomaton.
+- **Sequence execution with pipe operators:** Run<TState, TLabel> and SetRun<TState, TLabel>.
+  - `|` / Then are lenient: an undefined label leaves the run stuck and records FailedLabel.
+  - `>>` / Step are strict and throw UndefinedTransitionException. TryStep follows the Try pattern.
+  - Also: deconstruction and value equality.
+- **Entry points for runs:**
+  - DFA: Start, StartAt, Execute, TryExecute, TryStep, EnabledEvents, and the operators `dfa | e` and `dfa >> e`.
+  - NFA: `nfa.Start()` and `nfa | e`.
+  - EFA: `efa.Start()` and `efa.AsTransitionSystem()`.
+  - Petri nets: `net.Start(m0)`, `net.Fire(m0, params Transition[])`, TryFire, IsEnabled and WithInitialMarking.
+  - TDES ticks: TimedRun.Tick, Ticks and StepTicks.
+- **Petri structural analysis:**
+  - Incidence (IncidenceMatrices).
+  - Minimal-support P- and T-invariants (Farkas / Martínez–Silva).
+  - IsConservative, IsConsistent, IsStructurallyBounded, IsRepetitive and the invariant-coverage checks.
+  - MinimalSiphons, MinimalTraps, EmptySiphons and IsCommonerSatisfied.
+  - SatisfiesStateEquation, using an exact built-in ILP with no external dependency.
+  - Classify (NetClass) and the Is* class tests (ordinary, pure, state machine, marked graph, free choice, extended free choice, asymmetric choice).
+- **Petri behavioural analysis:**
+  - ReachabilityGraph / TryReachabilityGraph (PetriReachabilityGraph).
+  - MinimalCoverabilityGraph (PetriCoverabilityGraph; Karp–Miller with pruning, Reynier and Servais).
+  - IsBounded, Bound, IsKBounded and IsSafe.
+  - Liveness / LivenessLevels / IsLive (LivenessLevel L0–L4, or Unknown on unbounded nets).
+  - Deadlocks, IsDeadlockFree, IsReversible, HomeMarkings and TryHomeMarkings.
+- **Extended Petri nets:** ExtendedPetriNet wraps a PetriNet and adds inhibitor arcs (InhibitorArc), reset arcs (ResetArc) and place capacities. PetriNet.WithComplementaryPlaces performs the complementary-place transformation.
+- **Labelled Petri nets:** LabeledPetriNet, whose transitions carry AbstractEvent labels; unlabelled transitions are silent.
+  - ToNondeterministicFiniteAutomaton / ToDeterministicFiniteAutomaton convert it to an automaton.
+  - DeterministicFiniteAutomaton.ToPetriNet() builds a state-machine net from a DFA.
+- **GMEC supervision by place invariants:** Gmec, PetriNet.AddMonitors and MonitorResult, with IsAdmissible.
+- **Timed event graphs:** TimedEventGraph and TimedEventGraphArc, a data model ready for max-plus analysis.
+- **Modern C# conveniences:**
+  - PetriNets.Marking implements IReadOnlyDictionary<Place, uint?> and supports collection expressions (MarkingBuilder). It also gains Marking.Of, With, a name indexer, HasOmega and TokenCount.
+  - New PetriNetBuilder and PetriNet.Create.
+  - Deconstruct on Event, State, EfaTransition and DeterministicFiniteAutomaton.
+  - IEquatable<T> on Event, State, Transition and Arc.
+  - Event.Parse / TryParse.
+  - IFormattable on Event, Place, PetriNets.Transition and Marking. A null or unknown format specifier gives the same text as ToString().
+- **Documentation:** wiki/Pipe-operators-and-common-interfaces.md and new sections in wiki/Petri-nets.md.
+- **Tests:** about 530 new xUnit tests. They cover textbook examples and seeded random nets and automata checked against brute force.
+
+### Notes
+
+- PetriNets.Marking is now enumerable (as key/value pairs). Code that serialises a marking with a general-purpose serializer, or that inspects it as a collection, now sees its entries.
+- Not yet implemented: admissibility transformation of GMECs, diagnosis with basis markings (Cabasino, Giua and Seatzu), deadlock prevention for S³PR (Ezpeleta et al.), and SPN/GSPN.
+
 ## [3.0.1] - 2026-12-14
 
 The public and protected API changes are **additive only** (no existing signature was removed or changed).
@@ -97,5 +155,6 @@ Target framework is unchanged: `netstandard2.1`.
 | System.Numerics.Vectors | 4.6.0 | 4.6.0 |
 | System.Formats.Nrbf | — | **10.0.15** (new) |
 
+[Unreleased]: https://github.com/lacsed/UltraDES/compare/v3.0.1...HEAD
 [3.0.1]: https://github.com/lacsed/UltraDES/compare/3.0...v3.0.1
 [3.0.0]: https://github.com/lacsed/UltraDES/blob/master/CHANGELOG.md
