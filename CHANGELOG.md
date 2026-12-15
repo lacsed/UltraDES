@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 The package published on [nuget.org](https://www.nuget.org/packages/UltraDES) is `UltraDES`. The latest published version before 3.0.0 was **2.2.5.3** (11 August 2026); 3.0.0 was published on nuget.org on 6 December 2026. This repository historically used a four-part version (`2.2.5.3`); from 3.0.0 onwards the package uses a three-part SemVer version.
 
-## [Unreleased]
+## [3.1.0] - 2026-12-15
 
 The public and protected API changes are **additive only**. No existing signature was removed or changed. Some existing classes now implement extra interfaces, and the API check accepts a type that keeps its base class and only gains interfaces.
 
@@ -47,6 +47,10 @@ The public and protected API changes are **additive only**. No existing signatur
   - ToNondeterministicFiniteAutomaton / ToDeterministicFiniteAutomaton convert it to an automaton.
   - DeterministicFiniteAutomaton.ToPetriNet() builds a state-machine net from a DFA.
 - **GMEC supervision by place invariants:** Gmec, PetriNet.AddMonitors and MonitorResult, with IsAdmissible.
+- **Admissible GMECs** (Moody and Antsaklis 2000; Iordache and Antsaklis 2006): PetriNet.MakeAdmissible returns AdmissibleGmecResult with the transformation L' = R1 + R2·L, b' = R2·(b + 1) − 1 found by the exact ILP. PetriNet.AddAdmissibleMonitors transforms and enforces several constraints at once.
+- **Fault diagnosis with basis markings** (Cabasino, Giua and Seatzu 2010), namespace UltraDES.PetriNets.Diagnosis: BasisMarkingDiagnoser (minimal explanations, basis markings with j-vectors, diagnosis states 0–3 per fault class), BasisMarkingObserver for online use, and BasisReachabilityGraph (BRG) for bounded nets. The unobservable subnet must be acyclic.
+- **Deadlock prevention for S³PR nets** (Ezpeleta, Colom and Martínez 1995): S3prNet validates the S³PR structure and computes strict minimal siphons and their complementary sets. PreventDeadlocks (or PetriNet.PreventS3prDeadlocks) adds one monitor per strict minimal siphon and returns S3prPreventionResult.
+- **Stochastic Petri nets** (Molloy 1982; Ajmone Marsan, Balbo, Conte et al. 1984, 1995), namespace UltraDES.PetriNets.Stochastic: GeneralizedStochasticPetriNet with exponential timed transitions (constant, infinite-server or marking-dependent rates) and immediate transitions (weights and priorities). Solve removes vanishing markings, builds the ContinuousTimeMarkovChain of tangible markings and returns GspnSolution: steady-state probabilities, mean tokens, throughputs and predicate probabilities.
 - **Timed event graphs:** TimedEventGraph and TimedEventGraphArc, a data model ready for max-plus analysis.
 - **Modern C# conveniences:**
   - PetriNets.Marking implements IReadOnlyDictionary<Place, uint?> and supports collection expressions (MarkingBuilder). It also gains Marking.Of, With, a name indexer, HasOmega and TokenCount.
@@ -56,12 +60,13 @@ The public and protected API changes are **additive only**. No existing signatur
   - Event.Parse / TryParse.
   - IFormattable on Event, Place, PetriNets.Transition and Marking. A null or unknown format specifier gives the same text as ToString().
 - **Documentation:** wiki/Pipe-operators-and-common-interfaces.md and new sections in wiki/Petri-nets.md.
-- **Tests:** about 530 new xUnit tests. They cover textbook examples and seeded random nets and automata checked against brute force.
+- **Tests:** about 650 new xUnit tests. They cover textbook examples and seeded random nets and automata checked against brute force.
 
 ### Notes
 
 - PetriNets.Marking is now enumerable (as key/value pairs). Code that serialises a marking with a general-purpose serializer, or that inspects it as a collection, now sees its entries.
-- Not yet implemented: admissibility transformation of GMECs, diagnosis with basis markings (Cabasino, Giua and Seatzu), deadlock prevention for S³PR (Ezpeleta et al.), and SPN/GSPN.
+- Building from source requires the .NET 9 SDK (C# 13); the package itself targets netstandard2.1 and net8.0.
+- The admissible GMEC transformation and the S³PR policy are not maximally permissive in general. The GSPN solver uses dense matrices.
 
 ## [3.0.1] - 2026-12-14
 
@@ -155,6 +160,7 @@ Target framework is unchanged: `netstandard2.1`.
 | System.Numerics.Vectors | 4.6.0 | 4.6.0 |
 | System.Formats.Nrbf | — | **10.0.15** (new) |
 
-[Unreleased]: https://github.com/lacsed/UltraDES/compare/v3.0.1...HEAD
+[Unreleased]: https://github.com/lacsed/UltraDES/compare/v3.1.0...HEAD
+[3.1.0]: https://github.com/lacsed/UltraDES/compare/v3.0.1...v3.1.0
 [3.0.1]: https://github.com/lacsed/UltraDES/compare/3.0...v3.0.1
 [3.0.0]: https://github.com/lacsed/UltraDES/blob/master/CHANGELOG.md

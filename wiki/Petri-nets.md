@@ -145,8 +145,73 @@ bool admissible = controlled.IsAdmissible(uncontrollable: new[] { exit1 });
 
 - One monitor place is added per constraint, with incidence `Dc = −L·C` and initial marking `b − L·M0`. This follows Yamalidou, Moody, Lemmon and Antsaklis (1996) and Moody and Antsaklis (1998).
 - The monitor is maximally permissive when it is admissible, that is, when it never disables an uncontrollable transition and never observes an unobservable one.
-- Turning a non-admissible constraint into an admissible one is not implemented yet.
+- `MakeAdmissible` turns a non-admissible constraint into an admissible one (see below).
 - Self-loops of the plant are invisible to `C`, so the method assumes a pure net.
+
+### Admissible constraints
+
+```csharp
+var uncontrollable = new[] { t2, t3 };
+AdmissibleGmecResult r = net.MakeAdmissible(m0, gmec, uncontrollable);   // optional: unobservable, maxNodes
+if (r.IsFound)
+{
+    Gmec admissible = r.AdmissibleConstraint!;   // L' = R1 + R2·L, b' = R2·(b + 1) − 1
+    MonitorResult supervised = r.Supervise();    // monitors for the transformed constraint
+}
+MonitorResult all = net.AddAdmissibleMonitors(m0, uncontrollable, unobservable: null, gmec1, gmec2);
+```
+
+- This follows Moody and Antsaklis (2000) and Iordache and Antsaklis (2006, ch. 4). The method looks for an integer `R1 ≥ 0` and `R2 ≥ 1` such that `L'·C_uc ≤ 0`, `L'·C_uo = 0` and `L'·M0 ≤ b'`. Every marking that satisfies the transformed constraint also satisfies the original one.
+- The search uses the built-in exact ILP. `IsFound = false` with `IsConclusive = true` means that no transformation of this form exists; `IsConclusive = false` means that the node budget ran out.
+- The result is admissible but not maximally permissive in general.
+
+## Fault diagnosis with basis markings
+
+```csharp
+using UltraDES.PetriNets.Diagnosis;
+
+var labelled = new LabeledPetriNet(net, labels, m0);   // unlabelled transitions are unobservable
+var diagnoser = new BasisMarkingDiagnoser(labelled,
+    new Dictionary<string, IReadOnlyCollection<Transition>> { ["F1"] = new[] { fault1 } });
+DiagnosisState state = diagnoser.Diagnose(new[] { a, b })["F1"];   // NoFault, FaultPossible, FaultUncertain, FaultCertain
+var observer = diagnoser.CreateObserver();                       // online: observer.Observe(e); observer.Diagnose()
+var brg = diagnoser.BuildBasisReachabilityGraph();               // bounded nets only
+```
+
+- This is the method of Cabasino, Giua and Seatzu (2010). Only basis markings and the minimal explanations of unobservable transitions are kept, so the full reachability set is never enumerated.
+- The diagnosis states 0 to 3 follow Definition 4.1 of the paper, for each fault class.
+- The unobservable subnet must be acyclic; the constructor checks this.
+
+## Deadlock prevention for S³PR nets
+
+```csharp
+var s3pr = new S3prNet(net, idlePlaces, operationPlaces, resourcePlaces, m0);   // validates the S³PR structure
+var siphons = s3pr.StrictMinimalSiphons();
+S3prPreventionResult result = s3pr.PreventDeadlocks(verifyLiveness: true);
+// result.ControlledNet, result.InitialMarking, result.MonitorPlaces, result.Constraints, result.IsLive
+```
+
+- This is the policy of Ezpeleta, Colom and Martínez (1995). Each strict minimal siphon `S` gets one monitor that enforces `M([S]) ≤ M0(S) − 1`, where `[S]` is its complementary set, so no siphon can ever be emptied. For S³PR nets the controlled net is live.
+- `net.PreventS3prDeadlocks(...)` is a shortcut for the same steps.
+- The policy is not maximally permissive in general.
+
+## Stochastic Petri nets (SPN and GSPN)
+
+```csharp
+using UltraDES.PetriNets.Stochastic;
+
+var gspn = new GeneralizedStochasticPetriNet(net)
+    .WithTimedTransition(fail, rate: 1.0)
+    .WithTimedTransition(repair, rate: 3.0)
+    .WithImmediateTransition(choose, weight: 2.0, priority: 1);
+GspnSolution s = gspn.Solve(m0);
+double up = s.MeanTokens(upPlace);           // also Probability(m), Throughput(t), ProbabilityThat(m => ...)
+ContinuousTimeMarkovChain ctmc = s.Chain;    // generator over the tangible markings
+```
+
+- This follows Molloy (1982) and Ajmone Marsan, Balbo, Conte, Donatelli and Franceschinis (1995). Vanishing markings are removed exactly, and the steady state solves `πQ = 0`, `Σπ = 1`. Small chains use Gaussian elimination and large chains use power iteration on the uniformised chain.
+- Timed transitions may have constant, infinite-server or marking-dependent rates. Immediate transitions have weights and priorities.
+- For a reducible chain the result is the limiting distribution from `M0`. A cycle of immediate transitions with no exit (a timeless trap) throws an exception. The net must be bounded.
 
 ## Timed event graphs
 
