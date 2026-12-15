@@ -28,8 +28,10 @@ namespace UltraDES.PetriNets.Stochastic
             int n = rhs.Length;
             var a = (double[,])matrix.Clone();
             var b = (double[])rhs.Clone();
-            double scale = MaxAbs(a);
-            double threshold = 1e-14 * scale;
+            var scales = EquilibrateRows(a);
+            for (int i = 0; i < n; i++)
+                b[i] *= scales[i];
+            double threshold = 1e-14 * MaxAbs(a);
 
             for (int k = 0; k < n; k++)
             {
@@ -61,8 +63,11 @@ namespace UltraDES.PetriNets.Stochastic
             int m = rhs.GetLength(1);
             var a = (double[,])matrix.Clone();
             var b = (double[,])rhs.Clone();
-            double scale = MaxAbs(a);
-            double threshold = 1e-14 * scale;
+            var scales = EquilibrateRows(a);
+            for (int i = 0; i < n; i++)
+                for (int j = 0; j < m; j++)
+                    b[i, j] *= scales[i];
+            double threshold = 1e-14 * MaxAbs(a);
 
             for (int k = 0; k < n; k++)
             {
@@ -98,6 +103,37 @@ namespace UltraDES.PetriNets.Stochastic
             }
 
             return x;
+        }
+
+        /// <summary>
+        /// Scales each row of <paramref name="a"/> to unit maximum absolute entry (row equilibration), returning
+        /// the reciprocal row factors so the right-hand side can be scaled consistently. Equilibration keeps the
+        /// normalization equation <c>Σ π = 1</c> comparable in magnitude to the balance equations when rates
+        /// span several orders of magnitude.
+        /// </summary>
+        private static double[] EquilibrateRows(double[,] a)
+        {
+            int n = a.GetLength(0);
+            int cols = a.GetLength(1);
+            var scales = new double[n];
+            for (int i = 0; i < n; i++)
+            {
+                double max = 0.0;
+                for (int j = 0; j < cols; j++)
+                    if (Math.Abs(a[i, j]) > max) max = Math.Abs(a[i, j]);
+                if (max > 0.0)
+                {
+                    for (int j = 0; j < cols; j++)
+                        a[i, j] /= max;
+                    scales[i] = 1.0 / max;
+                }
+                else
+                {
+                    scales[i] = 1.0;
+                }
+            }
+
+            return scales;
         }
 
         private static double MaxAbs(double[,] a)
