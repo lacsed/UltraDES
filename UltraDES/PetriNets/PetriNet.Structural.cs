@@ -355,5 +355,143 @@ namespace UltraDES.PetriNets
 
             return StructuralSimplex.IsFeasible(a, b);
         }
+
+        /// <summary>
+        /// Enumerates all minimal siphons of this Petri net: inclusion-minimal non-empty subsets of places
+        /// <c>S ⊆ P</c> satisfying <c>•S ⊆ S•</c>.
+        /// </summary>
+        /// <param name="maxSiphons">
+        /// Maximum number of minimal siphons to collect before throwing an exception. Defaults to <c>100_000</c>.
+        /// </param>
+        /// <returns>
+        /// A deterministically ordered read-only list of minimal siphons, each sorted by place name
+        /// (<see cref="StringComparer.Ordinal"/>).
+        /// </returns>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// Thrown when <paramref name="maxSiphons"/> is less than or equal to zero.
+        /// </exception>
+        /// <exception cref="InvalidOperationException">
+        /// Thrown when the number of minimal siphons exceeds <paramref name="maxSiphons"/>.
+        /// </exception>
+        /// <remarks>
+        /// <para>
+        /// Uses the problem-partitioning algorithm of Cordone, Ferrarini, and Piroddi (2005) with maximal-siphon
+        /// reduction, unit propagation, and global minimality filtering.
+        /// </para>
+        /// <para>
+        /// References:
+        /// R. Cordone, L. Ferrarini, and L. Piroddi, "Enumeration algorithms for minimal siphons in Petri nets
+        /// based on place constraints", IEEE Transactions on Systems, Man, and Cybernetics—Part A 35(6), 844-856,
+        /// 2005. doi:10.1109/TSMCA.2005.851292;
+        /// T. Murata, "Petri nets: Properties, analysis and applications", Proceedings of the IEEE 77(4), 541-580,
+        /// 1989. doi:10.1109/5.24143
+        /// </para>
+        /// </remarks>
+        public IReadOnlyList<IReadOnlyCollection<Place>> MinimalSiphons(int maxSiphons = 100_000)
+        {
+            var inc = Incidence();
+            return StructuralSiphons.FindMinimalSiphons(inc, reversed: false, maxSiphons);
+        }
+
+        /// <summary>
+        /// Enumerates all minimal traps of this Petri net: inclusion-minimal non-empty subsets of places
+        /// <c>Q ⊆ P</c> satisfying <c>Q• ⊆ •Q</c>.
+        /// </summary>
+        /// <param name="maxTraps">
+        /// Maximum number of minimal traps to collect before throwing an exception. Defaults to <c>100_000</c>.
+        /// </param>
+        /// <returns>
+        /// A deterministically ordered read-only list of minimal traps, each sorted by place name
+        /// (<see cref="StringComparer.Ordinal"/>).
+        /// </returns>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// Thrown when <paramref name="maxTraps"/> is less than or equal to zero.
+        /// </exception>
+        /// <exception cref="InvalidOperationException">
+        /// Thrown when the number of minimal traps exceeds <paramref name="maxTraps"/>.
+        /// </exception>
+        /// <remarks>
+        /// Computed by duality as the minimal siphons of the reversed net (swapping pre- and post-incidence
+        /// relations; Cordone, Ferrarini, and Piroddi, 2005; Murata, 1989).
+        /// </remarks>
+        public IReadOnlyList<IReadOnlyCollection<Place>> MinimalTraps(int maxTraps = 100_000)
+        {
+            var inc = Incidence();
+            return StructuralSiphons.FindMinimalSiphons(inc, reversed: true, maxTraps);
+        }
+
+        /// <summary>
+        /// Returns all minimal siphons of this Petri net that are empty (contain zero tokens in every place) at
+        /// marking <paramref name="marking"/>.
+        /// </summary>
+        /// <param name="marking">The marking to inspect. Must not be <c>null</c>.</param>
+        /// <returns>
+        /// A deterministically ordered read-only list of minimal siphons whose places all carry <c>0</c> tokens at
+        /// <paramref name="marking"/>. Places marked with <c>ω</c> (<c>null</c>) are treated as non-empty.
+        /// </returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="marking"/> is <c>null</c>.</exception>
+        /// <remarks>
+        /// Once a siphon becomes empty it remains permanently empty under all firing sequences, so every transition
+        /// in its postset is permanently dead (Murata, 1989).
+        /// </remarks>
+        public IReadOnlyList<IReadOnlyCollection<Place>> EmptySiphons(Marking marking)
+        {
+            if (marking is null) throw new ArgumentNullException(nameof(marking));
+
+            var siphons = MinimalSiphons();
+            var empty = new List<IReadOnlyCollection<Place>>();
+            foreach (var siphon in siphons)
+            {
+                bool isEmpty = true;
+                foreach (var p in siphon)
+                {
+                    var tokens = marking[p];
+                    if (!tokens.HasValue || tokens.Value > 0u)
+                    {
+                        isEmpty = false;
+                        break;
+                    }
+                }
+                if (isEmpty)
+                    empty.Add(siphon);
+            }
+
+            return empty;
+        }
+
+        /// <summary>
+        /// Checks Commoner's siphon-trap property at marking <paramref name="marking"/>: every non-empty siphon
+        /// contains a trap that is marked (has at least one token) at <paramref name="marking"/>.
+        /// </summary>
+        /// <param name="marking">The initial or reference marking. Must not be <c>null</c>.</param>
+        /// <returns>
+        /// <c>true</c> if every minimal siphon contains a marked maximal trap at <paramref name="marking"/>
+        /// (including vacuously when the net has no siphons); otherwise, <c>false</c>.
+        /// </returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="marking"/> is <c>null</c>.</exception>
+        /// <remarks>
+        /// <para>
+        /// Evaluated by enumerating all minimal siphons via <see cref="MinimalSiphons(int)"/> and computing the
+        /// unique maximal trap contained inside each minimal siphon; a siphon contains a marked trap if and only if
+        /// its maximal contained trap is marked.
+        /// </para>
+        /// <para>
+        /// For ordinary Petri nets, Commoner's property guarantees deadlock-freedom; for free-choice (and extended
+        /// free-choice) nets it is both necessary and sufficient for liveness (Commoner's Theorem; Desel and
+        /// Esparza, 1995, Theorem 4.21). For weighted (non-ordinary) nets, a marked trap is not guaranteed to remain
+        /// marked under firing when token counts fall below arc weights.
+        /// </para>
+        /// <para>
+        /// Reference: J. Desel and J. Esparza, <em>Free Choice Petri Nets</em>, Cambridge University Press, 1995
+        /// (Theorem 4.21); T. Murata, "Petri nets: Properties, analysis and applications", Proceedings of the IEEE
+        /// 77(4), 541-580, 1989. doi:10.1109/5.24143
+        /// </para>
+        /// </remarks>
+        public bool IsCommonerSatisfied(Marking marking)
+        {
+            if (marking is null) throw new ArgumentNullException(nameof(marking));
+            var inc = Incidence();
+            return StructuralSiphons.IsCommonerSatisfied(inc, marking, maxSiphons: 100_000);
+        }
     }
 }
