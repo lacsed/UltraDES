@@ -28,6 +28,10 @@ Requirements:
 - Double click on the *UltraDES.sln* file.
 - Congratulations, you are ready to use UltraDES!
 
+## What's new in 3.1.0
+
+Version 3.1.0 targets netstandard2.1 and net8.0 and extends Petri nets with structural and behavioural analysis, extended arcs, labelled nets, GMEC monitors and their admissible transformation, basis-marking diagnosis, S³PR deadlock prevention, GSPN steady-state solution and timed event graphs. Automata and Petri nets share new interfaces, generic algorithms and pipe-style runs (`dfa | e`, `net.Start(m0) | t`). The API is additive only. See [CHANGELOG.md](CHANGELOG.md).
+
 ## What's new in 3.0.0
 
 Version 3.0.0 (the next NuGet release) adds compositional and symbolic (BDD) supervisor synthesis, a CIF importer, detectability, bisimulation, and complete XML documentation. Two existing methods change behaviour: `SerializeAutomaton` writes the ULDS v1 format (legacy `BinaryFormatter` files still load), and opacity defaults to `X0 = { InitialState }`. See [CHANGELOG.md](CHANGELOG.md) for the full list and migration notes.

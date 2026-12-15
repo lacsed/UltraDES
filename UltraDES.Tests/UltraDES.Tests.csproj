@@ -29,7 +29,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\UltraDES\UltraDES.csproj" />
+    <!-- The core multi-targets netstandard2.1 and net8.0. By default the tests use the net8.0 build; pass
+         -p:CoreTargetFramework=netstandard2.1 to run the same suite against the netstandard2.1 build. -->
+    <ProjectReference Include="..\UltraDES\UltraDES.csproj" Condition="'$(CoreTargetFramework)' == ''" />
+    <ProjectReference Include="..\UltraDES\UltraDES.csproj" Condition="'$(CoreTargetFramework)' != ''" SetTargetFramework="TargetFramework=$(CoreTargetFramework)" SkipGetTargetFrameworkProperties="true" />
   </ItemGroup>
 
 </Project>

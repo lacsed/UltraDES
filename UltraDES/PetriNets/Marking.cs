@@ -28,7 +28,7 @@ namespace UltraDES.PetriNets
     /// 541-580, 1989. doi:10.1109/5.24143
     /// </para>
     /// </remarks>
-    public class Marking:IEquatable<Marking>
+    public partial class Marking:IEquatable<Marking>
     {
         /// <summary>
         /// The dic

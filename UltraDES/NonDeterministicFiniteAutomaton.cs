@@ -37,7 +37,7 @@ namespace UltraDES
     /// </para>
     /// </remarks>
     [Serializable]
-    public class NondeterministicFiniteAutomaton
+    public partial class NondeterministicFiniteAutomaton
     {
         /// <summary>
         /// Gets the transition sequence of this automaton as supplied at construction.

@@ -34,7 +34,7 @@ namespace UltraDES.Efa;
 ///     .AddTransition("busy", finish, "idle", parts &lt; 2, parts.Increment());
 /// </code>
 /// </example>
-public sealed class ExtendedFiniteAutomaton
+public sealed partial class ExtendedFiniteAutomaton
 {
     private readonly List<string> _locations;
     private readonly Dictionary<string, int> _locationIndex;

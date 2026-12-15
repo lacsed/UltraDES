@@ -1,15 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>netstandard2.1</TargetFramework>
-    <LangVersion>12.0</LangVersion>
+    <TargetFrameworks>netstandard2.1;net8.0</TargetFrameworks>
+    <LangVersion>13.0</LangVersion>
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
     <PackageId>UltraDES</PackageId>
-    <Version>3.0.1</Version>
-    <PackageVersion>3.0.1</PackageVersion>
-    <AssemblyVersion>3.0.1.0</AssemblyVersion>
-    <FileVersion>3.0.1.0</FileVersion>
-    <InformationalVersion>3.0.1</InformationalVersion>
+    <Version>3.1.0</Version>
+    <PackageVersion>3.1.0</PackageVersion>
+    <AssemblyVersion>3.1.0.0</AssemblyVersion>
+    <FileVersion>3.1.0.0</FileVersion>
+    <InformationalVersion>3.1.0</InformationalVersion>
     <Authors>Developers of LACSED</Authors>
     <Company>LACSED | UFMG</Company>
     <Copyright>Copyright (c) LACSED | UFMG</Copyright>
@@ -19,7 +19,7 @@
     <RepositoryType>git</RepositoryType>
     <PackageTags>discrete-event-systems;supervisory-control;automata;DES;Ramadge-Wonham;Petri-nets;BDD;CIF;opacity;diagnosability;detectability;bisimulation;linqpad-samples</PackageTags>
     <NeutralLanguage>en</NeutralLanguage>
-    <PackageReleaseNotes>3.0.1 adds extended finite automata (UltraDES.Efa: plants and specifications with bounded integer variables, guards and updates; synthesis by flattening and by symbolic BDDs with readable per-event guards; CIF bridge; DiscreteClock helper) and discrete-time timed DES (UltraDES.Timed, Brandin and Wonham: timed transition graphs, forcible events, tick preemption, TDES controllability and supremal supervisor). The public API is additive only. 3.0.0 is a major feature release. The public API is additive, but two existing methods change behaviour: SerializeAutomaton writes the ULDS v1 format (DeserializeAutomaton still reads legacy BinaryFormatter files; obsolete SerializeAutomatonLegacy / DeserializeAutomatonLegacy keep the old writer/reader), and opacity (and detectability) default X0 is the automaton's initial state (pass initialStates for an explicit set). New: compositional and symbolic (BDD) supervisor synthesis, CIF import and data-based synthesis, detectability, bisimulation, and XML documentation. Fixes include Product, Determinize/Projection, controllability, I/O, Petri nets, opacity estimators, diagnosability and minimization. New dependency System.Formats.Nrbf 10.0.15; Microsoft.Bcl.HashCode is now 6.0.0. See CHANGELOG.md for the full list and migration notes.</PackageReleaseNotes>
+    <PackageReleaseNotes>3.1.0 targets netstandard2.1 and net8.0 (C# 13) and greatly extends Petri nets: structural analysis (P/T-invariants, siphons and traps, net classes, state equation with an exact built-in ILP), behavioural analysis (reachability and minimal coverability graphs, boundedness, liveness levels, deadlocks, reversibility, home markings), inhibitor/reset arcs and capacities, labelled nets and DFA conversion, GMEC monitors and the admissible GMEC transformation (Moody and Antsaklis), basis-marking fault diagnosis (Cabasino, Giua and Seatzu), S3PR deadlock prevention by siphon control (Ezpeleta, Colom and Martinez), GSPN/SPN to CTMC steady-state solution (Ajmone Marsan et al.) and a timed event graph model, plus conversions between models (Petri nets to automata, DFA to EFA systems, NFA to labelled nets, regular expressions, timed event graphs). New common interfaces (UltraDES.Systems) are implemented by automata and Petri nets, with generic algorithms and pipe-style runs (dfa | e, net.Start(m0) | t, strict &gt;&gt;). Modern C# conveniences include an enumerable Marking with collection expressions, PetriNetBuilder, Deconstruct, IEquatable, Event.Parse and IFormattable. The public API is additive only; PetriNets.Marking is now enumerable. Building from source needs the .NET 9 SDK. See CHANGELOG.md for the full list.</PackageReleaseNotes>
     <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
     <PackageReadmeFile>PACKAGE.md</PackageReadmeFile>
