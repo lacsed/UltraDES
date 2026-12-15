@@ -17,7 +17,7 @@ internal static class TestMatrices
     }
 
     public static MaxPlusVector RandomVector(Random rng, int n, bool integer)
-        => new(Enumerable.Range(0, n).Select(_ => Weight(rng, integer)));
+        => MaxPlusVector.FromValues(Enumerable.Range(0, n).Select(_ => Weight(rng, integer)));
 
     private static double Weight(Random rng, bool integer)
         => integer ? rng.Next(-5, 10) : Math.Round(rng.NextDouble() * 20 - 5, 3);

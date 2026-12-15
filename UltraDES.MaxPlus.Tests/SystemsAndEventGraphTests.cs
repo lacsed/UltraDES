@@ -27,7 +27,7 @@ public class SystemsAndEventGraphTests
 
     private static MaxPlus ε() => MaxPlus.Epsilon;
 
-    private static MaxPlusVector V(params double[] values) => new((IEnumerable<double>)values);
+    private static MaxPlusVector V(params double[] values) => MaxPlusVector.FromValues(values);
 
     [Fact]
     public void ImpulseResponse_IsTheMaxPlusConvolutionKernel()
@@ -61,7 +61,7 @@ public class SystemsAndEventGraphTests
                 TestMatrices.Random(rng, n, n, 0.6, true, everyRowFinite: true),
                 TestMatrices.Random(rng, n, p, 0.8, true, everyRowFinite: true),
                 TestMatrices.Random(rng, q, n, 0.8, true, everyRowFinite: true));
-            var z = Enumerable.Range(1, horizon).Select(k => new MaxPlusVector(Enumerable.Range(0, q).Select(_ => (double)(10 * k + rng.Next(0, 10))))).ToList();
+            var z = Enumerable.Range(1, horizon).Select(k => MaxPlusVector.FromValues(Enumerable.Range(0, q).Select(_ => (double)(10 * k + rng.Next(0, 10))))).ToList();
             var u = sys.JustInTimeInput(z);
 
             // Block Toeplitz residuation: u(j) = ∧_(k > j) H_(k-1-j) \ z(k).
@@ -72,12 +72,12 @@ public class SystemsAndEventGraphTests
                 for (var k = j + 1; k <= horizon; k++)
                 {
                     var r = h[k - 1 - j].GreatestSubsolution(z[k - 1]);
-                    expected = new MaxPlusVector(expected.Zip(r, (x, y) => Math.Min(x.Value, y.Value)));
+                    expected = MaxPlusVector.FromValues(expected.Zip(r, (x, y) => Math.Min(x.Value, y.Value)));
                 }
                 Assert.True(expected.ApproximatelyEquals(u[j], Tol));
             }
 
-            var finiteU = u.Select(v => new MaxPlusVector(v.Select(x => x.IsTop ? 1e6 : x.Value))).ToList();
+            var finiteU = u.Select(v => MaxPlusVector.FromValues(v.Select(x => x.IsTop ? 1e6 : x.Value))).ToList();
             var trace = sys.Simulate(MaxPlusVector.Epsilon(n), finiteU);
             for (var k = 1; k <= horizon; k++)
                 Assert.True(trace[k].Y.LessThanOrEqual(z[k - 1], Tol));
@@ -201,7 +201,7 @@ public class SystemsAndEventGraphTests
             Assert.True(teg.IsLive);
             var sys = teg.ToFirstOrderSystem();
             var steps = 8;
-            var inputs = Enumerable.Range(1, steps).Select(k => new MaxPlusVector(Enumerable.Range(0, p).Select(_ => (double)(3 * k + rng.Next(0, 4))))).ToList();
+            var inputs = Enumerable.Range(1, steps).Select(k => MaxPlusVector.FromValues(Enumerable.Range(0, p).Select(_ => (double)(3 * k + rng.Next(0, 4))))).ToList();
 
             // Brute-force dater recursion with an empty past (x(k) = u(k) = ε for k ≤ 0).
             var x = new double[steps + 1, n];

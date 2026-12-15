@@ -72,7 +72,7 @@ public class MatrixVectorTests
         Assert.Equal(MaxPlus.E, basis[2]);
         Assert.Equal(MaxPlus.Epsilon, basis[3]);
 
-        var fromDoubles = new MaxPlusVector(new[] { -0.0, 2.5, double.NegativeInfinity, double.PositiveInfinity });
+        var fromDoubles = MaxPlusVector.FromValues(new[] { -0.0, 2.5, double.NegativeInfinity, double.PositiveInfinity });
         Assert.Equal(MaxPlus.E, fromDoubles[0]);
         Assert.Equal(new MaxPlus(2.5), fromDoubles[1]);
         Assert.Equal(MaxPlus.Epsilon, fromDoubles[2]);
@@ -89,7 +89,7 @@ public class MatrixVectorTests
         Assert.Equal(MaxPlus.Epsilon, v.Min());
 
         Assert.Throws<ArgumentOutOfRangeException>(() => new MaxPlusVector(-1));
-        Assert.Throws<ArgumentOutOfRangeException>(() => new MaxPlusVector(new[] { double.NaN }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => MaxPlusVector.FromValues(new[] { double.NaN }));
         Assert.Throws<ArgumentOutOfRangeException>(() => MaxPlusVector.Basis(3, 3));
         Assert.Throws<ArgumentOutOfRangeException>(() => v[4]);
         Assert.Throws<ArgumentOutOfRangeException>(() => v.With(-1, 0));

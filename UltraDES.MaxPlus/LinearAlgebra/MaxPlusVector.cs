@@ -138,12 +138,69 @@ public sealed class MaxPlusVector : IEquatable<MaxPlusVector>, IReadOnlyList<Max
     /// The carrier values (<see cref="double.NegativeInfinity"/> for <c>ε</c>, <c>0</c> for <c>e</c>,
     /// <see cref="double.PositiveInfinity"/> for <c>⊤</c>). Negative zero is normalized to zero.
     /// </param>
+    /// <returns>The vector with the given entries.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="values"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">Any element is NaN.</exception>
-    /// <remarks>See Heidergott, Olsder and van der Woude (2006), Chapter 1.</remarks>
-    public MaxPlusVector(IEnumerable<double> values)
+    /// <remarks>
+    /// <para>
+    /// This is a factory method rather than a constructor on purpose: a constructor taking
+    /// <c>IEnumerable&lt;double&gt;</c> makes <c>new MaxPlusVector([7, 4])</c> ambiguous under the C# 12
+    /// overload rules for collection expressions (it competes with the
+    /// <see cref="MaxPlusVector(ReadOnlySpan{MaxPlus})"/> constructor). Collection expressions with
+    /// numeric literals bind to the <see cref="MaxPlus"/> constructors through the implicit conversion
+    /// <c>double → MaxPlus</c>.
+    /// </para>
+    /// <para>See Heidergott, Olsder and van der Woude (2006), Chapter 1.</para>
+    /// </remarks>
+    public static MaxPlusVector FromValues(IEnumerable<double> values)
     {
         if (values is null) throw new ArgumentNullException(nameof(values));
+        return new MaxPlusVector(CarrierFrom(values), takeOwnership: true);
+    }
+
+    /// <summary>Creates a max-plus vector from a span of carrier <see cref="double"/> values.</summary>
+    /// <param name="values">
+    /// The carrier values (<see cref="double.NegativeInfinity"/> for <c>ε</c>, <c>0</c> for <c>e</c>,
+    /// <see cref="double.PositiveInfinity"/> for <c>⊤</c>). Negative zero is normalized to zero.
+    /// </param>
+    /// <returns>The vector with the given entries.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Any element is NaN.</exception>
+    /// <remarks>See <see cref="FromValues(IEnumerable{double})"/>; Heidergott, Olsder and van der Woude (2006), Chapter 1.</remarks>
+    public static MaxPlusVector FromValues(ReadOnlySpan<double> values)
+    {
+        var data = new double[values.Length];
+        for (var i = 0; i < values.Length; i++)
+        {
+            var v = values[i];
+            if (double.IsNaN(v))
+                throw new ArgumentOutOfRangeException(nameof(values), v, $"Entry at index {i} is NaN.");
+            data[i] = v == 0.0 ? 0.0 : v;
+        }
+        return new MaxPlusVector(data, takeOwnership: true);
+    }
+
+    /// <summary>Creates a max-plus vector from an array of carrier <see cref="double"/> values.</summary>
+    /// <param name="values">
+    /// The carrier values (<see cref="double.NegativeInfinity"/> for <c>ε</c>, <c>0</c> for <c>e</c>,
+    /// <see cref="double.PositiveInfinity"/> for <c>⊤</c>). Negative zero is normalized to zero. The
+    /// array is copied.
+    /// </param>
+    /// <returns>The vector with the given entries.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="values"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Any element is NaN.</exception>
+    /// <remarks>
+    /// Exists so that <c>MaxPlusVector.FromValues(1, 2)</c> and arrays bind without ambiguity between the
+    /// span and sequence overloads. See <see cref="FromValues(IEnumerable{double})"/>; Heidergott, Olsder
+    /// and van der Woude (2006), Chapter 1.
+    /// </remarks>
+    public static MaxPlusVector FromValues(params double[] values)
+    {
+        if (values is null) throw new ArgumentNullException(nameof(values));
+        return FromValues(new ReadOnlySpan<double>(values));
+    }
+
+    private static double[] CarrierFrom(IEnumerable<double> values)
+    {
         var list = values is ICollection<double> c ? new List<double>(c.Count) : new List<double>();
         var idx = 0;
         foreach (var v in values)
@@ -153,7 +210,7 @@ public sealed class MaxPlusVector : IEquatable<MaxPlusVector>, IReadOnlyList<Max
             list.Add(v == 0.0 ? 0.0 : v);
             idx++;
         }
-        _data = list.ToArray();
+        return list.ToArray();
     }
 
     /// <summary>Creates a max-plus vector from a read-only span of <see cref="MaxPlus"/> scalars.</summary>
