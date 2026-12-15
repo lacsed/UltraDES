@@ -23,7 +23,7 @@ namespace UltraDES
     
 
     [Serializable]
-    public class Event : AbstractEvent
+    public partial class Event : AbstractEvent
     {
         /// <summary>
         /// The hashcode.

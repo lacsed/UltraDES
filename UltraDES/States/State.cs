@@ -22,7 +22,7 @@ namespace UltraDES
     /// <see cref="AbstractState.Marking"/> match. Instances are immutable in their alias and marking once constructed.
     /// </remarks>
     [Serializable]
-    public class State : AbstractState
+    public partial class State : AbstractState
     {
         /// <summary>
         /// Initializes a new instance of the <see cref="State"/> class with the specified alias and marking.

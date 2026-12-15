@@ -19,7 +19,7 @@ namespace UltraDES.PetriNets
     /// same alias represent the same place when used as keys in markings or Petri net adjacency structures.
     /// </remarks>
     [Serializable]
-    public class Place : Node, IEquatable<Place>
+    public partial class Place : Node, IEquatable<Place>
     {
         /// <summary>
         /// Initializes a new <see cref="Place"/> with the specified alias.
