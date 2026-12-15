@@ -5,6 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 The package published on [nuget.org](https://www.nuget.org/packages/UltraDES) is `UltraDES`. The latest published version before 3.0.0 was **2.2.5.3** (11 August 2026); 3.0.0 was published on nuget.org on 6 December 2026. This repository historically used a four-part version (`2.2.5.3`); from 3.0.0 onwards the package uses a three-part SemVer version.
 
+## [Unreleased]
+
+### Added
+
+- New package `UltraDES.MaxPlus` (project `UltraDES.MaxPlus`, targets netstandard2.1 and net8.0, version aligned with the core) for max-plus (tropical) algebra. The core package's API is unchanged.
+  - Semiring scalars `MaxPlus` and `MinPlus` (`readonly record struct`; ε, e and ⊤; parsing and formatting with ε/e; on net8.0 also generic math operator interfaces, `IParsable`, `ISpanFormattable` and `ISemiring<T>`), and `MaxPlusTolerance`.
+  - Immutable `MaxPlusMatrix` and `MaxPlusVector` with ⊕/⊗/power operators, collection expressions, deconstruction, `Parse`, transpose, identity and zero.
+  - Kleene star and plus (`Star`, `TryStar`, `Plus`), the least solution of x = A x ⊕ b (`SolveFixedPoint`), and residuation (`LeftDivide`, `RightDivide`, `GreatestSubsolution`, `TrySolveExactly`).
+  - Spectral theory (`Spectral`, `PrecedenceGraph`): irreducibility, Karp's maximum cycle mean, Howard policy iteration (cycle-time vector and bias, reducible matrices included), fundamental eigenvectors, critical graph, cyclicity and transient. The precedence graph follows the Baccelli convention: `A[i, j]` is the arc j → i.
+  - `MaxPlusLinearSystem` (x(k+1) = A x(k) ⊕ B u(k), y(k) = C x(k)) with simulation, impulse response, just-in-time control by residuation, and series, parallel and feedback connections.
+  - `TimedEventGraph` and `TegPlace` (string-named transitions and places): implicit and input matrices, liveness, first-order (companion) form, and cycle time.
+- Documentation in `wiki/Max-Plus-algebra.md` and a new test project `UltraDES.MaxPlus.Tests`.
+
 ## [3.0.1] - 2026-12-14
 
 The public and protected API changes are **additive only** (no existing signature was removed or changed).

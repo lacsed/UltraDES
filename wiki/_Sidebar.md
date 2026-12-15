@@ -12,5 +12,6 @@
 - [Regular expressions](Regular-expressions.md)
 - [Observer, diagnosability, and opacity](Observer-diagnosability-and-opacity.md)
 - [Petri nets](Petri-nets.md)
+- [Max-plus algebra](Max-Plus-algebra.md)
 - [Graph algorithms](Graph-algorithms.md)
 - [References](References.md)
