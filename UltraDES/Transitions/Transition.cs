@@ -21,7 +21,7 @@ namespace UltraDES
     /// <see cref="ValueTuple{T1, T2, T3}"/> instances as well as C# tuple deconstruction.
     /// </remarks>
     [Serializable]
-    public class Transition
+    public partial class Transition
     {
 
         /// <summary>

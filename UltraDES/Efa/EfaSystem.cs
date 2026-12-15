@@ -68,7 +68,7 @@ public enum EfaRole
 /// Console.WriteLine(symbolicSup.GetGuard(start1));
 /// </code>
 /// </example>
-public sealed class EfaSystem
+public sealed partial class EfaSystem
 {
     private readonly List<ExtendedFiniteAutomaton> _plants = new List<ExtendedFiniteAutomaton>();
     private readonly List<ExtendedFiniteAutomaton> _specifications = new List<ExtendedFiniteAutomaton>();

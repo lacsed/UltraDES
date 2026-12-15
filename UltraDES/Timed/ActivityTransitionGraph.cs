@@ -35,7 +35,7 @@ namespace UltraDES.Timed;
 /// DeterministicFiniteAutomaton ttg = atg.ToTimedTransitionGraph(); // 8 states
 /// </code>
 /// </example>
-public sealed class ActivityTransitionGraph
+public sealed partial class ActivityTransitionGraph
 {
     private readonly List<string> _activities;
     private readonly Dictionary<string, int> _index;

@@ -34,7 +34,7 @@ namespace UltraDES
     
 
     [Serializable]
-    public abstract class RegularExpression
+    public abstract partial class RegularExpression
     {
         /// <summary>
         /// Monotonically incremented counter used to generate unique state names (<c>I_n</c> and <c>F_n</c>)

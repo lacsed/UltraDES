@@ -29,7 +29,7 @@ namespace UltraDES.PetriNets
     /// 541-580, 1989. doi:10.1109/5.24143
     /// </para>
     /// </remarks>
-    public class PetriNet
+    public partial class PetriNet
     {
         /// <summary>
         /// Gets the name of this Petri net.

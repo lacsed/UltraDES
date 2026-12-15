@@ -171,7 +171,7 @@ public sealed class EfaUpdate
 /// to <see cref="Target"/> and applies <see cref="Updates"/> (Sköldstam, Åkesson and Fabian, CDC 2007,
 /// doi:10.1109/CDC.2007.4434894).
 /// </remarks>
-public sealed class EfaTransition
+public sealed partial class EfaTransition
 {
     internal EfaTransition(string source, AbstractEvent trigger, string target, EfaExpression guard, IReadOnlyList<EfaUpdate> updates)
     {

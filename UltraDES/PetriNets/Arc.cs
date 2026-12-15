@@ -12,7 +12,7 @@ namespace UltraDES.PetriNets
     /// This type does not validate the bipartite constraint at construction; validation is performed when building a
     /// <see cref="PetriNet"/>.
     /// </remarks>
-    public class Arc
+    public partial class Arc
     {
         /// <summary>
         /// Initializes a new directed <see cref="Arc"/> from <paramref name="n1"/> to <paramref name="n2"/> with the

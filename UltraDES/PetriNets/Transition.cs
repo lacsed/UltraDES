@@ -19,7 +19,7 @@ namespace UltraDES.PetriNets
     /// the same alias represent the same transition in a Petri net.
     /// </remarks>
     [Serializable]
-    public class Transition: Node, IEquatable<Transition>
+    public partial class Transition: Node, IEquatable<Transition>
     {
 
 
