@@ -9,14 +9,17 @@ The package published on [nuget.org](https://www.nuget.org/packages/UltraDES) is
 
 ### Added
 
-- New package `UltraDES.MaxPlus` (project `UltraDES.MaxPlus`, targets netstandard2.1 and net8.0, version aligned with the core) for max-plus (tropical) algebra. The core package's API is unchanged.
+- New package `UltraDES.MaxPlus` 3.1.0 (project `UltraDES.MaxPlus`, targets netstandard2.1 and net8.0, version aligned with the core and to be released together with UltraDES 3.1.0) for max-plus (tropical) algebra. The core package's API is unchanged.
   - Semiring scalars `MaxPlus` and `MinPlus` (`readonly record struct`; ε, e and ⊤; parsing and formatting with ε/e; on net8.0 also generic math operator interfaces, `IParsable`, `ISpanFormattable` and `ISemiring<T>`), and `MaxPlusTolerance`.
   - Immutable `MaxPlusMatrix` and `MaxPlusVector` with ⊕/⊗/power operators, collection expressions, deconstruction, `Parse`, transpose, identity and zero.
   - Kleene star and plus (`Star`, `TryStar`, `Plus`), the least solution of x = A x ⊕ b (`SolveFixedPoint`), and residuation (`LeftDivide`, `RightDivide`, `GreatestSubsolution`, `TrySolveExactly`).
   - Spectral theory (`Spectral`, `PrecedenceGraph`): irreducibility, Karp's maximum cycle mean, Howard policy iteration (cycle-time vector and bias, reducible matrices included), fundamental eigenvectors, critical graph, cyclicity and transient. The precedence graph follows the Baccelli convention: `A[i, j]` is the arc j → i.
   - `MaxPlusLinearSystem` (x(k+1) = A x(k) ⊕ B u(k), y(k) = C x(k)) with simulation, impulse response, just-in-time control by residuation, and series, parallel and feedback connections.
   - `TimedEventGraph` and `TegPlace` (string-named transitions and places): implicit and input matrices, liveness, first-order (companion) form, and cycle time.
-- Documentation in `wiki/Max-Plus-algebra.md` and a new test project `UltraDES.MaxPlus.Tests`.
+  - `MinPlusMatrix` (min-plus matrices with shortest-path star and the duality conversions) and, on net8.0, the generic `SemiringMatrix<T>` for any `ISemiring<T>`.
+  - `MaxPlusVector.FromValues` for raw `double` input; `new MaxPlusVector([7, 4])` compiles without ambiguity under C# 12.
+  - Heaps of pieces (Gaubert and Mairesse 1999): `HeapPiece`, `HeapModel` (piece morphisms, upper contour, height) and `HeapAutomaton` (worst-case heights and growth rate of the max-plus automaton built from an UltraDES `DeterministicFiniteAutomaton`, plus a guarded exhaustive best case).
+- Documentation in `wiki/Max-Plus-algebra.md` (including a Karp vs Howard benchmark), a new test project `UltraDES.MaxPlus.Tests`, and the `MaxPlusBenchmark` console project.
 
 ## [3.0.1] - 2026-12-14
 
