@@ -49,7 +49,7 @@ namespace UltraDES.PetriNets;
 /// are not supported and are rejected with <see cref="ArgumentException"/>.
 /// </para>
 /// </remarks>
-public sealed class ExtendedPetriNet : IDeterministicTransitionRelation<Marking, Transition>
+public sealed partial class ExtendedPetriNet : IDeterministicTransitionRelation<Marking, Transition>
 {
     private readonly List<Place> _places;
     private readonly List<Transition> _transitions;
