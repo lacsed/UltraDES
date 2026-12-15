@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>netstandard2.1;net8.0</TargetFrameworks>
+    <LangVersion>12.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <RootNamespace>UltraDES.MaxPlus</RootNamespace>
+    <PackageId>UltraDES.MaxPlus</PackageId>
+    <!-- The package version follows the UltraDES core package. -->
+    <Version>3.1.0</Version>
+    <PackageVersion>3.1.0</PackageVersion>
+    <AssemblyVersion>3.1.0.0</AssemblyVersion>
+    <FileVersion>3.1.0.0</FileVersion>
+    <InformationalVersion>3.1.0</InformationalVersion>
+    <Authors>Developers of LACSED</Authors>
+    <Company>LACSED | UFMG</Company>
+    <Copyright>Copyright (c) LACSED | UFMG</Copyright>
+    <Description>Max-plus (tropical) and min-plus algebra for UltraDES: semiring scalars, matrices and vectors, Kleene star, residuation, spectral theory (Karp and Howard algorithms, eigenvectors, critical graph, cyclicity, transient), max-plus linear systems with just-in-time control, timed event graphs, and heaps of pieces / heap automata built from UltraDES automata.</Description>
+    <PackageReleaseNotes>3.1.0 is the first release of UltraDES.MaxPlus, published together with UltraDES 3.1.0. See CHANGELOG.md in the repository.</PackageReleaseNotes>
+    <PackageProjectUrl>https://github.com/lacsed/UltraDES</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/lacsed/UltraDES</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageTags>max-plus;tropical;min-plus;discrete-event-systems;timed-event-graphs;Petri-nets;eigenvalue;Howard;Karp;DES</PackageTags>
+    <NeutralLanguage>en</NeutralLanguage>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
+    <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
+    <PackageReadmeFile>PACKAGE.md</PackageReadmeFile>
+    <PackageIcon>ultrades_nuget.png</PackageIcon>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\UltraDES\UltraDES.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\LICENSE" Pack="True" PackagePath="" />
+    <None Include="PACKAGE.md" Pack="True" PackagePath="" />
+    <None Include="..\imgs\ultrades_nuget.png" Pack="True" PackagePath="" />
+  </ItemGroup>
+
+</Project>

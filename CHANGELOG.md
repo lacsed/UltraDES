@@ -7,7 +7,9 @@ The package published on [nuget.org](https://www.nuget.org/packages/UltraDES) is
 
 ## [3.1.0] - 2026-12-15
 
-The public and protected API changes are **additive only**. No existing signature was removed or changed. Some existing classes now implement extra interfaces, and the API check accepts a type that keeps its base class and only gains interfaces.
+Released together: `UltraDES` 3.1.0 and the new `UltraDES.MaxPlus` 3.1.0.
+
+The public and protected API changes of the core are **additive only**. No existing signature was removed or changed. Some existing classes now implement extra interfaces, and the API check accepts a type that keeps its base class and only gains interfaces.
 
 ### Added
 
@@ -68,6 +70,17 @@ The public and protected API changes are **additive only**. No existing signatur
   - IFormattable on Event, Place, PetriNets.Transition and Marking. A null or unknown format specifier gives the same text as ToString().
 - **Documentation:** wiki/Pipe-operators-and-common-interfaces.md, wiki/Model-conversions.md and new sections in wiki/Petri-nets.md.
 - **Tests:** about 680 new xUnit tests. They cover textbook examples and seeded random nets and automata checked against brute force.
+- **New package `UltraDES.MaxPlus` 3.1.0** (project `UltraDES.MaxPlus`, targets netstandard2.1 and net8.0, version aligned with the core, released together with UltraDES 3.1.0) for max-plus (tropical) algebra. The core package API is not affected by this package.
+  - Semiring scalars `MaxPlus` and `MinPlus` (`readonly record struct`; ε, e and ⊤; parsing and formatting with ε/e; on net8.0 also generic math operator interfaces, `IParsable`, `ISpanFormattable` and `ISemiring<T>`), and `MaxPlusTolerance`.
+  - Immutable `MaxPlusMatrix` and `MaxPlusVector` with ⊕/⊗/power operators, collection expressions, deconstruction, `Parse`, transpose, identity and zero.
+  - Kleene star and plus (`Star`, `TryStar`, `Plus`), the least solution of x = A x ⊕ b (`SolveFixedPoint`), and residuation (`LeftDivide`, `RightDivide`, `GreatestSubsolution`, `TrySolveExactly`).
+  - Spectral theory (`Spectral`, `PrecedenceGraph`): irreducibility, Karp's maximum cycle mean, Howard policy iteration (cycle-time vector and bias, reducible matrices included), fundamental eigenvectors, critical graph, cyclicity and transient. The precedence graph follows the Baccelli convention: `A[i, j]` is the arc j → i.
+  - `MaxPlusLinearSystem` (x(k+1) = A x(k) ⊕ B u(k), y(k) = C x(k)) with simulation, impulse response, just-in-time control by residuation, and series, parallel and feedback connections.
+  - `TimedEventGraph` and `TegPlace` (string-named transitions and places): implicit and input matrices, liveness, first-order (companion) form, and cycle time.
+  - `MinPlusMatrix` (min-plus matrices with shortest-path star and the duality conversions) and, on net8.0, the generic `SemiringMatrix<T>` for any `ISemiring<T>`.
+  - `MaxPlusVector.FromValues` for raw `double` input; `new MaxPlusVector([7, 4])` compiles without ambiguity under C# 12.
+  - Heaps of pieces (Gaubert and Mairesse 1999): `HeapPiece`, `HeapModel` (piece morphisms, upper contour, height) and `HeapAutomaton` (worst-case heights and growth rate of the max-plus automaton built from an UltraDES `DeterministicFiniteAutomaton`, plus a guarded exhaustive best case).
+- Documentation in `wiki/Max-Plus-algebra.md` (including a Karp vs Howard benchmark), a new test project `UltraDES.MaxPlus.Tests`, and the `MaxPlusBenchmark` console project.
 
 ### Notes
 

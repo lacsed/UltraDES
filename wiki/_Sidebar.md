@@ -14,5 +14,6 @@
 - [Petri nets](Petri-nets.md)
 - [Pipe operators and common interfaces](Pipe-operators-and-common-interfaces.md)
 - [Model conversions](Model-conversions.md)
+- [Max-plus algebra](Max-Plus-algebra.md)
 - [Graph algorithms](Graph-algorithms.md)
 - [References](References.md)

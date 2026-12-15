@@ -13,8 +13,9 @@
 7. [Regular expressions](Regular-expressions.md)
 8. [Observer, diagnosability, and opacity](Observer-diagnosability-and-opacity.md)
 9. [Petri nets](Petri-nets.md) and [pipe operators and common interfaces](Pipe-operators-and-common-interfaces.md); see also [model conversions](Model-conversions.md)
-10. [Graph algorithms](Graph-algorithms.md)
-11. [References](References.md)
+10. [Max-plus algebra (UltraDES.MaxPlus package)](Max-Plus-algebra.md)
+11. [Graph algorithms](Graph-algorithms.md)
+12. [References](References.md)
 
 ## Conventions used in this wiki
 
