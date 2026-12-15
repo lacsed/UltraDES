@@ -493,5 +493,444 @@ namespace UltraDES.PetriNets
             var inc = Incidence();
             return StructuralSiphons.IsCommonerSatisfied(inc, marking, maxSiphons: 100_000);
         }
+
+        private const int DefaultStateEquationMaxNodes = 10_000;
+
+        /// <summary>
+        /// Decides whether there exists a non-negative integer firing-count vector <c>x ∈ ℕ^|T|</c> satisfying the
+        /// Petri net state equation <c>target = m0 + C · x</c>, using a default branch-and-bound node budget of
+        /// <c>10_000</c>.
+        /// </summary>
+        /// <param name="m0">The initial finite marking. Must not be <c>null</c> or contain <c>ω</c>.</param>
+        /// <param name="target">The target finite marking. Must not be <c>null</c> or contain <c>ω</c>.</param>
+        /// <returns>
+        /// A <see cref="StateEquationResult"/> indicating feasibility, conclusiveness, and a witness firing-count
+        /// vector when feasible.
+        /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// Thrown when <paramref name="m0"/> or <paramref name="target"/> is <c>null</c>.
+        /// </exception>
+        /// <exception cref="ArgumentException">
+        /// Thrown when <paramref name="m0"/> or <paramref name="target"/> contains <c>ω</c> (<c>null</c>).
+        /// </exception>
+        /// <exception cref="OverflowException">
+        /// Thrown if a witness firing count exceeds <see cref="int.MaxValue"/>.
+        /// </exception>
+        /// <remarks>
+        /// <para>
+        /// Feasibility of the state equation is a <em>necessary</em>, but in general <em>not sufficient</em>,
+        /// condition for reachability of <paramref name="target"/> from <paramref name="m0"/> (Murata, 1989, §VI-B).
+        /// Conversely, a conclusive infeasible result (<see cref="StateEquationResult.IsFeasible"/> is <c>false</c>
+        /// and <see cref="StateEquationResult.IsConclusive"/> is <c>true</c>) proves that <paramref name="target"/>
+        /// is unreachable from <paramref name="m0"/>.
+        /// </para>
+        /// <para>
+        /// Solved via an exact internal integer linear program (Hermite normal form Diophantine pre-check, root
+        /// Gomory fractional cuts, and best-first branch-and-bound backed by exact rational Simplex).
+        /// </para>
+        /// <para>
+        /// Reference: T. Murata, "Petri nets: Properties, analysis and applications", Proceedings of the IEEE 77(4),
+        /// 541-580, 1989 (§VI-B). doi:10.1109/5.24143
+        /// </para>
+        /// </remarks>
+        public StateEquationResult SatisfiesStateEquation(Marking m0, Marking target) =>
+            SatisfiesStateEquation(m0, target, DefaultStateEquationMaxNodes);
+
+        /// <summary>
+        /// Decides whether there exists a non-negative integer firing-count vector <c>x ∈ ℕ^|T|</c> satisfying the
+        /// Petri net state equation <c>target = m0 + C · x</c>, exploring at most <paramref name="maxNodes"/>
+        /// branch-and-bound nodes.
+        /// </summary>
+        /// <param name="m0">The initial finite marking. Must not be <c>null</c> or contain <c>ω</c>.</param>
+        /// <param name="target">The target finite marking. Must not be <c>null</c> or contain <c>ω</c>.</param>
+        /// <param name="maxNodes">Maximum number of branch-and-bound nodes to explore. Must be positive.</param>
+        /// <returns>
+        /// A <see cref="StateEquationResult"/> whose <see cref="StateEquationResult.IsConclusive"/> is <c>false</c>
+        /// if <paramref name="maxNodes"/> is exhausted before deciding feasibility.
+        /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// Thrown when <paramref name="m0"/> or <paramref name="target"/> is <c>null</c>.
+        /// </exception>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// Thrown when <paramref name="maxNodes"/> is less than or equal to zero.
+        /// </exception>
+        /// <exception cref="ArgumentException">
+        /// Thrown when <paramref name="m0"/> or <paramref name="target"/> contains <c>ω</c> (<c>null</c>).
+        /// </exception>
+        /// <exception cref="OverflowException">
+        /// Thrown if a witness firing count exceeds <see cref="int.MaxValue"/>.
+        /// </exception>
+        /// <remarks>
+        /// Feasibility of the state equation is necessary, not sufficient, for reachability; conclusive infeasibility
+        /// proves unreachability (Murata, 1989, §VI-B).
+        /// </remarks>
+        public StateEquationResult SatisfiesStateEquation(Marking m0, Marking target, int maxNodes)
+        {
+            if (m0 is null) throw new ArgumentNullException(nameof(m0));
+            if (target is null) throw new ArgumentNullException(nameof(target));
+            if (maxNodes <= 0)
+                throw new ArgumentOutOfRangeException(nameof(maxNodes), "Node limit must be positive.");
+
+            ValidateFiniteMarking(m0, nameof(m0));
+            ValidateFiniteMarking(target, nameof(target));
+
+            var inc = Incidence();
+            int m = inc.Places.Count;
+            int n = inc.Transitions.Count;
+
+            // Any place present in m0 or target that does not belong to this net cannot change tokens.
+            foreach (var (p, v) in m0.Values)
+            {
+                if (!_places.Contains(p) && v != target[p])
+                    return new StateEquationResult(IsFeasible: false, IsConclusive: true, FiringCountVector: null);
+            }
+            foreach (var (p, v) in target.Values)
+            {
+                if (!_places.Contains(p) && v != m0[p])
+                    return new StateEquationResult(IsFeasible: false, IsConclusive: true, FiringCountVector: null);
+            }
+
+            var rhs = new long[m];
+            for (int i = 0; i < m; i++)
+            {
+                var p = inc.Places[i];
+                var m0Val = m0[p];
+                var tVal = target[p];
+                if (!m0Val.HasValue)
+                    throw new ArgumentException($"Initial marking contains ω at place '{p}'.", nameof(m0));
+                if (!tVal.HasValue)
+                    throw new ArgumentException($"Target marking contains ω at place '{p}'.", nameof(target));
+                rhs[i] = (long)tVal.Value - (long)m0Val.Value;
+            }
+
+            var ilpResult = StructuralIlpSolver.SolveNonNegativeIntegerEquality(inc.C, rhs, maxNodes);
+            switch (ilpResult.Status)
+            {
+                case StructuralIlpStatus.Feasible:
+                {
+                    var vector = new Dictionary<Transition, int>(n);
+                    var sol = ilpResult.Solution!;
+                    for (int j = 0; j < n; j++)
+                    {
+                        if (sol[j] > int.MaxValue)
+                            throw new OverflowException($"Firing count for transition '{inc.Transitions[j]}' exceeds Int32.MaxValue.");
+                        vector[inc.Transitions[j]] = (int)sol[j];
+                    }
+                    return new StateEquationResult(IsFeasible: true, IsConclusive: true, FiringCountVector: vector);
+                }
+
+                case StructuralIlpStatus.Infeasible:
+                    return new StateEquationResult(IsFeasible: false, IsConclusive: true, FiringCountVector: null);
+
+                default:
+                    return new StateEquationResult(IsFeasible: false, IsConclusive: false, FiringCountVector: null);
+            }
+        }
+
+        private static void ValidateFiniteMarking(Marking marking, string paramName)
+        {
+            foreach (var (p, val) in marking.Values)
+            {
+                if (!val.HasValue)
+                    throw new ArgumentException($"Marking contains ω at place '{p}', which is not supported by the state equation.", paramName);
+            }
+        }
+
+        /// <summary>
+        /// Determines whether this Petri net is ordinary: every positively weighted arc has weight equal to <c>1</c>.
+        /// </summary>
+        /// <returns><c>true</c> if every positively weighted arc has weight <c>1</c>; otherwise, <c>false</c>.</returns>
+        /// <remarks>
+        /// Reference: T. Murata, "Petri nets: Properties, analysis and applications", Proceedings of the IEEE 77(4),
+        /// 541-580, 1989 (§II, §IV-A). doi:10.1109/5.24143
+        /// </remarks>
+        public bool IsOrdinary()
+        {
+            foreach (var (x, y) in Arcs)
+            {
+                uint w = Weight(x, y);
+                if (w > 1u) return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Determines whether this Petri net is pure (self-loop free): no place <c>p</c> and transition <c>t</c>
+        /// have both a positively weighted input arc <c>(p, t)</c> and a positively weighted output arc <c>(t, p)</c>.
+        /// </summary>
+        /// <returns><c>true</c> if the net contains no self-loops; otherwise, <c>false</c>.</returns>
+        /// <remarks>
+        /// Does not require the net to be ordinary. Reference: T. Murata, "Petri nets: Properties, analysis and
+        /// applications", Proceedings of the IEEE 77(4), 541-580, 1989 (§II). doi:10.1109/5.24143
+        /// </remarks>
+        public bool IsPure()
+        {
+            foreach (var p in _places)
+            {
+                foreach (var t in _transitions)
+                {
+                    if (Weight(p, t) > 0u && Weight(t, p) > 0u)
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Determines whether this Petri net is a state machine (S-net): an <em>ordinary</em> net in which every
+        /// transition has exactly one input place and exactly one output place (<c>|•t| = |t•| = 1</c>).
+        /// </summary>
+        /// <returns><c>true</c> if the net is an ordinary state machine; otherwise, <c>false</c>.</returns>
+        /// <remarks>
+        /// Requires <see cref="IsOrdinary"/>. References: T. Murata, Proc. IEEE 77(4), 1989 (§IV-A);
+        /// J. Desel and J. Esparza, <em>Free Choice Petri Nets</em>, Cambridge University Press, 1995.
+        /// </remarks>
+        public bool IsStateMachine()
+        {
+            var inc = Incidence();
+            return IsOrdinaryFromIncidence(inc) && IsStateMachineCore(inc);
+        }
+
+        /// <summary>
+        /// Determines whether this Petri net is a marked graph (T-net / event graph): an <em>ordinary</em> net in
+        /// which every place has exactly one input transition and exactly one output transition (<c>|•p| = |p•| = 1</c>).
+        /// </summary>
+        /// <returns><c>true</c> if the net is an ordinary marked graph; otherwise, <c>false</c>.</returns>
+        /// <remarks>
+        /// Requires <see cref="IsOrdinary"/>. References: T. Murata, Proc. IEEE 77(4), 1989 (§IV-A);
+        /// J. Desel and J. Esparza, <em>Free Choice Petri Nets</em>, Cambridge University Press, 1995.
+        /// </remarks>
+        public bool IsMarkedGraph()
+        {
+            var inc = Incidence();
+            return IsOrdinaryFromIncidence(inc) && IsMarkedGraphCore(inc);
+        }
+
+        /// <summary>
+        /// Determines whether this Petri net is a free-choice (FC) net: an <em>ordinary</em> net in which for every
+        /// place <c>p</c> with <c>|p•| &gt; 1</c>, <c>•(p•) = {p}</c> (equivalently, every arc <c>(p, t)</c>
+        /// satisfies <c>p• = {t}</c> or <c>•t = {p}</c>).
+        /// </summary>
+        /// <returns><c>true</c> if the net is an ordinary free-choice net; otherwise, <c>false</c>.</returns>
+        /// <remarks>
+        /// Requires <see cref="IsOrdinary"/>. References: T. Murata, Proc. IEEE 77(4), 1989 (§IV-A);
+        /// J. Desel and J. Esparza, <em>Free Choice Petri Nets</em>, Cambridge University Press, 1995.
+        /// </remarks>
+        public bool IsFreeChoice()
+        {
+            var inc = Incidence();
+            return IsOrdinaryFromIncidence(inc) && IsFreeChoiceCore(inc);
+        }
+
+        /// <summary>
+        /// Determines whether this Petri net is an extended free-choice (EFC) net: an <em>ordinary</em> net in
+        /// which for all places <c>p1, p2</c>, <c>p1• ∩ p2• ≠ ∅ ⇒ p1• = p2•</c>.
+        /// </summary>
+        /// <returns><c>true</c> if the net is an ordinary extended free-choice net; otherwise, <c>false</c>.</returns>
+        /// <remarks>
+        /// Requires <see cref="IsOrdinary"/>. References: T. Murata, Proc. IEEE 77(4), 1989 (§IV-A);
+        /// J. Desel and J. Esparza, <em>Free Choice Petri Nets</em>, Cambridge University Press, 1995 (Def. 2.2).
+        /// </remarks>
+        public bool IsExtendedFreeChoice()
+        {
+            var inc = Incidence();
+            return IsOrdinaryFromIncidence(inc) && IsExtendedFreeChoiceCore(inc);
+        }
+
+        /// <summary>
+        /// Determines whether this Petri net is an asymmetric-choice (AC / simple) net: an <em>ordinary</em> net in
+        /// which for all places <c>p1, p2</c>, <c>p1• ∩ p2• ≠ ∅ ⇒ p1• ⊆ p2•</c> or <c>p2• ⊆ p1•</c>.
+        /// </summary>
+        /// <returns><c>true</c> if the net is an ordinary asymmetric-choice net; otherwise, <c>false</c>.</returns>
+        /// <remarks>
+        /// Requires <see cref="IsOrdinary"/>. References: T. Murata, Proc. IEEE 77(4), 1989 (§IV-A);
+        /// J. Desel and J. Esparza, <em>Free Choice Petri Nets</em>, Cambridge University Press, 1995.
+        /// </remarks>
+        public bool IsAsymmetricChoice()
+        {
+            var inc = Incidence();
+            return IsOrdinaryFromIncidence(inc) && IsAsymmetricChoiceCore(inc);
+        }
+
+        /// <summary>
+        /// Computes all structural <see cref="NetClass"/> flags that apply to this Petri net.
+        /// </summary>
+        /// <returns>
+        /// A bitwise combination of <see cref="NetClass"/> flags describing the structural subclasses and
+        /// conservation/consistency properties of this net.
+        /// </returns>
+        /// <remarks>
+        /// <para>
+        /// <see cref="NetClass.StateMachine"/>, <see cref="NetClass.MarkedGraph"/>, <see cref="NetClass.FreeChoice"/>,
+        /// <see cref="NetClass.ExtendedFreeChoice"/>, and <see cref="NetClass.AsymmetricChoice"/> are set only when
+        /// <see cref="NetClass.Ordinary"/> holds.
+        /// </para>
+        /// <para>
+        /// References: T. Murata, "Petri nets: Properties, analysis and applications", Proceedings of the IEEE 77(4),
+        /// 541-580, 1989 (§IV-A, §IV-D). doi:10.1109/5.24143;
+        /// J. Desel and J. Esparza, <em>Free Choice Petri Nets</em>, Cambridge University Press, 1995.
+        /// </para>
+        /// </remarks>
+        public NetClass Classify()
+        {
+            var inc = Incidence();
+            var cls = NetClass.None;
+
+            bool ordinary = IsOrdinaryFromIncidence(inc);
+            if (ordinary) cls |= NetClass.Ordinary;
+            if (IsPureFromIncidence(inc)) cls |= NetClass.Pure;
+
+            if (ordinary)
+            {
+                if (IsStateMachineCore(inc)) cls |= NetClass.StateMachine;
+                if (IsMarkedGraphCore(inc)) cls |= NetClass.MarkedGraph;
+                if (IsFreeChoiceCore(inc)) cls |= NetClass.FreeChoice;
+                if (IsExtendedFreeChoiceCore(inc)) cls |= NetClass.ExtendedFreeChoice;
+                if (IsAsymmetricChoiceCore(inc)) cls |= NetClass.AsymmetricChoice;
+            }
+
+            if (IsConservative()) cls |= NetClass.Conservative;
+            if (IsConsistent()) cls |= NetClass.Consistent;
+
+            return cls;
+        }
+
+        private static bool IsOrdinaryFromIncidence(IncidenceMatrices inc)
+        {
+            int m = inc.Places.Count;
+            int n = inc.Transitions.Count;
+            for (int i = 0; i < m; i++)
+                for (int j = 0; j < n; j++)
+                    if (inc.Pre[i, j] > 1 || inc.Post[i, j] > 1)
+                        return false;
+            return true;
+        }
+
+        private static bool IsPureFromIncidence(IncidenceMatrices inc)
+        {
+            int m = inc.Places.Count;
+            int n = inc.Transitions.Count;
+            for (int i = 0; i < m; i++)
+                for (int j = 0; j < n; j++)
+                    if (inc.Pre[i, j] > 0 && inc.Post[i, j] > 0)
+                        return false;
+            return true;
+        }
+
+        private static bool IsStateMachineCore(IncidenceMatrices inc)
+        {
+            int m = inc.Places.Count;
+            int n = inc.Transitions.Count;
+            for (int j = 0; j < n; j++)
+            {
+                int inPlaces = 0, outPlaces = 0;
+                for (int i = 0; i < m; i++)
+                {
+                    if (inc.Pre[i, j] > 0) inPlaces++;
+                    if (inc.Post[i, j] > 0) outPlaces++;
+                }
+                if (inPlaces != 1 || outPlaces != 1) return false;
+            }
+            return true;
+        }
+
+        private static bool IsMarkedGraphCore(IncidenceMatrices inc)
+        {
+            int m = inc.Places.Count;
+            int n = inc.Transitions.Count;
+            for (int i = 0; i < m; i++)
+            {
+                int inTrans = 0, outTrans = 0;
+                for (int j = 0; j < n; j++)
+                {
+                    if (inc.Post[i, j] > 0) inTrans++;
+                    if (inc.Pre[i, j] > 0) outTrans++;
+                }
+                if (inTrans != 1 || outTrans != 1) return false;
+            }
+            return true;
+        }
+
+        private static bool IsFreeChoiceCore(IncidenceMatrices inc)
+        {
+            int m = inc.Places.Count;
+            int n = inc.Transitions.Count;
+
+            var transInDegree = new int[n];
+            for (int j = 0; j < n; j++)
+            {
+                int cnt = 0;
+                for (int i = 0; i < m; i++)
+                    if (inc.Pre[i, j] > 0) cnt++;
+                transInDegree[j] = cnt;
+            }
+
+            for (int i = 0; i < m; i++)
+            {
+                int outDegree = 0;
+                for (int j = 0; j < n; j++)
+                    if (inc.Pre[i, j] > 0) outDegree++;
+
+                if (outDegree > 1)
+                {
+                    for (int j = 0; j < n; j++)
+                    {
+                        if (inc.Pre[i, j] > 0 && transInDegree[j] != 1)
+                            return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        private static bool IsExtendedFreeChoiceCore(IncidenceMatrices inc)
+        {
+            int m = inc.Places.Count;
+            int n = inc.Transitions.Count;
+
+            for (int i = 0; i < m; i++)
+            {
+                for (int k = i + 1; k < m; k++)
+                {
+                    bool shares = false;
+                    bool identical = true;
+                    for (int j = 0; j < n; j++)
+                    {
+                        bool a = inc.Pre[i, j] > 0;
+                        bool b = inc.Pre[k, j] > 0;
+                        if (a && b) shares = true;
+                        if (a != b) identical = false;
+                    }
+                    if (shares && !identical) return false;
+                }
+            }
+            return true;
+        }
+
+        private static bool IsAsymmetricChoiceCore(IncidenceMatrices inc)
+        {
+            int m = inc.Places.Count;
+            int n = inc.Transitions.Count;
+
+            for (int i = 0; i < m; i++)
+            {
+                for (int k = i + 1; k < m; k++)
+                {
+                    bool shares = false;
+                    bool iSubsetK = true;
+                    bool kSubsetI = true;
+                    for (int j = 0; j < n; j++)
+                    {
+                        bool a = inc.Pre[i, j] > 0;
+                        bool b = inc.Pre[k, j] > 0;
+                        if (a && b) shares = true;
+                        if (a && !b) iSubsetK = false;
+                        if (b && !a) kSubsetI = false;
+                    }
+                    if (shares && !iSubsetK && !kSubsetI) return false;
+                }
+            }
+            return true;
+        }
     }
 }
