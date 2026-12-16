@@ -419,6 +419,12 @@ public class LegacyBinaryWriterTests
                 "System.Collections, Version=8.0.0.0",
                 $"System.Collections, Version={runtimeCollectionsVer}.0.0.0");
 
+        // The v3 fixtures were written with assembly version 3.1.0.0; BinaryFormatter embeds the assembly version
+        // of UltraDES in the library records, so map it to the version of the assembly under test.
+        var ultraDesVersion = typeof(DFA).Assembly.GetName().Version!;
+        var ultraDesVersionText = $"UltraDES, Version={ultraDesVersion.Major}.{ultraDesVersion.Minor}.{ultraDesVersion.Build}.{ultraDesVersion.Revision}";
+        expectedFixtureBytes = ReplaceAscii(expectedFixtureBytes, "UltraDES, Version=3.1.0.0", ultraDesVersionText);
+
         AssertEqualBytes(expectedFixtureBytes, writerBytes);
         AssertByteForByteMatchesBinaryFormatter(expected);
 
