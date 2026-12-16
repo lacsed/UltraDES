@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 The package published on [nuget.org](https://www.nuget.org/packages/UltraDES) is `UltraDES`. The latest published version before 3.0.0 was **2.2.5.3** (11 August 2026); 3.0.0 was published on nuget.org on 6 December 2026. This repository historically used a four-part version (`2.2.5.3`); from 3.0.0 onwards the package uses a three-part SemVer version.
 
+## [3.1.2] - 2026-12-16
+
+Bug-fix release for UltraDES 3.1.1, with UltraDES.MaxPlus 3.1.2 kept aligned. The public API is unchanged.
+
+### Fixed
+
+- **Legacy binary files with BitArray on .NET 10:** loading a legacy BinaryFormatter file whose automaton stores transitions in BitArray instances (adjacency matrices with more than 64 events, as in the ev70 case) failed on .NET 10 with ArgumentException ("Object of type 'System.Int32[]' cannot be converted to type 'System.Byte[]'"), through both DeserializeAutomaton and DeserializeAutomatonLegacy.
+  - Legacy files store BitArray in the .NET Framework layout (m_array as int[], m_length, _version). In .NET 10, BitArray moved to System.Private.CoreLib and stores its bits in a byte[] _array with an int _bitLength, and the safe legacy reader assigned the stored int[] to that field by name.
+  - The reader now checks the type of the backing field. When it is a byte[], it converts the stored integers to bytes as the .NET 10 BitArray deserialization does, restores the length into _bitLength and keeps the stored version. Runtimes that still use the int[] layout are unaffected.
+  - BitArray implements ISerializable since .NET 10, and the legacy writer wrote ISerializable records with full class metadata every time. It now reuses the metadata of the first instance with ClassWithId, as BinaryFormatter does, so a legacy file saved again on .NET 10 matches a BinaryFormatter save.
+
 ## [3.1.1] - unreleased
 
 Bug-fix release for UltraDES 3.1.0, with UltraDES.MaxPlus 3.1.1 kept aligned. The public API is unchanged.
