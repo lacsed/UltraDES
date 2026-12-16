@@ -34,7 +34,7 @@ Version 3.1.0 targets netstandard2.1 and net8.0 and extends Petri nets with stru
 
 ## What's new in 3.0.0
 
-Version 3.0.0 (the next NuGet release) adds compositional and symbolic (BDD) supervisor synthesis, a CIF importer, detectability, bisimulation, and complete XML documentation. Two existing methods change behaviour: `SerializeAutomaton` writes the ULDS v1 format (legacy `BinaryFormatter` files still load), and opacity defaults to `X0 = { InitialState }`. See [CHANGELOG.md](CHANGELOG.md) for the full list and migration notes.
+Version 3.0.0 added compositional and symbolic (BDD) supervisor synthesis, a CIF importer, detectability, bisimulation, and complete XML documentation. Two existing methods change behaviour: `SerializeAutomaton` writes the ULDS v1 format (legacy `BinaryFormatter` files still load), and opacity defaults to `X0 = { InitialState }`. See [CHANGELOG.md](CHANGELOG.md) for the full list and migration notes.
 
 Install or update the package with:
 
@@ -62,28 +62,45 @@ To read the examples, open the `.cs` file inside each project. The wiki (`wiki/`
     - On the menu Project, select Set as Startup Project - Project>Set as Startup Project.
 - To run the code, click on Debug menu - Debug>Start Debugging.
 
-## Creating a new project on Visual Studio
+## Creating a new project
 
-- On the menu File, select New > Project.
-- On the New Project window:
-  - Select Visual C# > Console App (.NET Framework).
-  - Give your project a name.
-  - The location of your project should be the same as the other UltraDES projects.
-  - In the Solution field, choose *Add to Solution*.
-  - Click on OK to create your project.
-- Remember to set your project as Startup Project (see How to run the projects). 
+The packages target `netstandard2.1` and `net8.0`, and **.NET Framework is not supported** (.NET Framework does not implement `netstandard2.1`). Create a **Console App** that targets **.NET 8 or later**; it is the recommended choice.
+
+- In Visual Studio: on the menu File, select New > Project, choose **Console App** (C#, for .NET, not ".NET Framework"), give your project a name and click on Next. Then select **.NET 8.0** or a later target framework and click on Create.
+- On the command line:
+
+  ```bash
+  dotnet new console -n MyUltraDESApp
+  cd MyUltraDESApp
+  ```
+
+- Install UltraDES from NuGet:
+
+  ```bash
+  dotnet add package UltraDES
+  ```
+
+  If you use max-plus algebra, also install the companion package:
+
+  ```bash
+  dotnet add package UltraDES.MaxPlus
+  ```
+
+- Platform support:
+  - **.NET 8 and later** use the optimized `net8.0` build.
+  - **.NET Core 3.0 and later, .NET 5 and later, Mono 6.4 and later, and Unity 2021.2 and later** use the `netstandard2.1` build.
+  - **.NET Framework is not supported.**
+- Building UltraDES from source requires the .NET 9 SDK.
+
 - Congratulations, you just created your project!
 
 ### Inside your project
 
-- In the Solution Explorer, double click on your project.
-- Inside your project, right click on the item References>Add Reference...
-  - On the Reference Manager window, select Projects>Solution and select UltraDES.
-  - Click Ok to close the window.
-- To write your code, click on the file *.cs* inside your project. 
-- On the *.cs* file of your project, add the UltraDES library in the header (```using UltraDES;```).
+- To write your code, open the `Program.cs` file of your project.
+- Add the UltraDES library in the header (```using UltraDES;```).
+- If you cloned this repository and added your project to `UltraDES.sln` instead of installing the NuGet package, add a project reference to UltraDES: right click on your project in the Solution Explorer, select Add > Project Reference..., select UltraDES and click on OK. Remember to set your project as Startup Project (see How to run the projects).
 
-In your *main* function, add the code below to create and see your first Automaton.
+In your `Program.cs` file, add the code below to create and see your first Automaton.
 
 ### Creating States
 
