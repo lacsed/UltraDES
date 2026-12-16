@@ -71,8 +71,8 @@ var dfa = DFA.DeserializeAutomaton("old-model.bin"); // legacy BinaryFormatter f
 dfa.SerializeAutomaton("model.ulds");                // ULDS v1
 ```
 
-`SerializeAutomatonLegacy` and `DeserializeAutomatonLegacy` keep the exact behavior of the old methods (they use `BinaryFormatter`). They are `[Obsolete]` and will be removed in a future version; use `SerializeAutomaton` and `DeserializeAutomaton` instead. Requirements:
+`SerializeAutomatonLegacy` and `DeserializeAutomatonLegacy` are `[Obsolete]` and will be removed in a future version; use `SerializeAutomaton` and `DeserializeAutomaton` instead. Behavior by runtime:
 
-- .NET 8: set `<EnableUnsafeBinaryFormatterSerialization>true</EnableUnsafeBinaryFormatterSerialization>` in the application project, otherwise `NotSupportedException` is thrown.
-- .NET 9 and later: the runtime no longer contains `BinaryFormatter`; reference the `System.Runtime.Serialization.Formatters` package and set the same property.
-- Never call `DeserializeAutomatonLegacy` on untrusted files.
+- Where `BinaryFormatter` is available and enabled (.NET 8 with `<EnableUnsafeBinaryFormatterSerialization>true</EnableUnsafeBinaryFormatterSerialization>`, or .NET 9+ with the `System.Runtime.Serialization.Formatters` package and the same property), both methods call `BinaryFormatter` directly so existing behavior is preserved.
+- Where `BinaryFormatter` is disabled (.NET 8 default) or unavailable (.NET 9+ without the compatibility package, including hosts such as `pythonnet` loading the `net8.0` library on the .NET 9 runtime), both methods automatically fall back without throwing: `DeserializeAutomatonLegacy` uses UltraDES's safe `System.Formats.Nrbf` reader, and `SerializeAutomatonLegacy` uses UltraDES's internal allow-listed MS-NRBF writer, producing byte-identical legacy payloads.
+- Never call `DeserializeAutomatonLegacy` on untrusted files when `BinaryFormatter` is enabled (`DeserializeAutomaton` never invokes `BinaryFormatter`).
