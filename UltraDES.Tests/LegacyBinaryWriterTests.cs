@@ -414,10 +414,10 @@ public class LegacyBinaryWriterTests
         var runtimeCollectionsVer = typeof(SortedList<int, int>).Assembly.GetName().Version!.Major;
         var expectedFixtureBytes = runtimeCollectionsVer == 8
             ? fixtureBytes
-            : ReplaceAscii(
+            : ReplaceLengthPrefixedAscii(
                 fixtureBytes,
-                "System.Collections, Version=8.0.0.0",
-                $"System.Collections, Version={runtimeCollectionsVer}.0.0.0");
+                "System.Collections, Version=8.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a",
+                $"System.Collections, Version={runtimeCollectionsVer}.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a");
 
         // The v3 fixtures were written with assembly version 3.1.0.0; BinaryFormatter embeds the assembly version
         // of UltraDES in the library records, so map it to the version of the assembly under test.
@@ -503,6 +503,52 @@ public class LegacyBinaryWriterTests
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Replaces every occurrence of a length-prefixed MS-NRBF string (such as the library name in a
+    /// <c>BinaryLibrary</c> record) and updates its 7-bit encoded length prefix, so the replacement may have a
+    /// different length. On .NET 10 the <c>System.Collections</c> library name carries <c>Version=10.0.0.0</c>,
+    /// which is one character longer than the <c>Version=8.0.0.0</c> of the committed .NET 8 fixtures.
+    /// See [MS-NRBF] sections 2.1.1.6 (LengthPrefixedString) and 2.6.2 (BinaryLibrary).
+    /// </summary>
+    private static byte[] ReplaceLengthPrefixedAscii(byte[] bytes, string oldText, string newText)
+    {
+        var oldRecord = LengthPrefixedAscii(oldText);
+        var newRecord = LengthPrefixedAscii(newText);
+        using var output = new MemoryStream();
+        var i = 0;
+        while (i < bytes.Length)
+        {
+            if (i + oldRecord.Length <= bytes.Length && bytes.AsSpan(i, oldRecord.Length).SequenceEqual(oldRecord))
+            {
+                output.Write(newRecord);
+                i += oldRecord.Length;
+            }
+            else
+            {
+                output.WriteByte(bytes[i]);
+                i++;
+            }
+        }
+
+        return output.ToArray();
+    }
+
+    private static byte[] LengthPrefixedAscii(string text)
+    {
+        var textBytes = Encoding.ASCII.GetBytes(text);
+        var result = new List<byte>();
+        var length = textBytes.Length;
+        while (length >= 0x80)
+        {
+            result.Add((byte)(length | 0x80));
+            length >>= 7;
+        }
+
+        result.Add((byte)length);
+        result.AddRange(textBytes);
+        return result.ToArray();
     }
 
     private static DFA CreateDfaWithCustomBackend(IAdjacencyMatrixImplementation impl)

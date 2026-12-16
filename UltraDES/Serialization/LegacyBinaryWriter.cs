@@ -280,7 +280,7 @@ internal static class LegacyBinaryWriter
 
             if (obj is ISerializable serializable)
             {
-                WriteISerializableRecord(serializable, type, objectId);
+                WriteISerializableRecord(serializable, type, objectId, isInlineValueType);
                 return;
             }
 
@@ -323,7 +323,7 @@ internal static class LegacyBinaryWriter
             }
         }
 
-        private void WriteISerializableRecord(ISerializable serializable, Type type, int objectId)
+        private void WriteISerializableRecord(ISerializable serializable, Type type, int objectId, bool isInlineValueType)
         {
 #pragma warning disable SYSLIB0050 // Emulating BinaryFormatter's ISerializable contract.
             var info = new SerializationInfo(type, new FormatterConverter());
@@ -336,8 +336,6 @@ internal static class LegacyBinaryWriter
             var assemblyName = info.IsAssemblyNameSetExplicit
                 ? info.AssemblyName
                 : GetClrAssemblyName(info.ObjectType);
-
-            var assemId = GetOrWriteAssemblyId(assemblyName);
 
             var count = info.MemberCount;
             var names = new string[count];
@@ -357,7 +355,23 @@ internal static class LegacyBinaryWriter
                 idx++;
             }
 
-            WriteClassWithMembersHeader(objectId, fullTypeName, assemId, names, typeInfos);
+            // BinaryFormatter writes the class metadata of an ISerializable type only once and refers to it with
+            // ClassWithId afterwards. This matters on .NET 10, where BitArray implements ISerializable (it does not
+            // on earlier runtimes), so repeated BitArray instances must reuse the metadata of the first one.
+            if (!isInlineValueType && _typeMetadataIds.TryGetValue(type, out var metadataId))
+            {
+                _writer.Write((byte)BinaryHeaderRecord.ClassWithId);
+                _writer.Write(objectId);
+                _writer.Write(metadataId);
+            }
+            else
+            {
+                var assemId = GetOrWriteAssemblyId(assemblyName);
+                if (!isInlineValueType)
+                    _typeMetadataIds[type] = objectId;
+
+                WriteClassWithMembersHeader(objectId, fullTypeName, assemId, names, typeInfos);
+            }
 
             for (var i = 0; i < count; i++)
                 WriteMemberValue(declaredTypes[i], values[i]);
