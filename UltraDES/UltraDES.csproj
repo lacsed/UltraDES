@@ -5,11 +5,11 @@
     <LangVersion>13.0</LangVersion>
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
     <PackageId>UltraDES</PackageId>
-    <Version>3.1.1</Version>
-    <PackageVersion>3.1.1</PackageVersion>
-    <AssemblyVersion>3.1.1.0</AssemblyVersion>
-    <FileVersion>3.1.1.0</FileVersion>
-    <InformationalVersion>3.1.1</InformationalVersion>
+    <Version>3.1.2</Version>
+    <PackageVersion>3.1.2</PackageVersion>
+    <AssemblyVersion>3.1.2.0</AssemblyVersion>
+    <FileVersion>3.1.2.0</FileVersion>
+    <InformationalVersion>3.1.2</InformationalVersion>
     <Authors>Developers of LACSED</Authors>
     <Company>LACSED | UFMG</Company>
     <Copyright>Copyright (c) LACSED | UFMG</Copyright>
@@ -19,7 +19,7 @@
     <RepositoryType>git</RepositoryType>
     <PackageTags>discrete-event-systems;supervisory-control;automata;DES;Ramadge-Wonham;Petri-nets;BDD;CIF;opacity;diagnosability;detectability;bisimulation;linqpad-samples</PackageTags>
     <NeutralLanguage>en</NeutralLanguage>
-    <PackageReleaseNotes>3.1.1 is a bug-fix release. It fixes the CIF round trip of EFA systems with variables: EfaSystem.ToCifModel now puts the initial value of a variable updated by a single automaton into that automaton's initial predicate, and EfaSystem.FromCifModel accepts additional initial predicates that are conjunctions of variable or location equalities to constants, so FromCifModel(system.ToCifModel()) works for systems with variables. The obsolete SerializeAutomatonLegacy and DeserializeAutomatonLegacy now work on .NET 9 and later, and on .NET 8 when BinaryFormatter is disabled: where BinaryFormatter is unavailable they fall back to a safe MS-NRBF reader and to a writer that reproduces the BinaryFormatter output, so legacy binary files can still be read and written. The safe legacy reader also accepts empty dictionaries. It also restores the stored capacity of lists and other collections, and accepts runs of nulls inside jagged arrays, so a legacy file that is loaded and saved again with SerializeAutomatonLegacy can be read back, and matches a BinaryFormatter resave. The public API is unchanged. For the 3.1.0 notes (Petri nets, common interfaces, pipes, conversions, EFA and discrete-time DES), see the 3.1.0 package and CHANGELOG.md.</PackageReleaseNotes>
+    <PackageReleaseNotes>3.1.2 is a bug-fix release. It fixes reading legacy BinaryFormatter files that contain BitArray instances on .NET 10: since .NET 10, BitArray stores its bits in a byte array instead of an int array, and the safe legacy reader assigned the stored int array to it, so automata with more than 64 events (for example the ev70 case) failed to load with "Int32[] cannot be converted to Byte[]" through DeserializeAutomaton and DeserializeAutomatonLegacy. The reader now converts the stored integers to the .NET 10 BitArray layout and keeps the stored length and version. The legacy writer also reuses class metadata for types that implement ISerializable, as BitArray does on .NET 10, so a legacy file saved again on .NET 10 matches a BinaryFormatter save. The public API is unchanged. For the 3.1.1 notes (EFA CIF round trip with variables, legacy binary serialization on .NET 9 and later, legacy load-resave-reload), see the 3.1.1 package and CHANGELOG.md.</PackageReleaseNotes>
     <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
     <PackageReadmeFile>PACKAGE.md</PackageReadmeFile>
