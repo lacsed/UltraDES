@@ -311,10 +311,30 @@ public sealed partial class EfaSystem
     /// Translates the system into an elaborated <see cref="CifModel"/>: one location variable per EFA, one discrete
     /// variable per EFA variable, edges with guards and updates, invariants and initial/marked predicates.
     /// </summary>
-    /// <returns>A new CIF model (usable with <see cref="CifSynthesis"/> and <see cref="CifExplicit"/> when no variable is shared).</returns>
+    /// <returns>
+    /// A new elaborated <see cref="CifModel"/> usable with <see cref="CifSynthesis"/>, <see cref="CifExplicit"/>
+    /// (when no discrete variable is shared across multiple automata), and <see cref="FromCifModel"/>.
+    /// </returns>
+    /// <exception cref="ArgumentException">The system is not well formed (see <see cref="Validate"/>).</exception>
+    /// <exception cref="NotSupportedException">
+    /// Several EFAs assign the same variable on the same event without every transition on that event in those EFAs
+    /// assigning it.
+    /// </exception>
     /// <remarks>
-    /// Shared variables (assigned by several EFAs) are supported by per-event ownership inside the model; such models
-    /// work with <see cref="CifSynthesis"/> but not with <see cref="CifExplicit"/>.
+    /// <para>
+    /// Following the CIF elaboration convention (Eclipse ESCET CIF 0.9,
+    /// <see href="https://eclipse.dev/escet/cif/"/>), the initial value of each variable owned by a single automaton
+    /// (updated only by that automaton) is conjoined into that automaton's <see cref="CifAutomaton.InitialPredicate"/>.
+    /// Variables with no single owner (unassigned variables and variables updated by several automata) have their
+    /// initial equality emitted in <see cref="CifModel.AdditionalInitialPredicates"/>. Non-null
+    /// <see cref="EfaVariable.MarkedValues"/> and <see cref="MarkingConditions"/> are emitted in
+    /// <see cref="CifModel.AdditionalMarkedPredicates"/>.
+    /// </para>
+    /// <para>
+    /// Shared variables (assigned by several EFAs, Sköldstam, Åkesson and Fabian, CDC 2007,
+    /// doi:10.1109/CDC.2007.4434894) are supported by per-event ownership inside the model; such models work with
+    /// <see cref="CifSynthesis"/> and <see cref="FromCifModel"/>, but not with <see cref="CifExplicit"/>.
+    /// </para>
     /// </remarks>
     public CifModel ToCifModel() => Compile().Model;
 
@@ -323,69 +343,211 @@ public sealed partial class EfaSystem
     /// requirement and supervisor automata), every discrete variable an <see cref="EfaVariable"/>, and invariants become
     /// state invariants and event conditions.
     /// </summary>
-    /// <param name="model">The model. Monitored events are not supported.</param>
-    /// <returns>A new system.</returns>
+    /// <param name="model">The elaborated CIF model. Must not be <c>null</c>. Monitored events are not supported.</param>
+    /// <returns>A new <see cref="EfaSystem"/>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="model"/> is <c>null</c>.</exception>
     /// <exception cref="NotSupportedException">
-    /// The model has monitors, additional initial predicates, or an automaton without a unique initial state.
+    /// The model has monitored events, an unsupported entry in <see cref="CifModel.AdditionalInitialPredicates"/>
+    /// (anything other than conjunctions of variable or location equalities to constants, or boolean variables / their
+    /// negations), conflicting or out-of-domain initial values, an unowned non-singleton discrete variable without a
+    /// fixed initial value, or an automaton without a unique initial state (or with more than 4,000,000 local states
+    /// to solve the initial state).
     /// </exception>
     /// <remarks>
-    /// Lets CIF benchmark models be synthesized by flattening and compared with symbolic synthesis. Events are the cached
-    /// instances of <see cref="CifExplicit.ToEvent"/>. Marked predicates that only depend on the location become marked
-    /// locations; others become marking conditions (<see cref="AddMarkingCondition"/>).
+    /// <para>
+    /// Supports round-tripping <see cref="ToCifModel"/> systems with single-owner, unassigned, and shared variables, as
+    /// well as CIF models whose component-level <c>initial</c> predicates (<see cref="CifModel.AdditionalInitialPredicates"/>)
+    /// are conjunctions of simple atoms: <c>v = c</c> or <c>c = v</c> for a discrete or location variable <c>v</c> and
+    /// constant <c>c</c>, and boolean <c>v</c> or <c>not v</c>.
+    /// </para>
+    /// <para>
+    /// Events are the cached instances of <see cref="CifExplicit.ToEvent"/>. Marked predicates on automata that only
+    /// depend on the location become marked locations; others become marking conditions (<see cref="AddMarkingCondition"/>).
+    /// Entries in <see cref="CifModel.AdditionalMarkedPredicates"/> that constrain a single discrete variable via a
+    /// disjunction of constant equalities (or boolean <c>v</c>/<c>not v</c>) are mapped back to
+    /// <see cref="EfaVariable.MarkedValues"/>; all others become <see cref="AddMarkingCondition"/>.
+    /// </para>
     /// </remarks>
     public static EfaSystem FromCifModel(CifModel model)
     {
         if (model == null) throw new ArgumentNullException(nameof(model));
-        if (model.AdditionalInitialPredicates.Count > 0)
-            throw new NotSupportedException("Additional initial predicates are not supported.");
+
+        var fixedInitials = ExtractAdditionalInitialPredicates(model);
 
         var system = new EfaSystem();
         var varMap = new Dictionary<CifVariable, EfaVariable>();
         var autOfLocVar = new Dictionary<CifVariable, ExtendedFiniteAutomaton>();
         var valuation = new int[model.Variables.Count];
-        foreach (var v in model.Variables) valuation[v.Index] = v.Lower;
+        foreach (var v in model.Variables)
+            valuation[v.Index] = fixedInitials.TryGetValue(v, out var fixedVal) ? fixedVal : v.Lower;
 
-        // Solve the initial values of each automaton (location and local variables) by enumeration.
-        var initial = new Dictionary<CifAutomaton, int[]>();
         foreach (var aut in model.Automata)
         {
             if (aut.Monitors.Count > 0)
                 throw new NotSupportedException($"Automaton '{aut.Name}' monitors events; monitors are not supported by EFAs.");
-            var local = new[] { aut.LocationVariable }.Concat(aut.DiscreteVariables).ToArray();
-            BigInteger size = local.Aggregate(BigInteger.One, (acc, v) => acc * v.DomainSize);
-            if (size > 4_000_000)
-                throw new NotSupportedException($"Automaton '{aut.Name}' has too many local states to solve its initial state.");
-            int[] found = null;
-            var cur = local.Select(v => v.Lower).ToArray();
-            while (true)
-            {
-                for (var k = 0; k < local.Length; k++) valuation[local[k].Index] = cur[k];
-                if (aut.InitialPredicate.Evaluate(valuation) != 0)
-                {
-                    if (found != null)
-                        throw new NotSupportedException($"Automaton '{aut.Name}' has more than one initial state.");
-                    found = (int[])cur.Clone();
-                }
-                var pos = 0;
-                while (pos < local.Length && cur[pos] == local[pos].Upper) { cur[pos] = local[pos].Lower; pos++; }
-                if (pos == local.Length) break;
-                cur[pos]++;
-            }
-            if (found == null) throw new NotSupportedException($"Automaton '{aut.Name}' has no initial state.");
-            initial[aut] = found;
-            for (var k = 0; k < local.Length; k++) valuation[local[k].Index] = local[k].Lower;
         }
 
-        foreach (var aut in model.Automata)
+        // Solve the initial values of each automaton (location and local discrete variables),
+        // respecting any values fixed by AdditionalInitialPredicates and waiting on external variables if needed.
+        var initialLocations = new Dictionary<CifAutomaton, int>();
+        var resolvedInitials = new Dictionary<CifVariable, int>();
+        var remainingAutomata = new List<CifAutomaton>(model.Automata);
+        var referenced = new HashSet<int>();
+
+        while (remainingAutomata.Count > 0)
         {
-            var init = initial[aut];
-            for (var k = 0; k < aut.DiscreteVariables.Count; k++)
+            var nextRemaining = new List<CifAutomaton>();
+            var progressed = false;
+
+            foreach (var aut in remainingAutomata)
             {
-                var cv = aut.DiscreteVariables[k];
-                varMap[cv] = cv.IsBoolean
-                    ? EfaVariable.Boolean(cv.Name, init[k + 1] != 0)
-                    : new EfaVariable(cv.Name, cv.Lower, cv.Upper, init[k + 1]);
+                var local = new[] { aut.LocationVariable }.Concat(aut.DiscreteVariables).ToArray();
+                var localIndices = new HashSet<int>(local.Select(v => v.Index));
+
+                referenced.Clear();
+                CifBddExpressionCompiler.CollectVariables(aut.InitialPredicate, referenced);
+                var waitingOnExternal = false;
+                foreach (var idx in referenced)
+                {
+                    if (localIndices.Contains(idx)) continue;
+                    var extVar = model.Variables[idx];
+                    if (!fixedInitials.ContainsKey(extVar) && !resolvedInitials.ContainsKey(extVar))
+                    {
+                        waitingOnExternal = true;
+                        break;
+                    }
+                }
+                if (waitingOnExternal)
+                {
+                    nextRemaining.Add(aut);
+                    continue;
+                }
+
+                progressed = true;
+                var lo = new int[local.Length];
+                var hi = new int[local.Length];
+                var constrainedByAdditional = false;
+                var constrainedByOtherAut = false;
+                for (var k = 0; k < local.Length; k++)
+                {
+                    var lv = local[k];
+                    if (fixedInitials.TryGetValue(lv, out var fixedVal))
+                    {
+                        lo[k] = hi[k] = fixedVal;
+                        constrainedByAdditional = true;
+                    }
+                    else if (resolvedInitials.TryGetValue(lv, out var resolvedVal))
+                    {
+                        lo[k] = hi[k] = resolvedVal;
+                        constrainedByOtherAut = true;
+                    }
+                    else
+                    {
+                        lo[k] = lv.Lower;
+                        hi[k] = lv.Upper;
+                    }
+                }
+
+                BigInteger size = BigInteger.One;
+                for (var k = 0; k < local.Length; k++)
+                    size *= (hi[k] - lo[k] + 1);
+                if (size > 4_000_000)
+                    throw new NotSupportedException($"Automaton '{aut.Name}' has too many local states to solve its initial state.");
+
+                int[] found = null;
+                var cur = (int[])lo.Clone();
+                while (true)
+                {
+                    for (var k = 0; k < local.Length; k++) valuation[local[k].Index] = cur[k];
+                    if (aut.InitialPredicate.Evaluate(valuation) != 0)
+                    {
+                        if (found != null)
+                            throw new NotSupportedException($"Automaton '{aut.Name}' has more than one initial state.");
+                        found = (int[])cur.Clone();
+                    }
+                    var pos = 0;
+                    while (pos < local.Length && cur[pos] == hi[pos]) { cur[pos] = lo[pos]; pos++; }
+                    if (pos == local.Length) break;
+                    cur[pos]++;
+                }
+
+                if (found == null)
+                {
+                    if (constrainedByAdditional)
+                        throw new NotSupportedException($"Automaton '{aut.Name}' has no initial state consistent with the additional initial predicates.");
+                    if (constrainedByOtherAut)
+                        throw new NotSupportedException($"Automaton '{aut.Name}' has no initial state consistent with the other automata.");
+                    throw new NotSupportedException($"Automaton '{aut.Name}' has no initial state.");
+                }
+
+                initialLocations[aut] = found[0];
+                for (var k = 0; k < local.Length; k++)
+                {
+                    var lv = local[k];
+                    if (resolvedInitials.TryGetValue(lv, out var existing) && existing != found[k])
+                        throw new NotSupportedException(
+                            $"Initial value conflict for variable '{lv.Name}': {FormatVariableValue(lv, existing)} vs {FormatVariableValue(lv, found[k])}.");
+                    resolvedInitials[lv] = found[k];
+                    valuation[lv.Index] = found[k];
+                }
             }
+
+            if (!progressed)
+            {
+                var blocked = nextRemaining[0];
+                referenced.Clear();
+                CifBddExpressionCompiler.CollectVariables(blocked.InitialPredicate, referenced);
+                var localSet = new HashSet<int>(new[] { blocked.LocationVariable.Index }.Concat(blocked.DiscreteVariables.Select(v => v.Index)));
+                var unresolvedNames = referenced.Where(i => !localSet.Contains(i))
+                    .Select(i => model.Variables[i])
+                    .Where(v => !fixedInitials.ContainsKey(v) && !resolvedInitials.ContainsKey(v))
+                    .Select(v => v.Name);
+                throw new NotSupportedException(
+                    $"Automaton '{blocked.Name}' has an initial predicate referencing unresolved variable(s): {string.Join(", ", unresolvedNames)}.");
+            }
+
+            remainingAutomata = nextRemaining;
+        }
+
+        // Resolve discrete variables that belong to no automaton's DiscreteVariables.
+        foreach (var cv in model.Variables)
+        {
+            if (cv.IsLocationVariable || resolvedInitials.ContainsKey(cv)) continue;
+            if (fixedInitials.TryGetValue(cv, out var fixedVal))
+                resolvedInitials[cv] = fixedVal;
+            else if (cv.Lower == cv.Upper)
+                resolvedInitials[cv] = cv.Lower;
+            else
+                throw new NotSupportedException(
+                    $"Discrete variable '{cv.Name}' is not owned by any automaton and has no fixed initial value in additional initial predicates.");
+        }
+
+        // Recover EfaVariable.MarkedValues from simple single-variable AdditionalMarkedPredicates when possible.
+        var markedValuesByVar = new Dictionary<CifVariable, HashSet<int>>();
+        var remainingMarkedPredicates = new List<CifExpression>();
+        foreach (var m in model.AdditionalMarkedPredicates)
+        {
+            if (TryExtractSingleVariableMarkedValues(m, model, out var targetVar, out var vals))
+            {
+                if (markedValuesByVar.TryGetValue(targetVar, out var existing))
+                    existing.IntersectWith(vals);
+                else
+                    markedValuesByVar[targetVar] = vals;
+            }
+            else
+            {
+                remainingMarkedPredicates.Add(m);
+            }
+        }
+
+        foreach (var cv in model.Variables)
+        {
+            if (cv.IsLocationVariable) continue;
+            var initVal = resolvedInitials[cv];
+            markedValuesByVar.TryGetValue(cv, out var markedSet);
+            varMap[cv] = cv.IsBoolean
+                ? EfaVariable.Boolean(cv.Name, initVal != 0, markedSet?.Select(x => x != 0))
+                : new EfaVariable(cv.Name, cv.Lower, cv.Upper, initVal, markedSet);
         }
 
         var efas = new Dictionary<CifAutomaton, ExtendedFiniteAutomaton>();
@@ -394,14 +556,15 @@ public sealed partial class EfaSystem
             var names = aut.Locations.Select((l, i) => string.IsNullOrEmpty(l) ? "loc" + i : l).ToArray();
             var markedOnLocation = OnlyReferences(aut.MarkedPredicate, aut.LocationVariable);
             var marked = new List<string>();
+            var savedLoc = valuation[aut.LocationVariable.Index];
             for (var i = 0; i < names.Length; i++)
             {
                 if (!markedOnLocation) { marked.Add(names[i]); continue; }
                 valuation[aut.LocationVariable.Index] = i;
                 if (aut.MarkedPredicate.Evaluate(valuation) != 0) marked.Add(names[i]);
             }
-            valuation[aut.LocationVariable.Index] = 0;
-            var efa = new ExtendedFiniteAutomaton(aut.Name, names, names[initial[aut][0]], marked);
+            valuation[aut.LocationVariable.Index] = savedLoc;
+            var efa = new ExtendedFiniteAutomaton(aut.Name, names, names[initialLocations[aut]], marked);
             efas[aut] = efa;
             autOfLocVar[aut.LocationVariable] = efa;
         }
@@ -434,8 +597,174 @@ public sealed partial class EfaSystem
             if (inv.Event == null) system.AddStateInvariant(role, Convert(inv.Predicate));
             else system.AddEventCondition(role, CifExplicit.ToEvent(inv.Event), Convert(inv.Predicate));
         }
-        foreach (var m in model.AdditionalMarkedPredicates) system.AddMarkingCondition(Convert(m));
+        foreach (var m in remainingMarkedPredicates) system.AddMarkingCondition(Convert(m));
         return system;
+    }
+
+    private static Dictionary<CifVariable, int> ExtractAdditionalInitialPredicates(CifModel model)
+    {
+        var fixedInitials = new Dictionary<CifVariable, int>();
+        var atoms = new List<CifExpression>();
+        foreach (var pred in model.AdditionalInitialPredicates)
+            FlattenAnd(pred, atoms);
+
+        foreach (var atom in atoms)
+        {
+            if (atom is CifBoolConstant bc)
+            {
+                if (!bc.Value)
+                    throw new NotSupportedException("Additional initial predicate 'false' is unsatisfiable; no initial state exists.");
+                continue;
+            }
+
+            if (!TryExtractInitialAtom(atom, out var variable, out var value))
+                throw new NotSupportedException(
+                    $"Unsupported additional initial predicate '{atom}': only conjunctions of variable or location equalities to constants are supported.");
+
+            if (variable.Index < 0 || variable.Index >= model.Variables.Count || !ReferenceEquals(model.Variables[variable.Index], variable))
+                throw new NotSupportedException(
+                    $"Additional initial predicate '{atom}' references variable '{variable.Name}' which does not belong to the model.");
+
+            if (value < variable.Lower || value > variable.Upper)
+                throw new NotSupportedException(
+                    $"Additional initial predicate '{atom}' sets '{variable.Name}' to {FormatVariableValue(variable, value)}, outside domain [{variable.Lower}..{variable.Upper}].");
+
+            if (fixedInitials.TryGetValue(variable, out var existing) && existing != value)
+                throw new NotSupportedException(
+                    $"Conflicting additional initial predicates for '{variable.Name}': {FormatVariableValue(variable, existing)} and {FormatVariableValue(variable, value)}.");
+
+            fixedInitials[variable] = value;
+        }
+
+        return fixedInitials;
+    }
+
+    private static void FlattenAnd(CifExpression expr, List<CifExpression> output)
+    {
+        if (expr is CifBinaryExpression { Op: CifBinaryOperator.And } bin)
+        {
+            FlattenAnd(bin.Left, output);
+            FlattenAnd(bin.Right, output);
+            return;
+        }
+        output.Add(expr);
+    }
+
+    private static bool TryExtractInitialAtom(CifExpression expr, out CifVariable variable, out int value)
+    {
+        if (expr is CifVariableReference vr && vr.Variable.IsBoolean)
+        {
+            variable = vr.Variable;
+            value = 1;
+            return true;
+        }
+
+        if (expr is CifUnaryExpression { Op: CifUnaryOperator.Not, Operand: CifVariableReference nvr } && nvr.Variable.IsBoolean)
+        {
+            variable = nvr.Variable;
+            value = 0;
+            return true;
+        }
+
+        if (expr is CifBinaryExpression { Op: CifBinaryOperator.Equal } eq)
+        {
+            if (eq.Left is CifVariableReference lvr && TryExtractTypedConstant(eq.Right, lvr.Variable.IsBoolean, out value))
+            {
+                variable = lvr.Variable;
+                return true;
+            }
+            if (eq.Right is CifVariableReference rvr && TryExtractTypedConstant(eq.Left, rvr.Variable.IsBoolean, out value))
+            {
+                variable = rvr.Variable;
+                return true;
+            }
+        }
+
+        variable = null;
+        value = 0;
+        return false;
+    }
+
+    private static bool TryExtractTypedConstant(CifExpression expr, bool expectBoolean, out int value)
+    {
+        if (expectBoolean)
+        {
+            if (expr is CifBoolConstant bc)
+            {
+                value = bc.Value ? 1 : 0;
+                return true;
+            }
+            value = 0;
+            return false;
+        }
+
+        if (expr is CifIntConstant ic)
+        {
+            value = ic.Value;
+            return true;
+        }
+
+        if (expr is CifUnaryExpression { Op: CifUnaryOperator.Negate, Operand: CifIntConstant nic } && nic.Value != int.MinValue)
+        {
+            value = -nic.Value;
+            return true;
+        }
+
+        value = 0;
+        return false;
+    }
+
+    private static bool TryExtractSingleVariableMarkedValues(
+        CifExpression expr,
+        CifModel model,
+        out CifVariable variable,
+        out HashSet<int> values)
+    {
+        variable = null;
+        values = null;
+
+        var disjuncts = new List<CifExpression>();
+        FlattenOr(expr, disjuncts);
+        var set = new HashSet<int>();
+
+        foreach (var d in disjuncts)
+        {
+            if (!TryExtractInitialAtom(d, out var v, out var val))
+                return false;
+            if (v.IsLocationVariable || v.Index < 0 || v.Index >= model.Variables.Count || !ReferenceEquals(model.Variables[v.Index], v))
+                return false;
+            if (val < v.Lower || val > v.Upper)
+                return false;
+            if (variable == null) variable = v;
+            else if (!ReferenceEquals(variable, v)) return false;
+            set.Add(val);
+        }
+
+        if (variable == null) return false;
+        values = set;
+        return true;
+    }
+
+    private static void FlattenOr(CifExpression expr, List<CifExpression> output)
+    {
+        if (expr is CifBinaryExpression { Op: CifBinaryOperator.Or } bin)
+        {
+            FlattenOr(bin.Left, output);
+            FlattenOr(bin.Right, output);
+            return;
+        }
+        output.Add(expr);
+    }
+
+    private static string FormatVariableValue(CifVariable v, int value)
+    {
+        if (v.IsBoolean) return value != 0 ? "true" : "false";
+        if (v.ValueNames != null)
+        {
+            var idx = value - v.Lower;
+            if (idx >= 0 && idx < v.ValueNames.Count) return v.ValueNames[idx];
+        }
+        return value.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private static bool OnlyReferences(CifExpression e, CifVariable v)
@@ -621,9 +950,11 @@ internal sealed class EfaCompiledSystem
                             $"but transition '{t}' of '{Automata[a].Name}' does not assign it; every such transition must assign it.");
         }
 
+        var singleOwner = new int[Variables.Length];
         for (var v = 0; v < Variables.Length; v++)
         {
             var owners = assigners.Where(kv => kv.Key.Var == v).SelectMany(kv => kv.Value).Distinct().ToArray();
+            singleOwner[v] = owners.Length == 1 ? owners[0] : -1;
             var ownerName = owners.Length == 1 ? Automata[owners[0]].Name : "";
             CifVariables[Automata.Length + v] = new CifVariable(Variables[v].Name, Automata.Length + v, false, Variables[v].IsBoolean,
                 Variables[v].Lower, Variables[v].Upper, null, ownerName,
@@ -670,6 +1001,12 @@ internal sealed class EfaCompiledSystem
             var locVar = CifVariables[a];
             CifExpression initial = new CifBinaryExpression(CifBinaryOperator.Equal, new CifVariableReference(locVar),
                 new CifIntConstant(aut.IndexOfLocation(aut.InitialLocation)));
+            for (var v = 0; v < Variables.Length; v++)
+            {
+                if (singleOwner[v] == a)
+                    initial = new CifBinaryExpression(CifBinaryOperator.And, initial,
+                        MakeInitialEquality(CifVariables[Automata.Length + v], Variables[v].InitialValue));
+            }
             CifExpression marked = CifBoolConstant.False;
             foreach (var m in aut.MarkedLocations.Select(aut.IndexOfLocation).OrderBy(i => i))
             {
@@ -717,7 +1054,8 @@ internal sealed class EfaCompiledSystem
         var markedPredicates = new List<CifExpression>();
         for (var v = 0; v < Variables.Length; v++)
         {
-            initialPredicates.Add(ToCif(((EfaExpression)Variables[v]).In(Variables[v].InitialValue)));
+            if (singleOwner[v] < 0)
+                initialPredicates.Add(MakeInitialEquality(CifVariables[Automata.Length + v], Variables[v].InitialValue));
             if (Variables[v].MarkedValues != null)
                 markedPredicates.Add(ToCif(((EfaExpression)Variables[v]).In(Variables[v].MarkedValues)));
         }
@@ -729,9 +1067,18 @@ internal sealed class EfaCompiledSystem
             markedPredicates.Add(cm);
         }
 
-        // The CIF engine needs an initial predicate per automaton only; variable initial values are additional predicates.
+        // Single-owner variable initial values are conjoined into their owning automaton's InitialPredicate;
+        // unassigned and shared variables stay in AdditionalInitialPredicates.
         Model = new CifModel(cifEvents, CifVariables, cifAutomata, invariants, initialPredicates, markedPredicates);
     }
+
+    private static CifExpression MakeInitialEquality(CifVariable variable, int value) =>
+        new CifBinaryExpression(
+            CifBinaryOperator.Equal,
+            new CifVariableReference(variable),
+            variable.IsBoolean
+                ? (CifExpression)(value != 0 ? CifBoolConstant.True : CifBoolConstant.False)
+                : new CifIntConstant(value));
 
     public int[] InitialValuation()
     {

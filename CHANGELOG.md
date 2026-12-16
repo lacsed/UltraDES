@@ -5,6 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 The package published on [nuget.org](https://www.nuget.org/packages/UltraDES) is `UltraDES`. The latest published version before 3.0.0 was **2.2.5.3** (11 August 2026); 3.0.0 was published on nuget.org on 6 December 2026. This repository historically used a four-part version (`2.2.5.3`); from 3.0.0 onwards the package uses a three-part SemVer version.
 
+## [3.1.1] - unreleased
+
+Bug-fix release for UltraDES 3.1.0, with UltraDES.MaxPlus 3.1.1 kept aligned. The public API is unchanged.
+
+### Fixed
+
+- **CIF round trip of EFA systems with variables:** EfaSystem.ToCifModel() wrote the initial value of every variable as a model-level additional initial predicate, and EfaSystem.FromCifModel rejected every additional initial predicate, so EfaSystem.FromCifModel(system.ToCifModel()) threw NotSupportedException ("Additional initial predicates are not supported.") for every system with variables.
+  - ToCifModel now follows CIF elaboration: the initial value of a variable updated by exactly one automaton is conjoined to that automaton's initial predicate (loc = l0 and count = 0). Only unassigned variables and variables updated by several automata keep a "var = const" entry in AdditionalInitialPredicates.
+  - FromCifModel now accepts additional initial predicates that are conjunctions of equalities of a discrete or location variable to a constant (v = c, c = v) and Boolean atoms (v, not v). Conflicting or out-of-domain values, disjunctions, inequalities, arithmetic and predicates over several variables still throw NotSupportedException, now with a message that names the unsupported predicate.
+  - FromCifModel also creates variables that no automaton updates (previously dropped or failing with KeyNotFoundException), resolves shared variables consistently across automata, and restores EfaVariable.MarkedValues from single-variable additional marked predicates.
+- **Legacy binary serialization on .NET 9 and later:** the obsolete SerializeAutomatonLegacy and DeserializeAutomatonLegacy called BinaryFormatter directly and threw PlatformNotSupportedException on .NET 9+ (and NotSupportedException on .NET 8 when EnableUnsafeBinaryFormatterSerialization is not enabled), for example when the net8.0 assembly is loaded on the .NET 9 runtime by pythonnet.
+  - Where BinaryFormatter is available and enabled, both methods still call it, so the behavior is unchanged.
+  - Otherwise DeserializeAutomatonLegacy falls back to the safe System.Formats.Nrbf reader already used by DeserializeAutomaton, and SerializeAutomatonLegacy falls back to an internal MS-NRBF writer that reproduces the BinaryFormatter output byte for byte (verified against BinaryFormatter in the same process and against fixtures written by BinaryFormatter on .NET 8). The safe reader also accepts empty dictionaries, which it previously rejected.
+  - Files written by older UltraDES versions and by .NET 8 load through DeserializeAutomatonLegacy on .NET 9.
+
 ## [3.1.0] - 2026-12-15
 
 Released together: `UltraDES` 3.1.0 and the new `UltraDES.MaxPlus` 3.1.0.

@@ -229,7 +229,7 @@ internal static class LegacyBinaryReader
                 ? Activator.CreateInstance(type)!
                 : Activator.CreateInstance(type, comparer)!);
             _objects[record.Id] = dictionary;
-            if (record.GetRawValue("KeyValuePairs") is ArrayRecord pairsRecord)
+            if (record.HasMember("KeyValuePairs") && record.GetRawValue("KeyValuePairs") is ArrayRecord pairsRecord)
             {
                 var pairs = (Array)Materialize(pairsRecord, depth + 1);
                 var kvpType = typeof(KeyValuePair<,>).MakeGenericType(args);

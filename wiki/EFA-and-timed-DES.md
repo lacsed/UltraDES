@@ -121,7 +121,9 @@ EfaSystem efaFromCif = EfaSystem.FromCifModel(imported);
 var sup = efaFromCif.FlattenedMonolithicSupervisor();
 ```
 
-`FromCifModel` maps CIF `plant` automata to plants, `requirement` and `supervisor` automata to specifications, discrete variables to `EfaVariable`, and invariants to state invariants and event conditions (non-location marked predicates become `AddMarkingCondition`).
+`ToCifModel` folds the initial value of each single-owner variable into its owning automaton's `InitialPredicate` (matching CIF elaboration) and places initial equalities for unassigned or shared variables into `AdditionalInitialPredicates`. `FromCifModel` maps CIF `plant` automata to plants, `requirement` and `supervisor` automata to specifications, discrete variables to `EfaVariable`, and invariants to state invariants and event conditions (non-location marked predicates become `AddMarkingCondition`, while single-variable `AdditionalMarkedPredicates` disjunctions of equalities restore `EfaVariable.MarkedValues`). Round-tripping `EfaSystem.FromCifModel(system.ToCifModel())` is supported for systems with single-owner, unassigned, and shared variables as well as `MarkedValues`.
+
+`FromCifModel` also accepts component-level `initial` predicates (`AdditionalInitialPredicates`) that are conjunctions (`and`) of simple equalities to constants (`v = c`, `c = v`, including elaborated location predicates `A.loc`) and Boolean atoms (`v`, `not v`); disjunctions, ordering/inequality comparisons, arithmetic, multi-variable predicates, conflicting or out-of-domain values, and unfixed non-singleton unowned variables throw `NotSupportedException`.
 
 ### Discrete clocks (`DiscreteClock`)
 
@@ -271,7 +273,7 @@ Flattening grows with the number of states (about 6x per added machine); the sym
 
 ## Limitations
 
-* **`EfaSystem.FromCifModel`:** monitored events (`monitor`), additional initial predicates, and automata without a unique initial state (or with more than 4,000,000 local states to solve the initial state) are not supported and throw `NotSupportedException`.
+* **`EfaSystem.FromCifModel`:** monitored events (`monitor`), `AdditionalInitialPredicates` outside conjunctions of variable/location constant equalities and Boolean `v` / `not v` atoms (such as disjunctions, inequalities, arithmetic, or multi-variable predicates), conflicting or out-of-domain initial values, unfixed non-singleton unowned variables, and automata without a unique initial state (or with more than 4,000,000 local states to solve the initial state) are not supported and throw `NotSupportedException`.
 * **No forcing in symbolic EFA synthesis:** `EfaSystem.SymbolicSupervisor` treats `tick` as an ordinary uncontrollable event (no forcible events or tick preemption). To use forcible events with a `DiscreteClock` EFA, flatten it first and synthesize with `TdesSupervisoryControl`.
 * **No continuous time:** real-valued clocks and continuous-time timed automata are not supported; only discrete-time ticks (Brandin–Wonham TDES) are implemented.
 * **Flattening requires determinism:** `EfaSystem.Flatten`, `EfaSystem.FlattenedMonolithicSupervisor`, and `ExtendedFiniteAutomaton.Flatten` throw `InvalidOperationException` on nondeterministic EFA compositions, and explicit expansion grows exponentially with the number of automata and variable domain sizes (bounded by `maxStates`).
