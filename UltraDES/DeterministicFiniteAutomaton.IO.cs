@@ -202,8 +202,14 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Serializes this automaton into a binary file using <c>BinaryFormatter</c>, matching the legacy format produced
-    /// by UltraDES versions prior to <c>ULDS</c> v1.
+    /// Internal test hook to simulate runtimes where <c>BinaryFormatter</c> is disabled or unavailable.
+    /// </summary>
+    [ThreadStatic]
+    internal static bool ForceLegacyBinaryFallback;
+
+    /// <summary>
+    /// Serializes this automaton into a binary file using the legacy <c>BinaryFormatter</c> (<c>[MS-NRBF]</c>) wire
+    /// format produced by UltraDES versions prior to <c>ULDS</c> v1.
     /// </summary>
     /// <param name="filepath">
     /// The destination file path. Must not be <c>null</c>; an existing file at this path is overwritten.
@@ -213,11 +219,12 @@ partial class DeterministicFiniteAutomaton
     /// Thrown when <paramref name="filepath"/> is empty, whitespace-only, or contains invalid path characters.
     /// </exception>
     /// <exception cref="NotSupportedException">
-    /// Thrown when <c>BinaryFormatter</c> is disabled or unavailable on the current runtime, or when
-    /// <paramref name="filepath"/> is in an invalid path format.
+    /// Thrown when the automaton's object graph contains a non-serializable or disallowed type (such as disk-backed
+    /// storage), or when <paramref name="filepath"/> is in an invalid path format.
     /// </exception>
     /// <exception cref="SerializationException">
-    /// Thrown when <c>BinaryFormatter</c> fails to serialize this automaton's object graph.
+    /// Thrown when <c>BinaryFormatter</c> fails to serialize this automaton's object graph on a runtime where
+    /// <c>BinaryFormatter</c> is enabled.
     /// </exception>
     /// <exception cref="DirectoryNotFoundException">
     /// Thrown when a directory component of <paramref name="filepath"/> does not exist.
@@ -235,6 +242,14 @@ partial class DeterministicFiniteAutomaton
     /// <see cref="DeserializeAutomaton(string)"/>.
     /// </para>
     /// <para>
+    /// Calls <c>BinaryFormatter</c> first so runtimes where it is enabled retain identical behavior. When
+    /// <c>BinaryFormatter</c> throws <see cref="NotSupportedException"/> (including
+    /// <see cref="PlatformNotSupportedException"/> on .NET 9+), this method automatically falls back to UltraDES's
+    /// internal allow-listed <c>[MS-NRBF]</c> writer (<c>LegacyBinaryWriter</c>), emitting the exact byte sequence
+    /// of <c>BinaryFormatter</c> for reachable UltraDES and BCL types. Output is buffered in memory before opening
+    /// <paramref name="filepath"/> so a serialization error never leaves a truncated file.
+    /// </para>
+    /// <para>
     /// Does not mutate this automaton. Time and auxiliary memory are linear in the size of the internal object graph
     /// of this automaton.
     /// </para>
@@ -245,18 +260,38 @@ partial class DeterministicFiniteAutomaton
         if (filepath is null)
             throw new ArgumentNullException(nameof(filepath));
 
-        IFormatter formatter = new BinaryFormatter();
-        using Stream stream = new FileStream(filepath, FileMode.Create, FileAccess.Write, FileShare.None);
-        formatter.Serialize(stream, this);
+        using var buffer = new MemoryStream();
+        var serialized = false;
+
+        if (!ForceLegacyBinaryFallback)
+        {
+            try
+            {
+                IFormatter formatter = new BinaryFormatter();
+                formatter.Serialize(buffer, this);
+                serialized = true;
+            }
+            catch (NotSupportedException)
+            {
+                buffer.SetLength(0);
+            }
+        }
+
+        if (!serialized)
+            LegacyBinaryWriter.WriteAutomaton(buffer, this);
+
+        buffer.Position = 0;
+        using Stream fileStream = new FileStream(filepath, FileMode.Create, FileAccess.Write, FileShare.None);
+        buffer.CopyTo(fileStream);
     }
 
     /// <summary>
-    /// Deserializes an automaton from a binary file using <c>BinaryFormatter</c>, matching the legacy behavior of
-    /// UltraDES versions prior to <c>ULDS</c> v1.
+    /// Deserializes an automaton from a legacy <c>BinaryFormatter</c> (<c>[MS-NRBF]</c>) binary file, matching the
+    /// legacy behavior of UltraDES versions prior to <c>ULDS</c> v1.
     /// </summary>
     /// <param name="filepath">The path of the legacy binary file to read. Must not be <c>null</c>.</param>
     /// <returns>
-    /// A new <see cref="DeterministicFiniteAutomaton"/> restored directly from the <c>BinaryFormatter</c> payload.
+    /// A new <see cref="DeterministicFiniteAutomaton"/> restored from the legacy payload.
     /// </returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="filepath"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">
@@ -271,22 +306,31 @@ partial class DeterministicFiniteAutomaton
     /// </exception>
     /// <exception cref="IOException">Thrown when an I/O error occurs while opening or reading the file.</exception>
     /// <exception cref="NotSupportedException">
-    /// Thrown when <c>BinaryFormatter</c> is disabled or unavailable on the current runtime, or when
-    /// <paramref name="filepath"/> is in an invalid path format.
+    /// Thrown when <paramref name="filepath"/> is in an invalid path format.
     /// </exception>
     /// <exception cref="SerializationException">
-    /// Thrown when the file is not a valid <c>BinaryFormatter</c> stream or deserialization fails.
+    /// Thrown when <c>BinaryFormatter</c> is enabled and the file is not a valid <c>BinaryFormatter</c> stream or
+    /// deserialization fails.
+    /// </exception>
+    /// <exception cref="InvalidDataException">
+    /// Thrown on runtimes without <c>BinaryFormatter</c> (via the safe <c>NrbfDecoder</c> fallback) when the payload is
+    /// malformed, references a type outside the allow-list, or fails structural validation.
     /// </exception>
     /// <exception cref="InvalidCastException">
-    /// Thrown when the deserialized root object is not a <see cref="DeterministicFiniteAutomaton"/>.
+    /// Thrown when <c>BinaryFormatter</c> is enabled and the deserialized root object is not a
+    /// <see cref="DeterministicFiniteAutomaton"/>.
     /// </exception>
     /// <remarks>
     /// <para>
-    /// Obsolete and unsafe on untrusted input. On .NET 8 <c>BinaryFormatter</c> is disabled unless
-    /// <c>EnableUnsafeBinaryFormatterSerialization</c> is enabled, and on .NET 9 and later it requires the
-    /// <c>System.Runtime.Serialization.Formatters</c> compatibility package. Use
-    /// <see cref="DeserializeAutomaton(string)"/> instead, which reads both legacy files and <c>ULDS</c> v1 files
-    /// safely on every runtime without invoking <c>BinaryFormatter</c>.
+    /// Obsolete and unsafe on untrusted input when <c>BinaryFormatter</c> is enabled. Calls <c>BinaryFormatter</c>
+    /// first where available and enabled; when <c>BinaryFormatter</c> throws <see cref="NotSupportedException"/>
+    /// (including <see cref="PlatformNotSupportedException"/> on .NET 9+), automatically falls back to
+    /// <c>System.Formats.Nrbf.NrbfDecoder</c> via an allow-listed materializer (<c>LegacyBinaryReader</c>) on a
+    /// freshly opened stream.
+    /// </para>
+    /// <para>
+    /// Prefer <see cref="DeserializeAutomaton(string)"/>, which reads both legacy files and <c>ULDS</c> v1 files
+    /// safely on every runtime without ever invoking <c>BinaryFormatter</c>.
     /// </para>
     /// <para>Time and memory are linear in the size of the serialized file and restored object graph.</para>
     /// </remarks>
@@ -296,9 +340,22 @@ partial class DeterministicFiniteAutomaton
         if (filepath is null)
             throw new ArgumentNullException(nameof(filepath));
 
-        IFormatter formatter = new BinaryFormatter();
-        using Stream stream = new FileStream(filepath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        return (DFA)formatter.Deserialize(stream);
+        if (!ForceLegacyBinaryFallback)
+        {
+            using var stream = new FileStream(filepath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            try
+            {
+                IFormatter formatter = new BinaryFormatter();
+                return (DFA)formatter.Deserialize(stream);
+            }
+            catch (NotSupportedException)
+            {
+                // BinaryFormatter is disabled (.NET 8 default) or removed (.NET 9+): fall back to safe NRBF decoding.
+            }
+        }
+
+        using var fallbackStream = new FileStream(filepath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return LegacyBinaryReader.ReadAutomaton(fallbackStream);
     }
 
     /// <summary>
