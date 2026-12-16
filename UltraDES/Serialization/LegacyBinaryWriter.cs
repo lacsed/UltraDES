@@ -187,6 +187,8 @@ internal static class LegacyBinaryWriter
         private readonly Dictionary<string, int> _assemblyIds = new(StringComparer.Ordinal);
         private readonly Dictionary<Type, int> _typeMetadataIds = new();
         private readonly Queue<(object Obj, int Id)> _queue = new();
+        private object _previousObj;
+        private int _previousId;
         private int _nextId = 1;
 
         public WriterSession(Stream stream)
@@ -221,22 +223,37 @@ internal static class LegacyBinaryWriter
 
         private int GetOrAssignObjectId(object obj, bool isValueTypeInline, out bool isNew)
         {
+            // Emulate ObjectWriter.InternalGetId:
+            // - Fast path returns _previousId without advancing _nextId when obj is the same reference as previous.
+            // - Inline value types allocate a negative ID from _nextId++ without inserting into _objectIds.
+            // - Otherwise _nextId is pre-incremented even if obj is already in _objectIds (isNew == false), and
+            //   _previousObj/_previousId are updated.
+            if (ReferenceEquals(obj, _previousObj))
+            {
+                isNew = false;
+                return _previousId;
+            }
+
             if (isValueTypeInline)
             {
                 isNew = true;
                 return -(_nextId++);
             }
 
+            var assignedId = _nextId++;
             if (_objectIds.TryGetValue(obj, out var existingId))
             {
                 isNew = false;
+                _previousObj = obj;
+                _previousId = existingId;
                 return existingId;
             }
 
-            var id = _nextId++;
-            _objectIds.Add(obj, id);
+            _objectIds.Add(obj, assignedId);
             isNew = true;
-            return id;
+            _previousObj = obj;
+            _previousId = assignedId;
+            return assignedId;
         }
 
         private int GetOrWriteAssemblyId(string assemblyName)
