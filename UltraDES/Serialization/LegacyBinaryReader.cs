@@ -325,26 +325,81 @@ internal static class LegacyBinaryReader
             // match exactly; constructing via new BitArray(ints) would copy the array and bump the version.
             var bits = (BitArray)RuntimeHelpers.GetUninitializedObject(typeof(BitArray));
             _objects[record.Id] = bits;
-            SetBitArrayField(bits, new[] { "_array", "m_array" }, ints);
-            SetBitArrayField(bits, new[] { "_length", "m_length" }, length);
+
+            // The serialized form is always the .NET Framework layout (m_array as int[], m_length, _version), but the
+            // runtime layout changed in .NET 10: BitArray moved to System.Private.CoreLib and now keeps its bits in a
+            // byte[] _array plus an int _bitLength (its .NET 10 deserialization constructor converts m_array to bytes).
+            // On .NET Framework, .NET Core and .NET 5-9 the backing field is an int[] (m_array).
+            var arrayField = FindBitArrayField("_array", "m_array");
+            if (arrayField.FieldType == typeof(byte[]))
+            {
+                arrayField.SetValue(bits, ConvertIntStorageToByteStorage(ints, length));
+                SetBitArrayField(bits, new[] { "_bitLength" }, length);
+            }
+            else
+            {
+                SetBitArrayField(bits, new[] { "_array", "m_array" }, ints);
+                SetBitArrayField(bits, new[] { "_length", "m_length" }, length);
+            }
+
             if (names.Contains(versionName))
                 SetBitArrayField(bits, new[] { "_version", "m_version" }, (int)record.GetRawValue(versionName));
             return bits;
         }
 
-        private static void SetBitArrayField(BitArray bits, string[] candidateNames, object value)
+        /// <summary>
+        /// Converts the <see cref="int"/> storage of a serialized <see cref="BitArray"/> (<c>m_array</c>) into the
+        /// <see cref="byte"/> storage used by <see cref="BitArray"/> since .NET 10.
+        /// </summary>
+        /// <param name="ints">The serialized backing array, with 32 bits per element in little-endian bit order.</param>
+        /// <param name="bitLength">The serialized number of bits (<c>m_length</c>).</param>
+        /// <returns>A byte array holding the same bits, laid out as the .NET 10 <see cref="BitArray"/> expects.</returns>
+        /// <remarks>
+        /// This mirrors the .NET 10 deserialization constructor of <see cref="BitArray"/>
+        /// (<c>BitArray(SerializationInfo, StreamingContext)</c> in dotnet/runtime,
+        /// src/libraries/System.Private.CoreLib/src/System/Collections/BitArray.cs): the byte storage holds enough
+        /// bytes for <paramref name="bitLength"/> bits, rounded up to a multiple of 4 bytes, and the serialized
+        /// integers are copied into it as little-endian bytes (reversed per integer on big-endian machines). When the
+        /// serialized array is longer than that (spare capacity), the storage keeps every serialized integer.
+        /// </remarks>
+        private static byte[] ConvertIntStorageToByteStorage(int[] ints, int bitLength)
+        {
+            var alignedLength = (((bitLength + 7) >> 3) + 3) & ~3;
+            var bytes = new byte[Math.Max(alignedLength, ints.Length * 4)];
+            if (BitConverter.IsLittleEndian)
+            {
+                Buffer.BlockCopy(ints, 0, bytes, 0, ints.Length * 4);
+            }
+            else
+            {
+                for (var i = 0; i < ints.Length; i++)
+                {
+                    var value = ints[i];
+                    bytes[4 * i] = (byte)value;
+                    bytes[4 * i + 1] = (byte)(value >> 8);
+                    bytes[4 * i + 2] = (byte)(value >> 16);
+                    bytes[4 * i + 3] = (byte)(value >> 24);
+                }
+            }
+
+            return bytes;
+        }
+
+        private static FieldInfo FindBitArrayField(params string[] candidateNames)
         {
             foreach (var name in candidateNames)
             {
                 var field = typeof(BitArray).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
                 if (field != null)
-                {
-                    field.SetValue(bits, value);
-                    return;
-                }
+                    return field;
             }
 
             throw new InvalidDataException("Invalid automaton binary file: BitArray backing field not found.");
+        }
+
+        private static void SetBitArrayField(BitArray bits, string[] candidateNames, object value)
+        {
+            FindBitArrayField(candidateNames).SetValue(bits, value);
         }
 
         private object MaterializeArray(ArrayRecord record, int depth)
