@@ -27,6 +27,14 @@ namespace UltraDES;
 /// Any other type name is rejected with <see cref="InvalidDataException"/>; no type is ever loaded by name from the
 /// payload, so the stream cannot instantiate arbitrary types.
 /// </para>
+/// <para>
+/// The restored graph matches the internal state that <c>BinaryFormatter</c> would produce, including the stored
+/// capacity and version of <see cref="List{T}"/>, <see cref="SortedList{TKey, TValue}"/>, <see cref="Dictionary{TKey, TValue}"/>
+/// and <see cref="BitArray"/>, so that resaving a loaded automaton reproduces the original bytes. Because
+/// <c>NrbfDecoder</c> rejects <c>ObjectNullMultiple</c>/<c>ObjectNullMultiple256</c> records inside jagged or
+/// rectangular arrays, the payload is first passed through <see cref="NrbfNullRunExpander"/>, which structurally
+/// expands any such null runs into single <c>ObjectNull</c> records before decoding.
+/// </para>
 /// </remarks>
 internal static class LegacyBinaryReader
 {
@@ -39,10 +47,21 @@ internal static class LegacyBinaryReader
     /// <exception cref="InvalidDataException">The payload is malformed, contains a type outside the allow-list, or is not an automaton.</exception>
     public static DeterministicFiniteAutomaton ReadAutomaton(Stream stream)
     {
+        byte[] payload;
+        using (var buffer = new MemoryStream())
+        {
+            stream.CopyTo(buffer);
+            payload = buffer.ToArray();
+        }
+
         SerializationRecord root;
         try
         {
-            root = NrbfDecoder.Decode(stream);
+            // NrbfDecoder rejects ObjectNullMultiple/ObjectNullMultiple256 records inside jagged/rectangular arrays,
+            // but genuine BinaryFormatter output can contain them (e.g. a List<T> whose capacity exceeds its count).
+            // Structurally expand any such null runs into single ObjectNull records before decoding.
+            var expanded = NrbfNullRunExpander.ExpandNullRuns(payload);
+            root = NrbfDecoder.Decode(new MemoryStream(expanded));
         }
         catch (Exception ex) when (ex is System.Runtime.Serialization.SerializationException or EndOfStreamException
                                        or NotSupportedException or ArgumentException or OverflowException
@@ -188,46 +207,84 @@ internal static class LegacyBinaryReader
 
         private object MaterializeList(ClassRecord record, Type listType, int depth)
         {
-            var list = (IList)Activator.CreateInstance(listType)!;
+            // BinaryFormatter restores a List<T> by assigning its serialized backing array as-is, so the in-memory
+            // capacity equals the stored _items length (not the element count). Rebuilding via Add would grow the
+            // backing array to a different capacity and emit spare null slots on resave; restore the fields instead.
+            var list = RuntimeHelpers.GetUninitializedObject(listType);
             _objects[record.Id] = list;
+
             var size = (int)record.GetRawValue("_size");
-            if (record.GetRawValue("_items") is ArrayRecord itemsRecord && size > 0)
+            var rawItems = record.GetRawValue("_items");
+            Array items;
+            if (rawItems is ArrayRecord itemsRecord)
             {
-                var items = (Array)Materialize(itemsRecord, depth + 1);
-                if (size > items.Length)
-                    throw new InvalidDataException("Invalid automaton binary file: list size exceeds its backing array.");
-                for (var i = 0; i < size; i++)
-                    list.Add(items.GetValue(i));
+                items = (Array)Materialize(itemsRecord, depth + 1);
             }
+            else if (rawItems is null or SerializationRecord
+                     {
+                         RecordType: SerializationRecordType.ObjectNull or SerializationRecordType.ObjectNullMultiple
+                             or SerializationRecordType.ObjectNullMultiple256
+                     })
+            {
+                items = Array.CreateInstance(listType.GetGenericArguments()[0], 0);
+            }
+            else
+            {
+                throw new InvalidDataException("Invalid automaton binary file: list backing array is missing.");
+            }
+
+            if (size < 0 || size > items.Length)
+                throw new InvalidDataException("Invalid automaton binary file: list size exceeds its backing array.");
+
+            SetField(list, "_items", items);
+            SetField(list, "_size", size);
+            if (record.HasMember("_version"))
+                SetField(list, "_version", (int)record.GetRawValue("_version"));
 
             return list;
         }
 
         private object MaterializeSortedList(ClassRecord record, Type type, int depth)
         {
-            var sorted = (IDictionary)Activator.CreateInstance(type)!;
+            // As with List<T>, BinaryFormatter restores the keys/values backing arrays with their stored capacity,
+            // plus _size, version and comparer. Restore every serialized field so a resave is byte-identical.
+            var sorted = RuntimeHelpers.GetUninitializedObject(type);
             _objects[record.Id] = sorted;
-            var size = (int)record.GetRawValue("_size");
-            if (size > 0)
+            foreach (var name in record.MemberNames)
             {
-                var keys = (Array)Materialize(record.GetRawValue("keys"), depth + 1);
-                var values = (Array)Materialize(record.GetRawValue("values"), depth + 1);
-                if (size > keys.Length || size > values.Length)
-                    throw new InvalidDataException("Invalid automaton binary file: sorted list size exceeds its backing arrays.");
-                for (var i = 0; i < size; i++)
-                    sorted.Add(keys.GetValue(i)!, values.GetValue(i));
+                var field = FindField(type, name)
+                            ?? throw new InvalidDataException($"Invalid automaton binary file: unknown field '{name}' on {type.FullName}.");
+                var value = Materialize(record.GetRawValue(name), depth + 1);
+                field.SetValue(sorted, Convert(value, field.FieldType));
             }
 
+            var size = (int)record.GetRawValue("_size");
+            var keys = (Array)type.GetField("keys", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(sorted)!;
+            var values = (Array)type.GetField("values", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(sorted)!;
+            if (size < 0 || size > keys.Length || size > values.Length)
+                throw new InvalidDataException("Invalid automaton binary file: sorted list size exceeds its backing arrays.");
+
             return sorted;
+        }
+
+        private static void SetField(object instance, string name, object value)
+        {
+            var field = instance.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
+                        ?? throw new InvalidDataException($"Invalid automaton binary file: missing field '{name}' on {instance.GetType().FullName}.");
+            field.SetValue(instance, value);
         }
 
         private object MaterializeDictionary(ClassRecord record, Type type, int depth)
         {
             var args = type.GetGenericArguments();
             object comparer = args[0] == typeof(StatesTuple) ? StatesTupleComparator.GetInstance() : null;
+
+            // BinaryFormatter restores the stored bucket capacity (HashSize) and Version; allocate with that
+            // capacity so the rebuilt dictionary has the same internal array sizes, then restore the version.
+            var hashSize = record.HasMember("HashSize") ? (int)record.GetRawValue("HashSize") : 0;
             var dictionary = (IDictionary)(comparer == null
-                ? Activator.CreateInstance(type)!
-                : Activator.CreateInstance(type, comparer)!);
+                ? hashSize > 0 ? Activator.CreateInstance(type, hashSize)! : Activator.CreateInstance(type)!
+                : hashSize > 0 ? Activator.CreateInstance(type, hashSize, comparer)! : Activator.CreateInstance(type, comparer)!);
             _objects[record.Id] = dictionary;
             if (record.HasMember("KeyValuePairs") && record.GetRawValue("KeyValuePairs") is ArrayRecord pairsRecord)
             {
@@ -238,6 +295,9 @@ internal static class LegacyBinaryReader
                 foreach (var pair in pairs)
                     dictionary.Add(keyProp.GetValue(pair)!, valueProp.GetValue(pair));
             }
+
+            if (record.HasMember("Version"))
+                SetField(dictionary, "_version", (int)record.GetRawValue("Version"));
 
             return dictionary;
         }
@@ -255,12 +315,36 @@ internal static class LegacyBinaryReader
             var names = new HashSet<string>(record.MemberNames);
             var arrayName = names.Contains("m_array") ? "m_array" : "_array";
             var lengthName = names.Contains("m_length") ? "m_length" : "_length";
+            var versionName = names.Contains("m_version") ? "m_version" : "_version";
             var ints = (int[])Materialize(record.GetRawValue(arrayName), depth + 1);
             var length = (int)record.GetRawValue(lengthName);
             if (length < 0 || (long)length > (long)ints.Length * 32)
                 throw new InvalidDataException("Invalid automaton binary file: BitArray length exceeds its backing array.");
-            var bits = new BitArray(ints) { Length = length };
-            return Remember(record.Id, bits);
+
+            // Assign the stored fields directly (as BinaryFormatter does) so the backing array, length and version
+            // match exactly; constructing via new BitArray(ints) would copy the array and bump the version.
+            var bits = (BitArray)RuntimeHelpers.GetUninitializedObject(typeof(BitArray));
+            _objects[record.Id] = bits;
+            SetBitArrayField(bits, new[] { "_array", "m_array" }, ints);
+            SetBitArrayField(bits, new[] { "_length", "m_length" }, length);
+            if (names.Contains(versionName))
+                SetBitArrayField(bits, new[] { "_version", "m_version" }, (int)record.GetRawValue(versionName));
+            return bits;
+        }
+
+        private static void SetBitArrayField(BitArray bits, string[] candidateNames, object value)
+        {
+            foreach (var name in candidateNames)
+            {
+                var field = typeof(BitArray).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                if (field != null)
+                {
+                    field.SetValue(bits, value);
+                    return;
+                }
+            }
+
+            throw new InvalidDataException("Invalid automaton binary file: BitArray backing field not found.");
         }
 
         private object MaterializeArray(ArrayRecord record, int depth)
@@ -280,6 +364,11 @@ internal static class LegacyBinaryReader
             if (IsPrimitiveLike(elementType))
             {
                 result = record.GetArray(arrayType);
+                // NrbfDecoder returns the shared Array.Empty<T>() singleton for zero-length arrays, but
+                // BinaryFormatter restores a distinct array per record. Allocate a fresh empty array so that
+                // separate empty-array records do not collapse into one shared instance on resave.
+                if (result.Length == 0)
+                    result = Array.CreateInstance(elementType, 0);
             }
             else
             {
