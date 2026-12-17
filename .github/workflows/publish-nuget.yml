@@ -1,0 +1,232 @@
+name: Publish NuGet packages
+
+# Publishes UltraDES and UltraDES.MaxPlus to nuget.org when a GitHub release is
+# published, using NuGet Trusted Publishing (OIDC): no long-lived API key is
+# stored in the repository. The nuget.org Trusted Publishing policy must name
+# this workflow file (publish-nuget.yml).
+#
+# Manual re-runs: Actions > Publish NuGet packages > Run workflow, and enter the
+# release tag (for example v3.1.2). Packages already on nuget.org are skipped
+# (--skip-duplicate).
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and publish (for example v3.1.2)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-nuget-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  build:
+    name: Build, test and pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.guard.outputs.version }}
+    steps:
+      - name: Resolve the release tag
+        id: tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${RELEASE_TAG}" ]]; then
+            echo "::error::No release tag was provided."
+            exit 1
+          fi
+          if [[ ! "${RELEASE_TAG}" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::Invalid release tag '${RELEASE_TAG}'."
+            exit 1
+          fi
+          echo "tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Release tag: ${RELEASE_TAG}"
+
+      - name: Check out the release tag
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
+          persist-credentials: false
+
+      - name: Set up .NET SDK (8, 9 and 10)
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+            10.0.x
+
+      - name: Check that the tag matches the project versions
+        id: guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ steps.tag.outputs.tag }}"
+          expected="${tag#v}"
+          status=0
+          for proj in UltraDES/UltraDES.csproj UltraDES.MaxPlus/UltraDES.MaxPlus.csproj; do
+            version="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$proj" | head -n 1 | tr -d '[:space:]')"
+            pkgversion="$(sed -n 's:.*<PackageVersion>\(.*\)</PackageVersion>.*:\1:p' "$proj" | head -n 1 | tr -d '[:space:]')"
+            echo "$proj: <Version>$version</Version> <PackageVersion>$pkgversion</PackageVersion>"
+            if [[ "$version" != "$expected" ]]; then
+              echo "::error file=$proj::Version mismatch: tag '$tag' means version '$expected', but $proj has <Version>$version</Version>. Bump the version in the csproj (and CHANGELOG) before creating the release, or use the matching tag."
+              status=1
+            fi
+            if [[ -n "$pkgversion" && "$pkgversion" != "$expected" ]]; then
+              echo "::error file=$proj::Version mismatch: tag '$tag' means version '$expected', but $proj has <PackageVersion>$pkgversion</PackageVersion>."
+              status=1
+            fi
+          done
+          if [[ "$status" -ne 0 ]]; then
+            exit 1
+          fi
+          echo "version=$expected" >> "$GITHUB_OUTPUT"
+          echo "Tag $tag matches version $expected in both projects."
+
+      - name: Restore
+        run: |
+          dotnet restore UltraDES/UltraDES.csproj
+          dotnet restore UltraDES.MaxPlus/UltraDES.MaxPlus.csproj
+          dotnet restore UltraDES.Tests/UltraDES.Tests.csproj
+          dotnet restore UltraDES.MaxPlus.Tests/UltraDES.MaxPlus.Tests.csproj
+
+      - name: Build (Release)
+        run: |
+          dotnet build UltraDES/UltraDES.csproj -c Release --no-restore
+          dotnet build UltraDES.MaxPlus/UltraDES.MaxPlus.csproj -c Release --no-restore
+          dotnet build UltraDES.Tests/UltraDES.Tests.csproj -c Release --no-restore
+          dotnet build UltraDES.MaxPlus.Tests/UltraDES.MaxPlus.Tests.csproj -c Release --no-restore
+
+      # Same matrix as the release checks of 3.1.x: the core suite against the
+      # net8.0 and netstandard2.1 builds of the library, on .NET 8, .NET 9 and
+      # .NET 10 (the net9.0 test build rolled forward to the .NET 10 runtime),
+      # and the MaxPlus suite on .NET 8, .NET 9 and .NET 10.
+      - name: Test UltraDES on .NET 8 and .NET 9
+        run: |
+          for core in net8.0 netstandard2.1; do
+            for fw in net8.0 net9.0; do
+              echo "== core tests: library $core, test host $fw"
+              dotnet test UltraDES.Tests/UltraDES.Tests.csproj -c Release -f "$fw" -p:CoreTargetFramework="$core" --no-restore
+            done
+          done
+
+      - name: Test UltraDES on .NET 10
+        env:
+          DOTNET_ROLL_FORWARD: LatestMajor
+        run: |
+          for core in net8.0 netstandard2.1; do
+            echo "== core tests: library $core, test host net9.0 rolled forward to .NET 10"
+            dotnet test UltraDES.Tests/UltraDES.Tests.csproj -c Release -f net9.0 -p:CoreTargetFramework="$core" --no-restore
+          done
+
+      - name: Test UltraDES.MaxPlus on .NET 8, .NET 9 and .NET 10
+        run: |
+          for fw in net8.0 net9.0; do
+            echo "== MaxPlus tests: test host $fw"
+            dotnet test UltraDES.MaxPlus.Tests/UltraDES.MaxPlus.Tests.csproj -c Release -f "$fw" --no-restore
+          done
+          echo "== MaxPlus tests: test host net9.0 rolled forward to .NET 10"
+          DOTNET_ROLL_FORWARD=LatestMajor dotnet test UltraDES.MaxPlus.Tests/UltraDES.MaxPlus.Tests.csproj -c Release -f net9.0 --no-restore
+
+      - name: Pack
+        run: |
+          mkdir -p artifacts
+          dotnet pack UltraDES/UltraDES.csproj -c Release -o artifacts
+          dotnet pack UltraDES.MaxPlus/UltraDES.MaxPlus.csproj -c Release -o artifacts
+          ls -l artifacts
+
+      - name: Check the package versions and write SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          v="${{ steps.guard.outputs.version }}"
+          cd artifacts
+          for f in "UltraDES.$v.nupkg" "UltraDES.$v.snupkg" "UltraDES.MaxPlus.$v.nupkg" "UltraDES.MaxPlus.$v.snupkg"; do
+            if [[ ! -f "$f" ]]; then
+              echo "::error::Expected package $f was not produced. Found: $(ls | tr '\n' ' ')"
+              exit 1
+            fi
+          done
+          sha256sum *.nupkg *.snupkg > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload packages as workflow artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: nuget-packages-${{ steps.guard.outputs.version }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Publish to nuget.org
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      id-token: write # required by NuGet/login to request the GitHub OIDC token
+      contents: read
+    steps:
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Download packages
+        uses: actions/download-artifact@v8
+        with:
+          name: nuget-packages-${{ needs.build.outputs.version }}
+          path: artifacts
+
+      - name: Log in to nuget.org (Trusted Publishing)
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: lucasvra
+
+      - name: Push packages to nuget.org
+        shell: bash
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          set -euo pipefail
+          cd artifacts
+          # Push the library packages first, then the symbol packages.
+          dotnet nuget push "*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+          dotnet nuget push "*.snupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+
+  attach-to-release:
+    name: Attach packages to the GitHub release
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # required by gh release upload
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v8
+        with:
+          name: nuget-packages-${{ needs.build.outputs.version }}
+          path: artifacts
+
+      - name: Upload packages to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          cd artifacts
+          gh release upload "$TAG" *.nupkg *.snupkg SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber

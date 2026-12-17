@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 The package published on [nuget.org](https://www.nuget.org/packages/UltraDES) is `UltraDES`. The latest published version before 3.0.0 was **2.2.5.3** (11 August 2026); 3.0.0 was published on nuget.org on 6 December 2026. This repository historically used a four-part version (`2.2.5.3`); from 3.0.0 onwards the package uses a three-part SemVer version.
 
+## [Unreleased]
+
+### Added
+
+- **Automatic NuGet publishing:** the `Publish NuGet packages` workflow (`.github/workflows/publish-nuget.yml`) publishes UltraDES and UltraDES.MaxPlus to nuget.org when a GitHub release is published, using NuGet Trusted Publishing (OIDC) instead of a stored API key. It can also be started manually with a release tag. Before building, it checks that the tag (without the leading `v`) matches the `<Version>` of both projects; it then builds, runs the tests, packs both packages, pushes the `.nupkg` and `.snupkg` files (skipping versions already on nuget.org) and attaches the packages and `SHA256SUMS.txt` to the GitHub release. The README describes the release steps in the "Releasing" section.
+
 ## [3.1.2] - 2026-12-16
 
 Bug-fix release for UltraDES 3.1.1, with UltraDES.MaxPlus 3.1.2 kept aligned. The public API is unchanged.
@@ -209,7 +215,8 @@ Target framework is unchanged: `netstandard2.1`.
 | System.Numerics.Vectors | 4.6.0 | 4.6.0 |
 | System.Formats.Nrbf | — | **10.0.15** (new) |
 
-[Unreleased]: https://github.com/lacsed/UltraDES/compare/v3.1.0...HEAD
+[Unreleased]: https://github.com/lacsed/UltraDES/compare/v3.1.2...HEAD
+[3.1.2]: https://github.com/lacsed/UltraDES/compare/v3.1.1...v3.1.2
 [3.1.0]: https://github.com/lacsed/UltraDES/compare/v3.0.1...v3.1.0
 [3.0.1]: https://github.com/lacsed/UltraDES/compare/3.0...v3.0.1
 [3.0.0]: https://github.com/lacsed/UltraDES/blob/master/CHANGELOG.md
