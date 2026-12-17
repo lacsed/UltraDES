@@ -222,6 +222,16 @@ For more examples on how to create more complex automata or how to use the metho
 <a href="https://github.com/lacsed/UltraDES-Python"><img src="https://img.shields.io/static/v1?label=Go%20to&message=UltraDES%20Python&color=orange&style=for-the-badge"></a>
 </br>
 <a href="https://lacsed.github.io/UltraDES/"><img src="https://img.shields.io/static/v1?label=Go%20to&message=UltraDES%20Online&color=purple&style=for-the-badge"></a>
+
+## Releasing
+
+UltraDES and UltraDES.MaxPlus are published to nuget.org automatically by the [`Publish NuGet packages`](.github/workflows/publish-nuget.yml) workflow when a GitHub release is published. The workflow authenticates with [NuGet Trusted Publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing) (OIDC), so no API key is stored in the repository.
+
+1. Bump the version in `UltraDES/UltraDES.csproj` and `UltraDES.MaxPlus/UltraDES.MaxPlus.csproj` (`<Version>`, `<PackageVersion>`, `<AssemblyVersion>`, `<FileVersion>` and `<InformationalVersion>`; the MaxPlus version follows the core package), update the package release notes, and add the release entry to `CHANGELOG.md`. Merge these changes into `master`.
+2. Create a GitHub release whose tag is `vX.Y.Z`, where `X.Y.Z` is the `<Version>` in both projects (for example tag `v3.1.2` for version 3.1.2).
+3. Publishing the release starts the workflow. It checks out the tag, fails if the tag (without the leading `v`) differs from the `<Version>` of either project, builds in Release, runs the test suites, packs both projects, and pushes the `.nupkg` and `.snupkg` files of UltraDES and UltraDES.MaxPlus to nuget.org. It then attaches the packages and `SHA256SUMS.txt` to the GitHub release. Packages that are already on nuget.org are skipped.
+4. To re-run a publication, for example after fixing the Trusted Publishing policy, start the workflow manually from the Actions tab (**Publish NuGet packages**, **Run workflow**) and enter the release tag.
+
 ## Research
 
 If you use UltraDES in your paper, please cite using:
