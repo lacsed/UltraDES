@@ -21,13 +21,14 @@ namespace UltraDES;
 /// <para>
 /// The input is copied verbatim except for the expanded runs. If the payload contains no null-run record the original
 /// array is returned unchanged. A structurally malformed payload, a null count that exceeds the remaining elements of
-/// its array, or an expansion beyond a fixed size limit is rejected with <see cref="InvalidDataException"/>.
+/// its array, or an expansion beyond the size or nesting limit is rejected with <see cref="InvalidDataException"/>.
 /// </para>
 /// </remarks>
 internal static class NrbfNullRunExpander
 {
     // Upper bound on the rewritten payload so a hostile null count cannot blow up memory.
     private const int MaxExpandedLength = 64 * 1024 * 1024;
+    private const int MaxNestingDepth = 64;
 
     /// <summary>
     /// Returns <paramref name="payload"/> with every null-run record expanded into single <c>ObjectNull</c> records,
@@ -80,7 +81,7 @@ internal static class NrbfNullRunExpander
                     break;
                 }
 
-                ReadRecord();
+                ReadRecord(0);
             }
 
             if (_pos != _input.Length)
@@ -89,8 +90,11 @@ internal static class NrbfNullRunExpander
             return _expanded ? _output.ToArray() : _input;
         }
 
-        private void ReadRecord()
+        private void ReadRecord(int depth)
         {
+            if (depth > MaxNestingDepth)
+                throw new InvalidDataException("Invalid automaton binary file: the legacy payload is nested too deeply.");
+
             var record = ReadByte();
             switch (record)
             {
@@ -99,18 +103,18 @@ internal static class NrbfNullRunExpander
                     var metadataId = ReadInt32();
                     if (!_classes.TryGetValue(metadataId, out var meta))
                         throw Malformed();
-                    ReadMemberValues(meta);
+                    ReadMemberValues(meta, depth);
                     break;
                 case 4: // SystemClassWithMembersAndTypes
                 case 5: // ClassWithMembersAndTypes
-                    ReadClassWithMembersAndTypes(record == 5);
+                    ReadClassWithMembersAndTypes(record == 5, depth);
                     break;
                 case 6: // BinaryObjectString
                     ReadInt32(); // ObjectId
                     SkipString();
                     break;
                 case 7: // BinaryArray
-                    ReadBinaryArray();
+                    ReadBinaryArray(depth);
                     break;
                 case 8: // MemberPrimitiveTyped
                     SkipPrimitive(ReadByte());
@@ -136,7 +140,7 @@ internal static class NrbfNullRunExpander
                 case 16: // ArraySingleObject
                 case 17: // ArraySingleString
                     ReadInt32(); // ObjectId
-                    ReadRecordElements(ReadInt32());
+                    ReadRecordElements(ReadInt32(), depth);
                     break;
                 default:
                     // Records 2/3 (class records without type info) are not emitted by BinaryFormatter; null-run
@@ -145,7 +149,7 @@ internal static class NrbfNullRunExpander
             }
         }
 
-        private void ReadClassWithMembersAndTypes(bool hasLibraryId)
+        private void ReadClassWithMembersAndTypes(bool hasLibraryId, int depth)
         {
             var objectId = ReadInt32();
             SkipString(); // type name
@@ -190,21 +194,21 @@ internal static class NrbfNullRunExpander
 
             var meta = new ClassMeta(binaryTypes, primitiveTypes);
             _classes[objectId] = meta;
-            ReadMemberValues(meta);
+            ReadMemberValues(meta, depth);
         }
 
-        private void ReadMemberValues(ClassMeta meta)
+        private void ReadMemberValues(ClassMeta meta, int depth)
         {
             for (var i = 0; i < meta.BinaryTypes.Length; i++)
             {
                 if (meta.BinaryTypes[i] == 0) // Primitive members are stored inline, without a record header.
                     SkipPrimitive(meta.PrimitiveTypes[i]);
                 else
-                    ReadRecord();
+                    ReadRecord(depth + 1);
             }
         }
 
-        private void ReadBinaryArray()
+        private void ReadBinaryArray(int depth)
         {
             ReadInt32(); // ObjectId
             var arrayType = ReadByte();
@@ -258,11 +262,11 @@ internal static class NrbfNullRunExpander
             }
             else
             {
-                ReadRecordElements(total);
+                ReadRecordElements(total, depth);
             }
         }
 
-        private void ReadRecordElements(long count)
+        private void ReadRecordElements(long count, int depth)
         {
             if (count < 0)
                 throw Malformed();
@@ -287,7 +291,7 @@ internal static class NrbfNullRunExpander
                 }
                 else
                 {
-                    ReadRecord();
+                    ReadRecord(depth + 1);
                     i++;
                 }
             }

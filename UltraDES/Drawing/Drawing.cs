@@ -7,7 +7,6 @@
 // Last Modified On : 04-20-2020
 
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -153,7 +152,7 @@ namespace UltraDES
         /// empty.
         /// </param>
         /// <param name="openAfterFinish">
-        /// If <c>true</c> (the default), opens the saved SVG file via <see cref="Process.Start(string)"/> after
+        /// If <c>true</c> (the default), opens the saved SVG file in the default viewer after
         /// writing completes.
         /// </param>
         /// <exception cref="System.ArgumentNullException">
@@ -203,7 +202,7 @@ namespace UltraDES
             FigureStream.WriteSVGEnd(writer);
             writer.Close();
 
-            if (openAfterFinish) Process.Start(fileName);
+            if (openAfterFinish) Draw.OpenFile(fileName);
         }
 
         //gera arquivo de desenho do autômato
@@ -217,7 +216,7 @@ namespace UltraDES
         /// <c>".tex"</c>. Must not be <c>null</c> or empty.
         /// </param>
         /// <param name="openAfterFinish">
-        /// If <c>true</c> (the default), opens the saved file via <see cref="Process.Start(string)"/> after writing
+        /// If <c>true</c> (the default), opens the saved file in the default viewer after writing
         /// completes.
         /// </param>
         /// <exception cref="System.ArgumentNullException">
@@ -269,7 +268,7 @@ namespace UltraDES
             FigureStream.WriteLatexEnd(writer);
             writer.Close();
 
-            if (openAfterFinish) Process.Start(fileName);
+            if (openAfterFinish) Draw.OpenFile(fileName);
         }
 
         //Simula a dinamica de força do sistema
