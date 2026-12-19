@@ -82,7 +82,8 @@ public sealed class EfaVariable : EfaExpression
     public int Upper { get; }
 
     /// <summary>Gets the number of values in the domain.</summary>
-    public int DomainSize => Upper - Lower + 1;
+    /// <exception cref="OverflowException">The domain contains more than <see cref="int.MaxValue"/> values.</exception>
+    public int DomainSize => checked((int)((long)Upper - Lower + 1L));
 
     /// <summary>Gets the initial value.</summary>
     public int InitialValue { get; }

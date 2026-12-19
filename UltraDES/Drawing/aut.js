@@ -26,7 +26,7 @@
  OTHER DEALINGS IN THE SOFTWARE.
 */
 
-var events = [];
+var events = Object.create(null);
 
 function Link(a, b) {
 
@@ -546,7 +546,7 @@ function ExportAsLaTeX() {
 			}
 			x *= this._scale;
 			y *= this._scale;
-			this._texData += '\\draw (' + fixed(x, 2) + ',' + fixed(-y, 2) + ') node ' + nodeParams + '{$' + originalText.replace(/ /g, '\\mbox{ }') + '$};\n';
+			this._texData += '\\draw (' + fixed(x, 2) + ',' + fixed(-y, 2) + ') node ' + nodeParams + '{$' + escapeLatexLabel(originalText) + '$};\n';
 		}
 	};
 
@@ -709,22 +709,33 @@ function convertLatexShortcuts(text) {
 	return text;
 }
 
+function escapeLatexLabel(text) {
+	// Preserve the editor's Greek letter and numeric subscript shortcuts only.
+	return text.replace(/\\[A-Za-z]+|_[0-9]|[\\{}#$%&_~^ \x00-\x1f]/g, function(token) {
+		if(token[0] == '\\') {
+			var name = token.slice(1);
+			if(greekLetterNames.indexOf(name) >= 0 ||
+				(name == name.toLowerCase() && greekLetterNames.indexOf(name.charAt(0).toUpperCase() + name.slice(1)) >= 0)) {
+				return token + '{}';
+			}
+			return '\\backslash{}' + name;
+		}
+		if(token.length == 2) return token;
+		if(token == '^') return '\\mbox{\\textasciicircum{}}';
+		if(token == '~') return '\\mbox{\\textasciitilde{}}';
+		if(token <= ' ') return '\\mbox{ }';
+		return '\\' + token;
+	});
+}
+
 function textToXML(text) {
 	/// <summary>
 	/// Texts to XML.
 	/// </summary>
 	/// <param name="text">The text.</param>
-	text = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-	var result = '';
-	for(var i = 0; i < text.length; i++) {
-		var c = text.charCodeAt(i);
-		if(c >= 0x20 && c <= 0x7E) {
-			result += text[i];
-		} else {
-			result += '&#' + c + ';';
-		}
-	}
-	return result;
+	return text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]/gu, '\ufffd')
+		.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+		.replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 }
 
 function drawArrow(c, x, y, angle) {
@@ -871,10 +882,10 @@ function drawUsing(c) {
 	}
 
 
-	var evs = [];
+	var evs = Object.create(null);
 	var startNode = null;
 	var errors = "";
-	var nds = [];
+	var nds = Object.create(null);
 
 	for(var i = 0; i < links.length; i++) {
 		if(links[i] instanceof StartLink){
@@ -896,9 +907,9 @@ function drawUsing(c) {
 			errors = aux + "Error: Duplicated states.<br/>";
 		}
 		nds[nodes[i].text] = true;
-		$('#estados').append('<tr><td>' + nodes[i].text + '</td><td>'
-		 + (startNode == nodes[i] ? 'True' : 'False')
-		 + '</td><td>' + (nodes[i].isAcceptState ? 'True' : 'False') + '</td></tr>');
+		$('<tr>').append($('<td>').text(nodes[i].text),
+			$('<td>').text(startNode == nodes[i] ? 'True' : 'False'),
+			$('<td>').text(nodes[i].isAcceptState ? 'True' : 'False')).appendTo('#estados');
 	}
 
 	for(var i = 0; i < links.length; i++) {
@@ -910,8 +921,8 @@ function drawUsing(c) {
 				events[links[i].text] = {"controllable": true};
 			}
 
-			$('#eventos').append('<tr><td>' + links[i].text + '</td><td>' + 
-				(events[links[i].text].controllable ? 'True' : 'False') + '</td></tr>');
+			$('<tr>').append($('<td>').text(links[i].text),
+				$('<td>').text(events[links[i].text].controllable ? 'True' : 'False')).appendTo('#eventos');
 		}
 	}
 
@@ -922,8 +933,7 @@ function drawUsing(c) {
 		$(tab[i]).click(function(){
 			/// <summary>
 			/// </summary>
-			this.innerHTML.match(/<td>(.+?)<\/td>/);
-			var evName = RegExp.$1;
+			var evName = this.cells[0].textContent;
 			events[evName].controllable = !events[evName].controllable;
 			draw();
 		});

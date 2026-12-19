@@ -94,28 +94,16 @@ public static class TdesSupervisoryControl
     /// A state is marked when both components are marked.
     /// </returns>
     /// <remarks>
-    /// Fixpoint on the reachable product: repeatedly remove states where an uncontrollable activity event of the plant
-    /// leads outside the candidate set, or where <c>tick</c> of the plant leads outside it and no forcible event remains
-    /// enabled inside it; then (when <paramref name="nonBlocking"/>) remove states that cannot reach a marked state. Each
-    /// round is linear in the number of product transitions, and at most <c>|Q|</c> rounds are needed.
+    /// A worklist propagates removals through incoming transitions whenever an uncontrollable activity is lost or
+    /// neither <c>tick</c> nor a forcible alternative remains available for a plant tick. Each transition is processed
+    /// at most once for propagation. When <paramref name="nonBlocking"/> is set, backward searches from marked states
+    /// reuse the same reverse graph until all remaining states are coaccessible.
     /// </remarks>
     public static DeterministicFiniteAutomaton SupremalControllableSublanguage(DeterministicFiniteAutomaton plant,
         DeterministicFiniteAutomaton specification, IEnumerable<AbstractEvent> forcibleEvents, AbstractEvent tick = null, bool nonBlocking = true)
     {
         var p = new Product(plant, specification, forcibleEvents, tick);
-        var alive = Enumerable.Repeat(true, p.Count).ToArray();
-        var changed = true;
-        while (changed)
-        {
-            changed = false;
-            for (var x = 0; x < p.Count; x++)
-            {
-                if (!alive[x] || p.DisabledIllegally(x, alive) == null) continue;
-                alive[x] = false;
-                changed = true;
-            }
-            if (nonBlocking && p.RemoveNonCoaccessible(alive)) changed = true;
-        }
+        var alive = p.ControllableStates(nonBlocking);
         return p.Build(alive, $"TdesSup({plant.Name},{specification.Name})");
     }
 
@@ -288,26 +276,85 @@ public static class TdesSupervisoryControl
             return null;
         }
 
-        public bool RemoveNonCoaccessible(bool[] alive)
+        public bool[] ControllableStates(bool nonBlocking)
         {
-            var preds = new List<int>[Count];
-            for (var x = 0; x < Count; x++) preds[x] = new List<int>();
+            var alive = Enumerable.Repeat(true, Count).ToArray();
+            var incoming = new List<(int Source, bool Mandatory, bool SupportsTick)>[Count];
+            var tickSupport = new int[Count];
+            var removed = new Queue<int>();
+
+            void Remove(int x)
+            {
+                if (!alive[x]) return;
+                alive[x] = false;
+                removed.Enqueue(x);
+            }
+
             for (var x = 0; x < Count; x++)
             {
-                if (!alive[x]) continue;
-                foreach (var y in _next[x].Values) if (alive[y]) preds[y].Add(x);
+                var plant = PlantDelta[Pairs[x].G];
+                var needsTick = plant.ContainsKey(Tick);
+                foreach (var e in plant.Keys)
+                {
+                    var mandatory = !e.IsControllable && !e.Equals(Tick);
+                    var y = Next(x, e);
+                    if (y < 0)
+                    {
+                        if (mandatory) Remove(x);
+                        continue;
+                    }
+
+                    // Each live tick or forcible transition is one way to satisfy a plant tick.
+                    var supportsTick = needsTick && (e.Equals(Tick) || Forcible.Contains(e));
+                    if (supportsTick) tickSupport[x]++;
+                    (incoming[y] ??= new List<(int, bool, bool)>()).Add((x, mandatory, supportsTick));
+                }
+                if (needsTick && tickSupport[x] == 0) Remove(x);
             }
-            var co = new bool[Count];
-            var stack = new Stack<int>();
-            for (var x = 0; x < Count; x++)
-                if (alive[x] && IsMarked(x)) { co[x] = true; stack.Push(x); }
-            while (stack.Count > 0)
-                foreach (var y in preds[stack.Pop()])
-                    if (!co[y]) { co[y] = true; stack.Push(y); }
-            var changed = false;
-            for (var x = 0; x < Count; x++)
-                if (alive[x] && !co[x]) { alive[x] = false; changed = true; }
-            return changed;
+
+            var co = nonBlocking ? new bool[Count] : null;
+            var stack = nonBlocking ? new Stack<int>() : null;
+            var needsTrim = nonBlocking;
+            do
+            {
+                while (removed.Count > 0)
+                {
+                    var preds = incoming[removed.Dequeue()];
+                    if (preds == null) continue;
+                    foreach (var (x, mandatory, supportsTick) in preds)
+                    {
+                        if (!alive[x]) continue;
+                        if (mandatory || (supportsTick && --tickSupport[x] == 0))
+                        {
+                            Remove(x);
+                            needsTrim = nonBlocking;
+                        }
+                    }
+                }
+
+                // Trimming alone cannot invalidate a surviving path to a marked state.
+                if (!needsTrim || Count == 0 || !alive[0]) break;
+                needsTrim = false;
+                Array.Clear(co, 0, Count);
+                for (var x = 0; x < Count; x++)
+                    if (alive[x] && IsMarked(x)) { co[x] = true; stack.Push(x); }
+                while (stack.Count > 0)
+                {
+                    var preds = incoming[stack.Pop()];
+                    if (preds == null) continue;
+                    foreach (var pred in preds)
+                    {
+                        var x = pred.Source;
+                        if (!alive[x] || co[x]) continue;
+                        co[x] = true;
+                        stack.Push(x);
+                    }
+                }
+                for (var x = 0; x < Count; x++)
+                    if (alive[x] && !co[x]) Remove(x);
+            } while (removed.Count > 0);
+
+            return alive;
         }
 
         private bool IsMarked(int x) => PlantStates[Pairs[x].G].IsMarked && SpecStates[Pairs[x].S].IsMarked;

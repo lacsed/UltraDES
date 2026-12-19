@@ -42,6 +42,8 @@ public sealed partial class ActivityTransitionGraph
     private readonly HashSet<string> _marked;
     private readonly List<(string Source, AbstractEvent Event, string Target)> _transitions = new List<(string, AbstractEvent, string)>();
     private readonly List<AbstractEvent> _events = new List<AbstractEvent>();
+    private readonly Dictionary<AbstractEvent, int> _eventIndex = new();
+    private readonly HashSet<(string Source, AbstractEvent Event)> _defined = new();
     private readonly Dictionary<AbstractEvent, (int Lower, int? Upper)> _bounds = new Dictionary<AbstractEvent, (int, int?)>();
 
     /// <summary>Creates an ATG with the given activities and no transitions.</summary>
@@ -101,14 +103,25 @@ public sealed partial class ActivityTransitionGraph
     /// <remarks>The event also needs time bounds (<see cref="SetTimeBounds"/>) before the TTG is built.</remarks>
     public ActivityTransitionGraph AddTransition(string source, AbstractEvent e, string target)
     {
+        ValidateTransition(source, e, target);
+        InsertTransition(source, e, target);
+        return this;
+    }
+
+    private void ValidateTransition(string source, AbstractEvent e, string target)
+    {
         if (source == null || !_index.ContainsKey(source)) throw new ArgumentException($"Unknown activity '{source}'.", nameof(source));
         if (target == null || !_index.ContainsKey(target)) throw new ArgumentException($"Unknown activity '{target}'.", nameof(target));
         if (e == null) throw new ArgumentNullException(nameof(e));
-        if (_transitions.Any(t => t.Source == source && t.Event.Equals(e)))
+        if (_defined.Contains((source, e)))
             throw new ArgumentException($"Activity '{source}' already has a transition with '{e}'; ATGs are deterministic.", nameof(e));
+    }
+
+    private void InsertTransition(string source, AbstractEvent e, string target)
+    {
+        _defined.Add((source, e));
         _transitions.Add((source, e, target));
-        if (!_events.Contains(e)) _events.Add(e);
-        return this;
+        if (_eventIndex.TryAdd(e, _events.Count)) _events.Add(e);
     }
 
     /// <summary>
@@ -122,8 +135,10 @@ public sealed partial class ActivityTransitionGraph
     /// <returns>This graph, for chaining.</returns>
     public ActivityTransitionGraph AddTransition(string source, AbstractEvent e, string target, int lower, int? upper)
     {
-        AddTransition(source, e, target);
-        return SetTimeBounds(e, lower, upper);
+        ValidateTransition(source, e, target);
+        SetTimeBounds(e, lower, upper);
+        InsertTransition(source, e, target);
+        return this;
     }
 
     /// <summary>
@@ -195,26 +210,31 @@ public sealed partial class ActivityTransitionGraph
         // delta[activity][event] = target activity or -1.
         var delta = new int[_activities.Count][];
         for (var a = 0; a < _activities.Count; a++) delta[a] = Enumerable.Repeat(-1, n).ToArray();
-        foreach (var (s, e, t) in _transitions) delta[_index[s]][Array.IndexOf(events, e)] = _index[t];
+        foreach (var (s, e, t) in _transitions) delta[_index[s]][_eventIndex[e]] = _index[t];
 
-        var states = new Dictionary<string, State>(StringComparer.Ordinal);
+        var states = new Dictionary<int[], State>[_activities.Count];
+        var stateCount = 0;
         var queue = new Queue<(int Activity, int[] Timers, State State)>();
         var transitions = new List<Transition>();
 
         State Get(int a, int[] timers)
         {
-            var name = StateName(a, events, timers);
-            if (!states.TryGetValue(name, out var st))
+            var byTimer = states[a] ??= new Dictionary<int[], State>(Cif.CifExplicit.IntArrayEqualityComparer.Instance);
+            if (!byTimer.TryGetValue(timers, out var st))
             {
-                if (states.Count >= maxStates) throw new InvalidOperationException($"The TTG exceeds maxStates ({maxStates}).");
-                st = new State(name, _marked.Contains(_activities[a]) ? Marking.Marked : Marking.Unmarked);
-                states[name] = st;
-                queue.Enqueue((a, timers, st));
+                if (stateCount >= maxStates) throw new InvalidOperationException($"The TTG exceeds maxStates ({maxStates}).");
+                // Only interned vectors escape the reusable successor buffer.
+                var snapshot = (int[])timers.Clone();
+                st = new State(StateName(a, events, snapshot), _marked.Contains(_activities[a]) ? Marking.Marked : Marking.Unmarked);
+                byTimer.Add(snapshot, st);
+                stateCount++;
+                queue.Enqueue((a, snapshot, st));
             }
             return st;
         }
 
-        var init = Get(_index[InitialActivity], (int[])defaults.Clone());
+        var init = Get(_index[InitialActivity], defaults);
+        var next = new int[n];
         while (queue.Count > 0)
         {
             var (a, t, st) = queue.Dequeue();
@@ -225,7 +245,6 @@ public sealed partial class ActivityTransitionGraph
                 if (delta[a][i] >= 0 && prospective[i] && t[i] == 0) { tickAllowed = false; break; }
             if (tickAllowed)
             {
-                var next = new int[n];
                 for (var i = 0; i < n; i++)
                     next[i] = delta[a][i] < 0 ? defaults[i] : Math.Max(t[i] - 1, 0);
                 transitions.Add(new Transition(st, tick, Get(a, next)));
@@ -238,7 +257,6 @@ public sealed partial class ActivityTransitionGraph
                 if (target < 0) continue;
                 var eligible = prospective[i] ? t[i] <= upper[i].Value - lower[i] : t[i] == 0;
                 if (!eligible) continue;
-                var next = new int[n];
                 for (var j = 0; j < n; j++)
                     next[j] = j != i && delta[a][j] >= 0 && delta[target][j] >= 0 ? t[j] : defaults[j];
                 transitions.Add(new Transition(st, events[i], Get(target, next)));

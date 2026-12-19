@@ -407,12 +407,14 @@ public class SemiringsTests
             Assert.Equal(v, MinPlus.Parse(v.ToString("E", CultureInfo.InvariantCulture)));
         }
 
+#if !MAXPLUS_NETSTANDARD2_1
         // TryFormat on net8+
         Span<char> buf = stackalloc char[16];
         Assert.True(MaxPlus.E.TryFormat(buf, out var written, "E".AsSpan(), CultureInfo.InvariantCulture));
         Assert.Equal("0", buf[..written].ToString());
         Assert.False(new MaxPlus(12345.6789).TryFormat(buf[..2], out written, default, CultureInfo.InvariantCulture));
         Assert.Equal(0, written);
+#endif
 
         // Invalid inputs
         Assert.False(MaxPlus.TryParse((string?)null, out _));
@@ -425,6 +427,7 @@ public class SemiringsTests
         Assert.Throws<FormatException>(() => MinPlus.Parse("not-a-number"));
     }
 
+#if !MAXPLUS_NETSTANDARD2_1
     private static T SemiringDot<T>(T a, T b, T c, T d) where T : ISemiring<T>
     {
         Assert.True(T.IsIdempotent);
@@ -439,4 +442,5 @@ public class SemiringsTests
         Assert.Equal(new MaxPlus(9), SemiringDot<MaxPlus>(2, 3, 4, 5));
         Assert.Equal(new MinPlus(5), SemiringDot<MinPlus>(2, 3, 4, 5));
     }
+#endif
 }

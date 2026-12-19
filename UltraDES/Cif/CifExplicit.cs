@@ -266,6 +266,7 @@ public static class CifExplicit
         queue.Enqueue((initVal, initState));
 
         var transitions = new List<Transition>();
+        var assigned = new bool[initVal.Length];
         State outOfRangeState = null;
 
         while (queue.Count > 0)
@@ -284,6 +285,7 @@ public static class CifExplicit
                 var blocked = false;
                 var rangeViolation = false;
                 var nextVal = (int[])curVal.Clone();
+                Array.Clear(assigned, 0, assigned.Length);
 
                 for (var idx = 0; idx < involved.Count; idx++)
                 {
@@ -324,64 +326,40 @@ public static class CifExplicit
 
                     // Apply enabled edge(s), checking determinism and integer ranges.
                     int[] firstLocalTarget = null;
-                    var firstLocalOutOfRange = false;
+                    var anyLocalOutOfRange = false;
 
                     for (var j = 0; j < enabledEdges.Count; j++)
                     {
                         var edge = enabledEdges[j];
-                        var localOutOfRange = false;
-
-                        if (j == 0)
+                        var localTarget = ExtractAutomatonValues(aut, curVal);
+                        localTarget[0] = edge.Target;
+                        for (var u = 0; u < edge.Updates.Count; u++)
                         {
-                            firstLocalTarget = ExtractAutomatonValues(aut, curVal);
-                            firstLocalTarget[0] = edge.Target;
-                            for (var u = 0; u < edge.Updates.Count; u++)
+                            var upd = edge.Updates[u];
+                            if (!TryEvalUpdateInRange(upd, curVal, out var newV, out var evaluated))
                             {
-                                var upd = edge.Updates[u];
-                                if (!TryEvalUpdateInRange(upd, curVal, out var newV))
-                                {
-                                    localOutOfRange = true;
-                                    break;
-                                }
-                                SetLocalAutomatonValue(aut, firstLocalTarget, upd.Variable, newV);
+                                anyLocalOutOfRange = true;
+                                // An out-of-domain value still participates in write conflicts; a failed expression has no value.
+                                if (!evaluated) continue;
                             }
-                            firstLocalOutOfRange = localOutOfRange;
-                        }
-                        else
-                        {
-                            var otherTarget = ExtractAutomatonValues(aut, curVal);
-                            otherTarget[0] = edge.Target;
-                            for (var u = 0; u < edge.Updates.Count; u++)
-                            {
-                                var upd = edge.Updates[u];
-                                if (!TryEvalUpdateInRange(upd, curVal, out var newV))
-                                {
-                                    localOutOfRange = true;
-                                    break;
-                                }
-                                SetLocalAutomatonValue(aut, otherTarget, upd.Variable, newV);
-                            }
+                            SetLocalAutomatonValue(aut, localTarget, upd.Variable, newV);
 
-                            if (localOutOfRange || firstLocalOutOfRange)
-                            {
-                                firstLocalOutOfRange = true;
-                            }
-                            else if (!IntArrayEqualityComparer.Instance.Equals(firstLocalTarget, otherTarget))
-                            {
-                                throw new InvalidOperationException(
-                                    $"Nondeterministic transition on event '{model.Events[evIdx].Name}' in automaton '{aut.Name}'.");
-                            }
+                            // Only the chosen edge's writes constrain shared slots. Even x := x is a write.
+                            if (j != 0) continue;
+                            var slot = upd.Variable.Index;
+                            if (assigned[slot] && nextVal[slot] != newV) blocked = true;
+                            assigned[slot] = true;
+                            nextVal[slot] = newV;
                         }
+
+                        if (j == 0) firstLocalTarget = localTarget;
+                        else if (!anyLocalOutOfRange && !IntArrayEqualityComparer.Instance.Equals(firstLocalTarget, localTarget))
+                            throw new InvalidOperationException(
+                                $"Nondeterministic transition on event '{model.Events[evIdx].Name}' in automaton '{aut.Name}'.");
                     }
 
-                    if (firstLocalOutOfRange)
-                    {
-                        rangeViolation = true;
-                    }
-                    else
-                    {
-                        ApplyLocalAutomatonValues(aut, nextVal, firstLocalTarget);
-                    }
+                    rangeViolation |= anyLocalOutOfRange;
+                    nextVal[aut.LocationVariable.Index] = firstLocalTarget[0];
                 }
 
                 if (blocked) continue;
@@ -451,9 +429,10 @@ public static class CifExplicit
         for (var v = 0; v < varCount; v++)
         {
             var cifVar = model.Variables[v];
-            var list = new List<int>(cifVar.DomainSize);
-            for (var val = cifVar.Lower; val <= cifVar.Upper; val++)
-                list.Add(val);
+            var size = cifVar.DomainSize;
+            var list = new List<int>(size);
+            for (var offset = 0; offset < size; offset++)
+                list.Add(cifVar.Lower + offset);
             domains[v] = list;
         }
 
@@ -580,22 +559,20 @@ public static class CifExplicit
             $"Update target variable '{target.Name}' does not belong to automaton '{aut.Name}'.");
     }
 
-    private static void ApplyLocalAutomatonValues(CifAutomaton aut, int[] fullValuation, int[] localValues)
-    {
-        fullValuation[aut.LocationVariable.Index] = localValues[0];
-        for (var i = 0; i < aut.DiscreteVariables.Count; i++)
-            fullValuation[aut.DiscreteVariables[i].Index] = localValues[i + 1];
-    }
+    internal static bool TryEvalUpdateInRange(CifUpdate update, IReadOnlyList<int> curVal, out int newValue) =>
+        TryEvalUpdateInRange(update, curVal, out newValue, out _);
 
-    internal static bool TryEvalUpdateInRange(CifUpdate update, IReadOnlyList<int> curVal, out int newValue)
+    private static bool TryEvalUpdateInRange(CifUpdate update, IReadOnlyList<int> curVal, out int newValue, out bool evaluated)
     {
         try
         {
             newValue = update.Value.Evaluate(curVal);
+            evaluated = true;
         }
         catch (CifEvaluationException)
         {
             newValue = 0;
+            evaluated = false;
             return false;
         }
 

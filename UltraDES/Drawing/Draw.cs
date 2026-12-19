@@ -10,8 +10,10 @@
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Runtime.InteropServices;
 using System.Threading;
+using Newtonsoft.Json;
 
 namespace UltraDES
 {
@@ -43,8 +45,8 @@ namespace UltraDES
         /// </exception>
         /// <remarks>
         /// Writes <c>{name}.html</c> to the current working directory referencing Viz.js v1.8.0 from GitHub (so
-        /// rendering in the browser requires network access), launches <c>xdg-open</c> via <c>/bin/bash</c> on Linux
-        /// or <c>cmd.exe /c</c> on other platforms, and blocks the calling thread for 1000 ms.
+        /// rendering in the browser requires network access), opens it in the default viewer, and blocks the
+        /// calling thread for 1000 ms.
         /// </remarks>
         public static void ShowDotCode(string dot, string name = "image")
         {
@@ -56,55 +58,38 @@ namespace UltraDES
 <!DOCTYPE HTML>
 <HTML>
 <HEAD>
-    <TITLE>{name}</TITLE>
+    <meta charset=""UTF-8"">
+    <TITLE>{WebUtility.HtmlEncode(name)}</TITLE>
     <script src=""https://github.com/mdaines/viz.js/releases/download/v1.8.0/viz.js""></script>
 </HEAD>
 <BODY>
-    <script type=""text/vnd.graphviz"" id=""cluster"">
-{dot}
-    </script>
-        <div style=""height: 50px; width: 100%;"">
-            <button type = ""button"" onclick = ""downloadSVG('{name}.svg')"" > Save as SVG</button>
-            <button type = ""button"" onclick = ""downloadPNG('{name}.png')"" > Save as PNG</button>
-        </div>
-         
+    <div style=""height: 50px; width: 100%;"">
+        <button type=""button"" id=""saveSvg"">Save as SVG</button>
+        <button type=""button"" id=""savePng"">Save as PNG</button>
+    </div>
+    <img id=""cluster"" alt=""Graph"">
     <script>
-        function example(id) {{
-                var result;
-            try {{
-                let src = document.getElementById(id).innerHTML;
-                result = Viz(src, {{ format: 'svg', engine: 'dot', scale: undefined, totalMemory: 1024*1024*1024, files: undefined, images: undefined }});               
-                
-                return result;
-            }} 
-            catch(e) {{
-                console.log(e);
-            }}
-        }}
+        const name = {ScriptString(name)};
+        const dot = {ScriptString(dot)};
+        const svg = Viz(dot, {{ format: 'svg', engine: 'dot', totalMemory: 1024*1024*1024 }});
+        // Keep Graphviz output in an image context, outside the page's DOM.
+        const url = URL.createObjectURL(new Blob([svg], {{type: 'image/svg+xml'}}));
+        document.getElementById('cluster').src = url;
 
-        function downloadSVG(fileName) {{
-            var content = example('cluster');
-            var a = document.createElement('a');
-            var file = new Blob([content], {{type: 'text/plain'}});
-            a.href = URL.createObjectURL(file);
+        function download(source, fileName) {{
+            const a = document.createElement('a');
+            a.href = source;
             a.download = fileName;
             a.click();
         }}
 
-        function downloadPNG(fileName) {{
-            Viz.svgXmlToPngImageElement(example('cluster'), undefined, (err, img) => {{
-                    const source = img.src;
-                    const a = document.createElement('a');
-                    document.body.appendChild(a);
-
-                    a.href = source;
-                    a.target = '_self';
-                    a.download = fileName;
-                    a.click();
-                }}); 
-         }}
-
-        document.body.innerHTML += example(""cluster"", ""svg"");
+        document.getElementById('saveSvg').onclick = () => download(url, name + '.svg');
+        document.getElementById('savePng').onclick = () => {{
+            Viz.svgXmlToPngImageElement(svg, undefined, (err, img) => {{
+                if (err) throw err;
+                download(img.src, name + '.png');
+            }});
+        }};
     </script>
 </BODY>
 </HTML>
@@ -114,27 +99,32 @@ namespace UltraDES
                 file.WriteLine(source);
             }
 
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
-            {
-                var proc = new Process
-                {
-                    StartInfo =
-                    {
-                        FileName = "/bin/bash",
-                        Arguments = "-c \" " + "xdg-open " + path + " \"",
-                        UseShellExecute = false,
-                        RedirectStandardOutput = true
-                    }
-                };
-                proc.Start();
-            }
-            else
-            {
-                Process.Start(@"cmd.exe ", $@"/c {path}");
-            }
-
+            OpenFile(path);
             Thread.Sleep(1000);
         }
 
+        // Escape '<' as well as JavaScript delimiters so even a closing script tag is data.
+        private static string ScriptString(string value) =>
+            JsonConvert.ToString(value ?? string.Empty, '"', StringEscapeHandling.EscapeHtml);
+
+        internal static void OpenFile(string filePath)
+        {
+            // An absolute path cannot be mistaken for an option or a URI scheme.
+            filePath = Path.GetFullPath(filePath);
+            var startInfo = new ProcessStartInfo();
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                startInfo.FileName = filePath;
+                startInfo.UseShellExecute = true;
+            }
+            else
+            {
+                startInfo.FileName = RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? "open" : "xdg-open";
+                startInfo.UseShellExecute = false;
+                startInfo.ArgumentList.Add(filePath);
+            }
+
+            Process.Start(startInfo)?.Dispose();
+        }
     }
 }

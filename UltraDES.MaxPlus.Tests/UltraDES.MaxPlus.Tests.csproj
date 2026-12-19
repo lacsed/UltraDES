@@ -9,6 +9,15 @@
     <IsTestProject>true</IsTestProject>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(MaxPlusTargetFramework)' == 'netstandard2.1'">
+    <DefineConstants>$(DefineConstants);MAXPLUS_NETSTANDARD2_1</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(MaxPlusTargetFramework)' == 'netstandard2.1'">
+    <!-- SemiringMatrix requires the generic math APIs in the net8.0 library. -->
+    <Compile Remove="SemiringMatrixTests.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="coverlet.collector" Version="6.0.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
@@ -17,8 +26,11 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\UltraDES.MaxPlus\UltraDES.MaxPlus.csproj" />
-    <ProjectReference Include="..\UltraDES\UltraDES.csproj" />
+    <!-- Set MaxPlusTargetFramework and CoreTargetFramework to netstandard2.1 to test both .NET Standard builds. -->
+    <ProjectReference Include="..\UltraDES.MaxPlus\UltraDES.MaxPlus.csproj" Condition="'$(MaxPlusTargetFramework)' == ''" />
+    <ProjectReference Include="..\UltraDES.MaxPlus\UltraDES.MaxPlus.csproj" Condition="'$(MaxPlusTargetFramework)' != ''" SetTargetFramework="TargetFramework=$(MaxPlusTargetFramework)" SkipGetTargetFrameworkProperties="true" />
+    <ProjectReference Include="..\UltraDES\UltraDES.csproj" Condition="'$(CoreTargetFramework)' == ''" />
+    <ProjectReference Include="..\UltraDES\UltraDES.csproj" Condition="'$(CoreTargetFramework)' != ''" SetTargetFramework="TargetFramework=$(CoreTargetFramework)" SkipGetTargetFrameworkProperties="true" />
   </ItemGroup>
 
 </Project>

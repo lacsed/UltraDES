@@ -142,36 +142,53 @@ $("#generate").click(function(){
 	var name = prompt('Type automaton name: ');
 	if(!name) return;
 
-	var formatedName = name.toLowerCase().replace(/^\d*|\s+/g, "");
+	// Table cells contain plain text. Quote labels separately from C# identifiers.
+	function literal(value) {
+		return JSON.stringify(value).replace(/\u0085/g, '\\u0085').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+	}
+	function identifier(value) {
+		return value.toLowerCase().replace(/\s+/g, '').replace(/^\d+/, '').replace(/[^a-z0-9_]/g, '_');
+	}
+	var formatedName = identifier(name) || 'automaton';
+	var usedNames = Object.create(null);
+	function variable(label) {
+		var base = formatedName + '_' + identifier(label);
+		var result = base;
+		for(var suffix = 2; usedNames[result]; suffix++) result = base + '_' + suffix;
+		usedNames[result] = true;
+		return result;
+	}
 
 	var code = "";
-	var sMap = [];
-	var eMap = [];
+	var sMap = Object.create(null);
+	var eMap = Object.create(null);
 	var initial = "";
 	var tabs = $("#estados tr");
 
 	for(var i = 1; i < tabs.length; i++){
-		var s_name = formatedName + "_" + tabs[i].children[0].innerHTML.toLowerCase().replace(/^\d*|\s+/g, "");
-		if(tabs[i].children[1].innerHTML == "True"){
+		var stateLabel = tabs[i].cells[0].textContent;
+		var s_name = variable(stateLabel);
+		if(tabs[i].cells[1].textContent == "True"){
 			initial = s_name;
 		}
-		var s_marked = tabs[i].children[2].innerHTML == "True";
-		code += "var " + s_name + ' = new State("' + tabs[i].children[0].innerHTML +
-			'", Marking.' + (s_marked ? 'Marked' : 'Unmarked') + ');\n';
+		var s_marked = tabs[i].cells[2].textContent == "True";
+		code += "var " + s_name + ' = new State(' + literal(stateLabel) +
+			', Marking.' + (s_marked ? 'Marked' : 'Unmarked') + ');\n';
 
-		sMap[tabs[i].children[0].innerHTML] = s_name;
+		sMap[stateLabel] = s_name;
 	}
 
 	code += "\n";
 
 	var tabs = $("#eventos tr");
 	for(var i = 1; i < tabs.length; i++){
-		var e_name = formatedName + "_" + tabs[i].children[0].innerHTML.toLowerCase().replace(/^\d*|\s+/g, "");
-		var e_controllable = tabs[i].children[1].innerHTML == "True";
-		code += "var " + e_name + ' = new Event("' + tabs[i].children[0].innerHTML +
-			'", Controllability.' + (e_controllable ? 'Controllable' : 'Uncontrollable') + ');\n';
+		var eventLabel = tabs[i].cells[0].textContent;
+		var e_name = variable(eventLabel);
+		var e_controllable = tabs[i].cells[1].textContent == "True";
+		code += "var " + e_name + ' = new Event(' + literal(eventLabel) +
+			', Controllability.' + (e_controllable ? 'Controllable' : 'Uncontrollable') + ');\n';
 
-		eMap[tabs[i].children[0].innerHTML] = e_name;
+		eMap[eventLabel] = e_name;
 	}
 
 	var transitions = "";
@@ -187,7 +204,7 @@ $("#generate").click(function(){
 
 	code += "\n";
 	code += "var " + formatedName + ' = new DeterministicFiniteAutomaton(\n\tnew[]{';
-	code += transitions + '\n\t}, ' + initial + ', "' + name + '");\n\n';
+	code += transitions + '\n\t}, ' + initial + ', ' + literal(name) + ');\n\n';
 
 	$("#output textarea").val(code);
 	$("#output").show();

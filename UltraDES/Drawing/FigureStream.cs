@@ -8,8 +8,12 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.IO;
+using System.Security;
+using System.Text;
+using System.Xml;
 
 namespace UltraDES
 {
@@ -19,6 +23,31 @@ namespace UltraDES
     /// </summary>
     internal static class FigureStream
     {
+        private static string EscapeXml(string value) =>
+            SecurityElement.Escape(XmlConvert.VerifyXmlChars(value ?? string.Empty));
+
+        // Labels are data inside a TikZ math node, not LaTeX commands.
+        private static string EscapeLatex(string value)
+        {
+            var result = new StringBuilder();
+            foreach (char c in value ?? string.Empty)
+            {
+                switch (c)
+                {
+                    case '\\': result.Append(@"\backslash{}"); break;
+                    case '^': result.Append(@"\mbox{\textasciicircum{}}"); break;
+                    case '~': result.Append(@"\mbox{\textasciitilde{}}"); break;
+                    case '{': case '}': case '#': case '$': case '%': case '&': case '_':
+                        result.Append('\\').Append(c);
+                        break;
+                    default:
+                        result.Append(char.IsControl(c) ? ' ' : c);
+                        break;
+                }
+            }
+            return result.ToString();
+        }
+
         /// <summary>
         /// Writes the XML declaration, SVG 1.0 DOCTYPE, and opening <c>&lt;svg&gt;</c> tag with the specified canvas
         /// dimensions to <paramref name="file"/>.
@@ -33,7 +62,7 @@ namespace UltraDES
             string widthString = Drawing.round(width, 0);
             string heigthString = Drawing.round(heigth, 0);
 
-            file.WriteLine("<?xml version=\"1.0\" encoding=\"ISO-8859-1\" standalone=\"no\"?> ");
+            file.WriteLine("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?> ");
             file.WriteLine("<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 20010904//EN\" \"http://www.w3.org/TR/2001/REC-SVG-20010904/DTD/svg10.dtd\"> ");
             file.WriteLine("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xml:space=\"preserve\"" +
                     " width=\"" + widthString + "px\" height=\" " + heigthString + "px\" viewBox=\"0 0 " + widthString + " " + heigthString + "\" >  ");
@@ -96,11 +125,11 @@ namespace UltraDES
             string y = Drawing.round(state.position.Y);
             string x = Drawing.round(state.position.X);
 
-            file.WriteLine("\t<circle cx=\"" + x + "\" cy=\"" + y + "\" r=\"" + radius + "\" stroke=\"black\" stroke-width=\"1\" fill=\"none\" />");
+            file.WriteLine("\t<circle cx=\"" + x + "\" cy=\"" + y + "\" r=\"" + radius.ToString(CultureInfo.InvariantCulture) + "\" stroke=\"black\" stroke-width=\"1\" fill=\"none\" />");
 
             if (state.IsMarked)
             {
-                file.WriteLine("\t<circle cx=\"" + x + "\" cy=\"" + y + "\" r=\"" + (radius - 4) + "\" stroke=\"black\" stroke-width=\"1\" fill=\"none\" />");
+                file.WriteLine("\t<circle cx=\"" + x + "\" cy=\"" + y + "\" r=\"" + (radius - 4).ToString(CultureInfo.InvariantCulture) + "\" stroke=\"black\" stroke-width=\"1\" fill=\"none\" />");
             }
 
             int fontSize = 17;
@@ -475,10 +504,10 @@ namespace UltraDES
             string x1 = Drawing.round(origin.position.X);
             string y1 = Drawing.round(origin.position.Y);
 
-            file.WriteLine("\t<path d=\"M " + startArcBeginRef + " " + p1 + " q " + Math.Round(ArcLength / 2)
-                + " " +  curveHeight + " " + Math.Round(ArcLength) + " " + 0 + 
-                "\" stroke=\"black\" stroke-width=\"1\" fill=\"none\"  transform =\"rotate(" + 
-                transitionIncDegree + " " + x1 + "," + y1 + ")\" />");
+            file.WriteLine("\t<path d=\"M " + startArcBeginRef + " " + p1 + " q " + Drawing.round(ArcLength / 2, 0)
+                + " " + Drawing.round(curveHeight, 0) + " " + Drawing.round(ArcLength, 0) + " 0" +
+                "\" stroke=\"black\" stroke-width=\"1\" fill=\"none\"  transform =\"rotate(" +
+                Drawing.round(transitionIncDegree, 0) + " " + x1 + "," + y1 + ")\" />");
 
             drawSVGArrow(file, destinationArcPoint, arrowAngle, destinationArcPoint);
 
@@ -783,9 +812,9 @@ namespace UltraDES
             string theta = Drawing.round(thetaDegree);
 
             file.WriteLine("\t<text x=\"" + x1 + "\" y=\"" + y1 + "\" dx=\"" + x2 + "\" dy=\"" + y2 + 
-                "\" font-size=\"" + fontSize + "\" fill=\"black\" stroke=\"" + fontFill + 
-                "\" text-anchor=\"middle\" transform=\"rotate(-" + theta + " " + x1 + "," + y1 + ")\">" + 
-                text + "</text>");
+                "\" font-size=\"" + fontSize.ToString(CultureInfo.InvariantCulture) + "\" fill=\"black\" stroke=\"" + EscapeXml(fontFill) +
+                "\" text-anchor=\"middle\" transform=\"rotate(-" + theta + " " + x1 + "," + y1 + ")\">" +
+                EscapeXml(text) + "</text>");
         }
 
         /// <summary>
@@ -794,7 +823,7 @@ namespace UltraDES
         /// </summary>
         /// <param name="file">The output stream writer. Must not be <c>null</c>.</param>
         /// <param name="position">The node coordinates.</param>
-        /// <param name="text">The LaTeX math-mode label content (wrapped in <c>$...$</c>).</param>
+        /// <param name="text">Plain label text to escape and wrap in <c>$...$</c>.</param>
         /// <param name="fontSize">LaTeX font-size command name without leading backslash (e.g., <c>"normalsize"</c>).</param>
         /// <param name="thetaInRad">Desired inclination angle in radians.</param>
         /// <exception cref="IOException">Thrown if an I/O error occurs while writing to <paramref name="file"/>.</exception>
@@ -817,8 +846,18 @@ namespace UltraDES
             string y1 = Drawing.round(position.Y);
             string theta = Drawing.round(thetaDegree);
 
-            file.WriteLine("\\draw (" + x1 + "," + y1 + ") node [rotate=" + theta + "] {\\" + fontSize + " $" + 
-                text + "$};");
+            // A command name cannot be escaped as label text. Only allow standard size commands.
+            switch (fontSize)
+            {
+                case "tiny": case "scriptsize": case "footnotesize": case "small": case "normalsize":
+                case "large": case "Large": case "LARGE": case "huge": case "Huge":
+                    break;
+                default:
+                    fontSize = "normalsize";
+                    break;
+            }
+            file.WriteLine("\\draw (" + x1 + "," + y1 + ") node [rotate=" + theta + "] {\\" + fontSize + " $" +
+                EscapeLatex(text) + "$};");
         }
 
         /// <summary>

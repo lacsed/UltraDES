@@ -119,8 +119,8 @@ namespace UltraDES
         /// <para>
         /// <b>Algorithm:</b> Indexes all states (with <see cref="InitialState"/> at index 0) and non-epsilon events
         /// into adjacency lists separating epsilon-transitions from observable transitions. Starting from the
-        /// epsilon-closure of <c>{InitialState}</c> (computed by iterative DFS with a visited array so epsilon-cycles
-        /// terminate), performs a breadth-first subset construction over canonical sorted state-index arrays. For each
+        /// epsilon-closure of <c>{InitialState}</c>, performs a breadth-first subset construction using a 64-bit
+        /// mask for up to 64 states and sorted state-index arrays for larger automata. For each
         /// reachable subset P and each observable event e enabled in at least one state of P, computes the
         /// epsilon-closure of all e-successors of P and emits the corresponding deterministic transition. Only subsets
         /// reachable from the initial subset are constructed.
@@ -211,145 +211,159 @@ namespace UltraDES
                 var n = states.Count;
                 EnsureCapacity(n);
 
-                // Epsilon-closure by iterative DFS with a visited array (terminates on epsilon cycles).
-                var visited = new bool[n];
-                var stack = new Stack<int>();
+                var small = n <= 64;
+                var packed = small ? new Dictionary<ulong, AbstractState>() : null;
+                var large = small ? null : new Dictionary<ReadOnlyMemory<int>, AbstractState>(SubsetComparer.Instance);
+                var worklist = new Queue<(ulong Mask, int[] Members, AbstractState State)>();
+                var used = new HashSet<AbstractState>(states);
+                var visited = small ? null : new bool[n];
+                var members = new int[n];
 
-                int[] Closure(IEnumerable<int> seeds)
+                AbstractState MakeState(int count)
                 {
-                    var members = new List<int>();
-                    foreach (var s in seeds)
+                    if (count == 1) return states[members[0]];
+                    var merged = states[members[0]];
+                    var marked = merged.IsMarked;
+                    for (var k = 1; k < count; ++k)
                     {
-                        if (visited[s]) continue;
-                        visited[s] = true;
-                        stack.Push(s);
+                        var q = states[members[k]];
+                        marked |= q.IsMarked;
+                        merged = merged.MergeWith(q, false);
                     }
+                    if (merged.IsMarked != marked) merged = marked ? merged.ToMarked : merged.ToUnmarked;
 
-                    while (stack.Count > 0)
+                    // Keep original state names reserved, even for unreachable singletons.
+                    if (used.Add(merged)) return merged;
+                    var baseName = merged.ToString();
+                    var suffix = 1;
+                    do
                     {
-                        var q = stack.Pop();
-                        members.Add(q);
-                        var eps = epsSucc[q];
-                        if (eps == null) continue;
-                        foreach (var d in eps)
+                        merged = new State($"{baseName}#{suffix++}", marked ? Marking.Marked : Marking.Unmarked);
+                    } while (!used.Add(merged));
+                    return merged;
+                }
+
+                AbstractState InternClosure(List<int> seeds)
+                {
+                    // The growing member buffer doubles as the epsilon-closure worklist.
+                    var count = 0;
+                    ulong mask = 0;
+                    void Add(int q)
+                    {
+                        if (small)
                         {
-                            if (visited[d]) continue;
-                            visited[d] = true;
-                            stack.Push(d);
+                            var bit = 1UL << q;
+                            if ((mask & bit) != 0) return;
+                            mask |= bit;
                         }
+                        else
+                        {
+                            if (visited[q]) return;
+                            visited[q] = true;
+                        }
+                        members[count++] = q;
                     }
 
-                    foreach (var q in members) visited[q] = false;
-                    members.Sort();
-                    return members.ToArray();
+                    foreach (var q in seeds) Add(q);
+                    for (var i = 0; i < count; i++)
+                    {
+                        var eps = epsSucc[members[i]];
+                        if (eps != null) foreach (var d in eps) Add(d);
+                    }
+
+                    if (small)
+                    {
+                        if (packed.TryGetValue(mask, out var state)) return state;
+                        Unpack(mask, members);
+                        state = MakeState(count);
+                        packed.Add(mask, state);
+                        worklist.Enqueue((mask, null, state));
+                        return state;
+                    }
+
+                    for (var i = 0; i < count; i++) visited[members[i]] = false;
+                    Array.Sort(members, 0, count);
+                    var key = members.AsMemory(0, count);
+                    if (large.TryGetValue(key, out var existing)) return existing;
+                    var snapshot = key.ToArray();
+                    var result = MakeState(count);
+                    large.Add(snapshot, result);
+                    worklist.Enqueue((0, snapshot, result));
+                    return result;
                 }
 
-                // Subset construction (subsets are canonical sorted arrays of state indices).
-                var subsetId = new Dictionary<int[], int>(SubsetComparer.Instance);
-                var subsets = new List<int[]>();
-                var worklist = new Queue<int>();
-                var newTransitions = new List<(int o, int e, int d)>();
-
-                int SubsetId(int[] subset)
-                {
-                    if (subsetId.TryGetValue(subset, out var id)) return id;
-                    id = subsets.Count;
-                    subsetId.Add(subset, id);
-                    subsets.Add(subset);
-                    worklist.Enqueue(id);
-                    return id;
-                }
-
-                SubsetId(Closure(new[] { 0 }));
-
+                var initial = InternClosure(new List<int> { 0 });
+                var newTransitions = new List<Transition>();
+                var alphabet = new List<AbstractEvent>();
+                var emitted = new bool[events.Count];
+                var successors = new List<int>[events.Count];
+                var enabled = new List<int>();
                 while (worklist.Count > 0)
                 {
-                    var p = worklist.Dequeue();
-                    var subset = subsets[p];
-
-                    // Gather the e-successors of all members, grouped by event.
-                    var successors = new SortedDictionary<int, List<int>>();
-                    foreach (var q in subset)
+                    var (mask, subset, origin) = worklist.Dequeue();
+                    var count = small ? Unpack(mask, members) : subset.Length;
+                    if (small) subset = members;
+                    enabled.Clear();
+                    for (var i = 0; i < count; i++)
                     {
-                        var byEvent = obsSucc[q];
+                        var byEvent = obsSucc[subset[i]];
                         if (byEvent == null) continue;
                         foreach (var kv in byEvent)
                         {
-                            if (!successors.TryGetValue(kv.Key, out var list))
-                                successors.Add(kv.Key, list = new List<int>());
+                            var list = successors[kv.Key] ??= new List<int>();
+                            if (list.Count == 0) enabled.Add(kv.Key);
                             list.AddRange(kv.Value);
                         }
                     }
 
-                    foreach (var kv in successors)
+                    // Preserve discovery order for name collisions and the first-use order of reachable events.
+                    enabled.Sort();
+                    foreach (var e in enabled)
                     {
-                        var next = Closure(kv.Value);
-                        if (next.Length == 0) continue;
-                        newTransitions.Add((p, kv.Key, SubsetId(next)));
-                    }
-                }
-
-                // Map each subset to a DFA state.
-                var used = new HashSet<AbstractState>(states);
-                var map = new AbstractState[subsets.Count];
-                for (var i = 0; i < subsets.Count; ++i)
-                {
-                    var subset = subsets[i];
-                    if (subset.Length == 1)
-                    {
-                        map[i] = states[subset[0]];
-                        continue;
-                    }
-
-                    var marked = subset.Any(q => states[q].IsMarked);
-                    AbstractState merged = states[subset[0]];
-                    for (var k = 1; k < subset.Length; ++k)
-                        merged = merged.MergeWith(states[subset[k]], false);
-                    if (merged.IsMarked != marked) merged = marked ? merged.ToMarked : merged.ToUnmarked;
-
-                    // Guard against an (unlikely) clash with an original state or another subset's state.
-                    if (used.Contains(merged))
-                    {
-                        var baseName = merged.ToString();
-                        var suffix = 1;
-                        do
+                        if (!emitted[e])
                         {
-                            merged = new State($"{baseName}#{suffix++}", marked ? Marking.Marked : Marking.Unmarked);
-                        } while (used.Contains(merged));
+                            emitted[e] = true;
+                            alphabet.Add(events[e]);
+                        }
+                        var seeds = successors[e];
+                        var destination = InternClosure(seeds);
+                        newTransitions.Add(new Transition(origin, events[e], destination));
+                        seeds.Clear();
                     }
-
-                    used.Add(merged);
-                    map[i] = merged;
                 }
 
-                return new DeterministicFiniteAutomaton(
-                    newTransitions.Select(t => new Transition(map[t.o], events[t.e], map[t.d])),
-                    map[0], $"P({Name})");
+                return DeterministicFiniteAutomaton.FromTransitionList(newTransitions, initial, $"P({Name})", alphabet);
             }
         }
 
-        /// <summary>
-        /// Structural equality for canonical (sorted) subsets of state indices.
-        /// </summary>
-        private sealed class SubsetComparer : IEqualityComparer<int[]>
+        private static int Unpack(ulong mask, int[] members)
+        {
+            var count = 0;
+#if NET8_0_OR_GREATER
+            while (mask != 0)
+            {
+                members[count++] = System.Numerics.BitOperations.TrailingZeroCount(mask);
+                mask &= mask - 1;
+            }
+#else
+            for (var q = 0; mask != 0; q++, mask >>= 1)
+                if ((mask & 1UL) != 0) members[count++] = q;
+#endif
+            return count;
+        }
+
+        private sealed class SubsetComparer : IEqualityComparer<ReadOnlyMemory<int>>
         {
             internal static readonly SubsetComparer Instance = new SubsetComparer();
 
-            public bool Equals(int[] x, int[] y)
-            {
-                if (ReferenceEquals(x, y)) return true;
-                if (x == null || y == null || x.Length != y.Length) return false;
-                for (var i = 0; i < x.Length; ++i)
-                    if (x[i] != y[i]) return false;
-                return true;
-            }
+            public bool Equals(ReadOnlyMemory<int> x, ReadOnlyMemory<int> y) => x.Span.SequenceEqual(y.Span);
 
-            public int GetHashCode(int[] obj)
+            public int GetHashCode(ReadOnlyMemory<int> obj)
             {
                 unchecked
                 {
                     var h = 17;
-                    foreach (var v in obj) h = h * 31 + v;
+                    foreach (var v in obj.Span) h = h * 31 + v;
                     return h;
                 }
             }
