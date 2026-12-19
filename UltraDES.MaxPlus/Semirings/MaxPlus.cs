@@ -141,6 +141,18 @@ public readonly record struct MaxPlus : IComparable<MaxPlus>, IFormattable
         if (double.IsNegativeInfinity(a)) return double.NegativeInfinity;
         if (double.IsPositiveInfinity(b)) return double.NegativeInfinity;
         var r = a - b;
+        // Rounding the difference upward can violate the bound on adding b back.
+        // One predecessor suffices: it is at or below the exact difference, so
+        // even the rounded sum cannot exceed the representable bound a.
+        if (b + r > a)
+        {
+#if NET8_0_OR_GREATER
+            r = Math.BitDecrement(r);
+#else
+            var bits = BitConverter.DoubleToInt64Bits(r);
+            r = r == 0.0 ? -double.Epsilon : BitConverter.Int64BitsToDouble(bits + (r < 0 ? 1 : -1));
+#endif
+        }
         return r == 0.0 ? 0.0 : r;
     }
 
@@ -172,7 +184,7 @@ public readonly record struct MaxPlus : IComparable<MaxPlus>, IFormattable
     /// <param name="b">The divisor.</param>
     /// <returns>
     /// <c>⊤</c> if <c>b = ε</c>; otherwise <c>⊤</c> if <c>a = ⊤</c>; otherwise <c>ε</c> if <c>a = ε</c>;
-    /// otherwise <c>ε</c> if <c>b = ⊤</c>; otherwise the conventional difference <c>a − b</c>.
+    /// otherwise <c>ε</c> if <c>b = ⊤</c>; otherwise <c>a − b</c>, stepped down if needed to preserve the bound.
     /// </returns>
     /// <remarks>
     /// In particular <c>ε / ε = ⊤</c> and <c>⊤ / ⊤ = ⊤</c>. See Baccelli, Cohen, Olsder and Quadrat (1992),
@@ -294,17 +306,7 @@ public readonly record struct MaxPlus : IComparable<MaxPlus>, IFormattable
     /// <exception cref="FormatException"><paramref name="format"/> is not a valid numeric format.</exception>
     /// <remarks>See <see cref="MaxPlusFormat"/>.</remarks>
     public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider? provider)
-    {
-        var text = ToString(format.IsEmpty ? null : format.ToString(), provider);
-        if (text.Length > destination.Length)
-        {
-            charsWritten = 0;
-            return false;
-        }
-        text.AsSpan().CopyTo(destination);
-        charsWritten = text.Length;
-        return true;
-    }
+        => MaxPlusFormat.TryFormatScalar(Value, double.NegativeInfinity, destination, out charsWritten, format, provider);
 #endif
 
     /// <summary>Parses a max-plus scalar.</summary>

@@ -124,11 +124,7 @@ public readonly record struct MinPlus : IComparable<MinPlus>, IFormattable
     /// <returns>The carrier value of <c>a / b</c>.</returns>
     internal static double Residuate(double a, double b)
     {
-        if (double.IsPositiveInfinity(b)) return double.NegativeInfinity;
-        if (double.IsNegativeInfinity(a)) return double.NegativeInfinity;
-        if (double.IsPositiveInfinity(a)) return double.PositiveInfinity;
-        if (double.IsNegativeInfinity(b)) return double.PositiveInfinity;
-        var r = a - b;
+        var r = -MaxPlus.Residuate(-a, -b);
         return r == 0.0 ? 0.0 : r;
     }
 
@@ -160,7 +156,7 @@ public readonly record struct MinPlus : IComparable<MinPlus>, IFormattable
     /// <param name="b">The divisor.</param>
     /// <returns>
     /// <c>⊤</c> if <c>b = ε</c>; otherwise <c>⊤</c> if <c>a = ⊤</c>; otherwise <c>ε</c> if <c>a = ε</c>;
-    /// otherwise <c>ε</c> if <c>b = ⊤</c>; otherwise the conventional difference <c>a − b</c>.
+    /// otherwise <c>ε</c> if <c>b = ⊤</c>; otherwise <c>a − b</c>, stepped up if needed to preserve the bound.
     /// </returns>
     /// <remarks>
     /// Dual to <see cref="MaxPlus.operator /(MaxPlus, MaxPlus)"/> under negation:
@@ -307,17 +303,7 @@ public readonly record struct MinPlus : IComparable<MinPlus>, IFormattable
     /// <exception cref="FormatException"><paramref name="format"/> is not a valid numeric format.</exception>
     /// <remarks>See <see cref="MaxPlusFormat"/>.</remarks>
     public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider? provider)
-    {
-        var text = ToString(format.IsEmpty ? null : format.ToString(), provider);
-        if (text.Length > destination.Length)
-        {
-            charsWritten = 0;
-            return false;
-        }
-        text.AsSpan().CopyTo(destination);
-        charsWritten = text.Length;
-        return true;
-    }
+        => MaxPlusFormat.TryFormatScalar(Value, double.PositiveInfinity, destination, out charsWritten, format, provider);
 #endif
 
     /// <summary>Parses a min-plus scalar.</summary>

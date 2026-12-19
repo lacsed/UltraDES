@@ -408,27 +408,7 @@ public sealed class MinPlusMatrix : IEquatable<MinPlusMatrix>, IFormattable
         Array.Fill(result, double.PositiveInfinity);
         if (p == 0) return new MinPlusMatrix(m, n, result, takeOwnership: true);
 
-        var a = left._data;
-        var b = right._data;
-        for (var i = 0; i < m; i++)
-        {
-            var aRow = i * p;
-            var rRow = i * n;
-            for (var k = 0; k < p; k++)
-            {
-                var aik = a[aRow + k];
-                if (double.IsPositiveInfinity(aik)) continue; // ε ⊗ b_kj = ε (even when b_kj = ⊤)
-                var bRow = k * n;
-                for (var j = 0; j < n; j++)
-                {
-                    var bkj = b[bRow + j];
-                    if (double.IsPositiveInfinity(bkj)) continue; // a_ik ⊗ ε = ε (even when a_ik = ⊤)
-                    var prod = aik + bkj;
-                    if (prod == 0.0) prod = 0.0;
-                    if (prod < result[rRow + j]) result[rRow + j] = prod;
-                }
-            }
-        }
+        TropicalProduct.Multiply(left._data, right._data, result, m, p, n, maximize: false);
         return new MinPlusMatrix(m, n, result, takeOwnership: true);
     }
 

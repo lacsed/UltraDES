@@ -64,7 +64,7 @@ public sealed class SemiringMatrix<T> : IEquatable<SemiringMatrix<T>>
         }
     }
 
-    private SemiringMatrix(int rows, int cols, T[] data)
+    internal SemiringMatrix(int rows, int cols, T[] data)
     {
         Rows = rows;
         Columns = cols;
@@ -189,11 +189,11 @@ public sealed class SemiringMatrix<T> : IEquatable<SemiringMatrix<T>>
         {
             var aRow = i * p;
             var rRow = i * n;
-            for (var j = 0; j < n; j++)
+            for (var k = 0; k < p; k++)
             {
-                var acc = T.AdditiveIdentity;
-                for (var k = 0; k < p; k++) acc += a[aRow + k] * b[k * n + j];
-                result[rRow + j] = acc;
+                var aik = a[aRow + k];
+                var bRow = k * n;
+                for (var j = 0; j < n; j++) result[rRow + j] += aik * b[bRow + j];
             }
         }
         return new SemiringMatrix<T>(m, n, result);
@@ -369,11 +369,9 @@ public static class SemiringMatrix
     public static SemiringMatrix<MaxPlus> FromMaxPlus(MaxPlusMatrix matrix)
     {
         if (matrix is null) throw new ArgumentNullException(nameof(matrix));
-        var entries = new MaxPlus[matrix.Rows, matrix.Columns];
-        for (var r = 0; r < matrix.Rows; r++)
-            for (var c = 0; c < matrix.Columns; c++)
-                entries[r, c] = matrix[r, c];
-        return new SemiringMatrix<MaxPlus>(entries);
+        var entries = new MaxPlus[matrix._data.Length];
+        for (var i = 0; i < entries.Length; i++) entries[i] = matrix._data[i];
+        return new SemiringMatrix<MaxPlus>(matrix.Rows, matrix.Columns, entries);
     }
 
     /// <summary>Creates a generic <see cref="SemiringMatrix{T}"/> of <see cref="MinPlus"/> from a <see cref="MinPlusMatrix"/>.</summary>
@@ -384,11 +382,9 @@ public static class SemiringMatrix
     public static SemiringMatrix<MinPlus> FromMinPlus(MinPlusMatrix matrix)
     {
         if (matrix is null) throw new ArgumentNullException(nameof(matrix));
-        var entries = new MinPlus[matrix.Rows, matrix.Columns];
-        for (var r = 0; r < matrix.Rows; r++)
-            for (var c = 0; c < matrix.Columns; c++)
-                entries[r, c] = matrix[r, c];
-        return new SemiringMatrix<MinPlus>(entries);
+        var entries = new MinPlus[matrix._data.Length];
+        for (var i = 0; i < entries.Length; i++) entries[i] = matrix._data[i];
+        return new SemiringMatrix<MinPlus>(matrix.Rows, matrix.Columns, entries);
     }
 
     /// <summary>Converts a generic <see cref="SemiringMatrix{T}"/> of <see cref="MaxPlus"/> back to a <see cref="MaxPlusMatrix"/>.</summary>
