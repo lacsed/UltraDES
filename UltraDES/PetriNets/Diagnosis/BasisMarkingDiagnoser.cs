@@ -193,7 +193,7 @@ namespace UltraDES.PetriNets.Diagnosis
         /// </exception>
         public IReadOnlyCollection<BasisMarking> ConsistentBasisMarkings(IEnumerable<AbstractEvent> observedWord)
         {
-            var states = StatesForWord(observedWord);
+            var states = MinimalJustifications(StatesForWord(observedWord));
             var result = states.Select(s => ToBasisMarking(s.Marking, s.JVector)).ToList();
             result.Sort((a, b) =>
             {
@@ -351,11 +351,15 @@ namespace UltraDES.PetriNets.Diagnosis
             var result = new List<(uint[] Marking, int[] JVector)>();
             foreach (var c in candidates)
             {
-                // c is non-minimal if its j-vector is strictly greater than another candidate's j-vector.
                 bool dominated = false;
                 foreach (var d in candidates)
                 {
-                    if (StrictlyDominates(c.JVector, d.JVector)) { dominated = true; break; }
+                    // Shared labels can lead to different markings with different continuations.
+                    if (VectorEqual(c.Marking, d.Marking) && StrictlyDominates(c.JVector, d.JVector))
+                    {
+                        dominated = true;
+                        break;
+                    }
                 }
                 if (dominated) continue;
 
@@ -369,12 +373,19 @@ namespace UltraDES.PetriNets.Diagnosis
             return result;
         }
 
+        // The whole-word definition compares all justifications. Apply it only when
+        // reporting results, never to the frontier used for subsequent observations.
+        private static List<(uint[] Marking, int[] JVector)> MinimalJustifications(
+            List<(uint[] Marking, int[] JVector)> states) =>
+            states.Where(s => !states.Any(other => StrictlyDominates(s.JVector, other.JVector))).ToList();
+
         internal IReadOnlyDictionary<string, DiagnosisState> DiagnoseStates(List<(uint[] Marking, int[] JVector)> states)
         {
             if (states.Count == 0)
                 throw new InvalidOperationException(
                     "The observed word is not generatable by the labelled Petri net: no firing sequence produces it.");
 
+            var minimal = MinimalJustifications(states);
             var result = new Dictionary<string, DiagnosisState>(StringComparer.Ordinal);
             foreach (var (name, transitions) in _faultClasses)
             {
@@ -385,7 +396,7 @@ namespace UltraDES.PetriNets.Diagnosis
                 }
 
                 bool any = false, all = true;
-                foreach (var (_, y) in states)
+                foreach (var (_, y) in minimal)
                 {
                     bool has = false;
                     foreach (var tf in transitions)
@@ -407,11 +418,11 @@ namespace UltraDES.PetriNets.Diagnosis
                 else
                 {
                     bool feasible = false;
-                    foreach (var (m, _) in states)
+                    foreach (var (m, y) in states)
                     {
                         foreach (var tf in transitions)
                         {
-                            if (HasExplanation(m, tf)) { feasible = true; break; }
+                            if (y[_index.UnobservablePosition[tf]] > 0 || HasExplanation(m, tf)) { feasible = true; break; }
                         }
                         if (feasible) break;
                     }

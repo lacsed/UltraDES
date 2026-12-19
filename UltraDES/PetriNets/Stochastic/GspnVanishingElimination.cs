@@ -15,26 +15,22 @@ namespace UltraDES.PetriNets.Stochastic
             Marking[] tangible,
             Marking[] vanishing,
             Dictionary<Marking, int> tangibleIndex,
-            double[,] generator,
-            double[,] vanishingJump,
-            double[,] absorption,
-            double[,] timedToVanishing,
+            GspnSparseMatrix generator,
+            GspnTransientFlow flow,
+            GspnSparseMatrix timedToVanishing,
             (Transition Transition, double Probability)[][] switching,
             (Transition Transition, double Rate)[][] timedFirings,
-            int initialTangibleIndex,
-            int initialVanishingIndex)
+            double[] initial)
         {
             Tangible = tangible;
             Vanishing = vanishing;
             TangibleIndex = tangibleIndex;
             Generator = generator;
-            VanishingJump = vanishingJump;
-            Absorption = absorption;
+            Flow = flow;
             TimedToVanishing = timedToVanishing;
             Switching = switching;
             TimedFirings = timedFirings;
-            InitialTangibleIndex = initialTangibleIndex;
-            InitialVanishingIndex = initialVanishingIndex;
+            Initial = initial;
         }
 
         /// <summary>The tangible markings, in reachability-graph discovery order.</summary>
@@ -47,28 +43,16 @@ namespace UltraDES.PetriNets.Stochastic
         public Dictionary<Marking, int> TangibleIndex { get; }
 
         /// <summary>The reduced CTMC generator over tangible markings.</summary>
-        public double[,] Generator { get; }
-
-        /// <summary>The vanishing-to-vanishing switching probability matrix <c>P_VV</c>.</summary>
-        public double[,] VanishingJump { get; }
-
-        /// <summary>The vanishing-to-tangible absorption probability matrix <c>B</c>.</summary>
-        public double[,] Absorption { get; }
-
-        /// <summary>Aggregate rate <c>[i,v]</c> at which tangible marking <c>i</c> fires timed transitions into vanishing marking <c>v</c>.</summary>
-        public double[,] TimedToVanishing { get; }
+        public GspnSparseMatrix Generator { get; }
+        public GspnTransientFlow Flow { get; }
+        public double[] Initial { get; }
+        public GspnSparseMatrix TimedToVanishing { get; }
 
         /// <summary>For each vanishing marking, the immediate transitions that may fire there and their switching probabilities.</summary>
         public (Transition Transition, double Probability)[][] Switching { get; }
 
         /// <summary>For each tangible marking, the enabled timed transitions and their effective firing rates.</summary>
         public (Transition Transition, double Rate)[][] TimedFirings { get; }
-
-        /// <summary>Index of the initial marking among the tangible markings, or <c>−1</c> if it is vanishing.</summary>
-        public int InitialTangibleIndex { get; }
-
-        /// <summary>Index of the initial marking among the vanishing markings, or <c>−1</c> if it is tangible.</summary>
-        public int InitialVanishingIndex { get; }
     }
 
     /// <summary>
@@ -82,9 +66,8 @@ namespace UltraDES.PetriNets.Stochastic
     /// can fire; the conflict among them is resolved probabilistically with probabilities proportional to their
     /// weights. The absorption probabilities <c>B</c> from vanishing to tangible markings satisfy
     /// <c>(I − P_VV) B = P_VT</c>, where <c>P_VV</c> and <c>P_VT</c> collect the one-step switching probabilities
-    /// into vanishing and tangible markings respectively; the system is solved by Gaussian elimination with
-    /// partial pivoting, which handles vanishing loops exactly. A closed set of vanishing markings with no path
-    /// to any tangible marking (a <em>timeless trap</em>) is detected structurally and rejected.
+    /// into vanishing and tangible markings respectively; the system is solved per strongly connected
+    /// component. Only positive-probability paths from the initial marking can lead to a timeless trap.
     /// </para>
     /// <para>
     /// References: M. Ajmone Marsan, G. Balbo, G. Conte, S. Donatelli and G. Franceschinis, "Modelling with
@@ -137,12 +120,13 @@ namespace UltraDES.PetriNets.Stochastic
                 tangibleIndex[tangible[i]] = i;
 
             // One-step switching probabilities at vanishing markings.
-            var pVV = new double[m, m];
-            var pVT = new double[m, n];
+            // Columns [0,m) are vanishing; columns [m,m+n) are tangible exits.
+            var jumps = new Dictionary<int, double>[m];
             var switching = new (Transition Transition, double Probability)[m][];
 
             for (int v = 0; v < m; v++)
             {
+                jumps[v] = new();
                 var marking = vanishing[v];
                 var enabledImmediate = new List<Transition>();
                 int maxPriority = 0;
@@ -160,14 +144,14 @@ namespace UltraDES.PetriNets.Stochastic
                         enabledImmediate.Add(t);
                 }
 
+                double scale = 0.0;
+                foreach (var t in enabledImmediate) scale = Math.Max(scale, gspn.WeightOf(t));
                 double totalWeight = 0.0;
-                foreach (var t in enabledImmediate)
-                    totalWeight += gspn.WeightOf(t);
-
+                foreach (var t in enabledImmediate) totalWeight += gspn.WeightOf(t) / scale;
                 var list = new List<(Transition, double)>();
                 foreach (var t in enabledImmediate)
                 {
-                    double probability = gspn.WeightOf(t) / totalWeight;
+                    double probability = (gspn.WeightOf(t) / scale) / totalWeight;
                     list.Add((t, probability));
 
                     if (!graph.TryGetSuccessor(marking, t, out var target))
@@ -175,84 +159,19 @@ namespace UltraDES.PetriNets.Stochastic
                             $"Immediate transition '{t}' is enabled at vanishing marking '{marking}' but has no successor in the reachability graph.");
 
                     int full = fullIndex[target];
-                    if (kind[full])
-                        pVV[v, localIndex[full]] += probability;
-                    else
-                        pVT[v, localIndex[full]] += probability;
+                    GspnSparseMatrix.Add(jumps[v], kind[full] ? localIndex[full] : m + localIndex[full], probability);
                 }
-
                 switching[v] = list.ToArray();
             }
 
-            // Timeless trap detection: a vanishing marking must be able to reach a tangible marking.
-            var canExit = new bool[m];
-            var queue = new Queue<int>();
-            for (int v = 0; v < m; v++)
-            {
-                double exit = 0.0;
-                for (int k = 0; k < n; k++)
-                    exit += pVT[v, k];
-                if (exit > 0.0)
-                {
-                    canExit[v] = true;
-                    queue.Enqueue(v);
-                }
-            }
-
-            while (queue.Count > 0)
-            {
-                int u = queue.Dequeue();
-                for (int v = 0; v < m; v++)
-                {
-                    if (!canExit[v] && pVV[v, u] > 0.0)
-                    {
-                        canExit[v] = true;
-                        queue.Enqueue(v);
-                    }
-                }
-            }
-
-            for (int v = 0; v < m; v++)
-            {
-                if (!canExit[v])
-                    throw new InvalidOperationException(
-                        $"Timeless trap detected: vanishing marking '{vanishing[v]}' can never reach a tangible marking " +
-                        "(a closed set of immediate transitions). Add a timed exit or revise the immediate transitions.");
-            }
-
-            // Absorption probabilities: (I - P_VV) B = P_VT.
-            var absorption = new double[m, n];
-            if (m > 0)
-            {
-                var identityMinusP = new double[m, m];
-                for (int i = 0; i < m; i++)
-                    for (int j = 0; j < m; j++)
-                        identityMinusP[i, j] = (i == j ? 1.0 : 0.0) - pVV[i, j];
-
-                absorption = GspnLinearAlgebra.SolveMultiple(identityMinusP, pVT);
-
-                for (int v = 0; v < m; v++)
-                {
-                    double rowSum = 0.0;
-                    for (int k = 0; k < n; k++)
-                    {
-                        if (absorption[v, k] < 0.0) absorption[v, k] = 0.0;
-                        rowSum += absorption[v, k];
-                    }
-
-                    if (rowSum > 0.0)
-                        for (int k = 0; k < n; k++)
-                            absorption[v, k] /= rowSum;
-                }
-            }
-
-            // Reduced generator over tangible markings.
-            var q = new double[n, n];
-            var timedToVanishing = new double[n, m];
+            var q = new Dictionary<int, double>[n];
+            var timedToVanishing = new Dictionary<int, double>[n];
             var timedFirings = new (Transition Transition, double Rate)[n][];
 
             for (int i = 0; i < n; i++)
             {
+                q[i] = new();
+                timedToVanishing[i] = new();
                 var marking = tangible[i];
                 var firings = new List<(Transition, double)>();
 
@@ -272,49 +191,90 @@ namespace UltraDES.PetriNets.Stochastic
 
                     int full = fullIndex[target];
                     if (kind[full])
+                        GspnSparseMatrix.Add(timedToVanishing[i], localIndex[full], rate);
+                    else if (localIndex[full] != i)
+                        GspnSparseMatrix.Add(q[i], localIndex[full], rate);
+                }
+                timedFirings[i] = firings.ToArray();
+            }
+
+            // Keep the public graph's state order, but ignore paths suppressed by immediate priority.
+            int start = fullIndex[graph.Initial];
+            int root = kind[start] ? localIndex[start] : m + localIndex[start];
+            var reachable = new bool[total];
+            var queue = new Queue<int>();
+            void Discover(int state)
+            {
+                if (reachable[state]) return;
+                reachable[state] = true;
+                queue.Enqueue(state);
+            }
+            Discover(root);
+            while (queue.Count != 0)
+            {
+                int state = queue.Dequeue();
+                if (state < m)
+                {
+                    foreach (int target in jumps[state].Keys) Discover(target);
+                }
+                else
+                {
+                    foreach (int target in timedToVanishing[state - m].Keys) Discover(target);
+                    foreach (int target in q[state - m].Keys) Discover(m + target);
+                }
+            }
+            // Check graph connectivity, not the product of probabilities along a path:
+            // the latter can underflow to zero even when every edge is positive.
+            var jumpMatrix = new GspnSparseMatrix(jumps);
+            var components = jumpMatrix.Components();
+            var canReachTrap = new bool[components.SccCount];
+            // Tarjan emits SCCs in reverse topological order. Keep rates for suppressed
+            // states where reduction is well-defined, but never solve a closed class.
+            for (int id = 0; id < components.SccCount; id++)
+            {
+                bool closed = true;
+                foreach (int v in components.Sccs[id])
+                foreach (var (target, _) in jumpMatrix.Row(v))
+                {
+                    if (target >= m) closed = false;
+                    else if (components.VertexToScc[target] != id)
                     {
-                        int v = localIndex[full];
-                        timedToVanishing[i, v] += rate;
-                        for (int k = 0; k < n; k++)
-                            if (k != i)
-                                q[i, k] += rate * absorption[v, k];
-                    }
-                    else
-                    {
-                        int k = localIndex[full];
-                        if (k != i)
-                            q[i, k] += rate;
+                        closed = false;
+                        canReachTrap[id] |= canReachTrap[components.VertexToScc[target]];
                     }
                 }
+                canReachTrap[id] |= closed;
+                int member = components.Sccs[id][0];
+                if (closed && reachable[member])
+                    throw new InvalidOperationException(
+                        $"Timeless trap detected: vanishing marking '{vanishing[member]}' cannot reach a tangible marking.");
+            }
 
-                timedFirings[i] = firings.ToArray();
+            var flow = new GspnTransientFlow(jumpMatrix, components);
+            var initial = new double[n];
+            if (root >= m) initial[root - m] = 1.0;
+            else
+            {
+                var absorbed = new Dictionary<int, double>();
+                flow.AddInflow(root, 1.0);
+                flow.Drain(absorbed);
+                foreach (var (k, probability) in absorbed) initial[k] = probability;
             }
 
             for (int i = 0; i < n; i++)
             {
+                foreach (var (v, rate) in timedToVanishing[i])
+                    if (!canReachTrap[components.VertexToScc[v]]) flow.AddInflow(v, rate);
+                flow.Drain(q[i]);
+                q[i].Remove(i);
                 double exit = 0.0;
-                for (int k = 0; k < n; k++)
-                    if (k != i)
-                        exit += q[i, k];
-                q[i, i] = -exit;
+                foreach (double rate in q[i].Values) exit += rate;
+                if (exit > 0.0) q[i].Add(i, -exit);
             }
 
-            int initialFull = fullIndex[graph.Initial];
-            int initialTangible = kind[initialFull] ? -1 : localIndex[initialFull];
-            int initialVanishing = kind[initialFull] ? localIndex[initialFull] : -1;
-
-            return new GspnReduction(
-                tangible.ToArray(),
-                vanishing.ToArray(),
-                tangibleIndex,
-                q,
-                pVV,
-                absorption,
-                timedToVanishing,
-                switching,
-                timedFirings,
-                initialTangible,
-                initialVanishing);
+            return new GspnReduction(tangible.ToArray(), vanishing.ToArray(), tangibleIndex,
+                new GspnSparseMatrix(q), flow, new GspnSparseMatrix(timedToVanishing),
+                switching, timedFirings, initial);
         }
     }
 }

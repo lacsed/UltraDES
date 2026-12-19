@@ -28,7 +28,7 @@ namespace UltraDES.PetriNets
     ///   <item><description>
     ///     Every operation place uses exactly one resource place with arc weight 1: the transitions that put tokens
     ///     into the operation place acquire that resource, and the transitions that remove tokens from it release
-    ///     the resource.
+    ///     the resource. A transition cannot acquire and release the same resource.
     ///   </description></item>
     ///   <item><description>
     ///     Every resource place <c>r</c> has a unit-weight P-invariant with support <c>{r} ∪ H(r)</c>, where
@@ -610,6 +610,10 @@ namespace UltraDES.PetriNets
 
                 var resIn = _net.Inputs(t).Where(_resourceSet.Contains).ToArray();
                 var resOut = _net.Outputs(t).Where(_resourceSet.Contains).ToArray();
+                foreach (var resource in resIn)
+                    if (resOut.Contains(resource))
+                        throw new ArgumentException(
+                            $"Transition '{t}' cannot simultaneously acquire and release the same resource '{resource}'.");
 
                 if (_operationSet.Contains(b))
                 {
