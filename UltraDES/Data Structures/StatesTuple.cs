@@ -1,5 +1,4 @@
 using System;
-using System.Buffers;
 
 namespace UltraDES
 {
@@ -58,6 +57,9 @@ namespace UltraDES
         /// </summary>
         /// <param name="size">The number of 32-bit words to allocate for <see cref="MData"/>.</param>
         public StatesTuple(int size) : this() => MData = new uint[size];
+
+        // A scratch tuple may be looked up repeatedly, but only an owned copy may escape into a collection.
+        internal StatesTuple Copy() => new StatesTuple { MData = (uint[])MData.Clone() };
 
         /// <summary>
         /// Packs component state indices from <paramref name="states"/> into <see cref="MData"/> using the bit-shift

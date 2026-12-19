@@ -48,8 +48,8 @@ public sealed partial class DeterministicFiniteAutomaton
     /// Gets or sets a value indicating whether parallelizable automaton operations execute across multiple threads.
     /// </summary>
     /// <value>
-    /// <c>true</c> (default) to use up to <c>Math.Max(2, 10 * Environment.ProcessorCount)</c> threads for parallel
-    /// transition indexing, state-space searches, reverse-transition construction, and flattening; <c>false</c> to
+    /// <c>true</c> (default) to use up to <c>Math.Min(512, Math.Max(1, Environment.ProcessorCount))</c> threads for parallel
+    /// state-space searches, reverse-transition construction, and flattening; <c>false</c> to
     /// execute single-threaded.
     /// </value>
     /// <remarks>
@@ -90,7 +90,7 @@ public sealed partial class DeterministicFiniteAutomaton
     /// <summary>
     /// Gets the number of threads to be used based on the Multicore setting and processor count.
     /// </summary>
-    private static int NumberOfThreads => Multicore ? Math.Max(2, 10 * Environment.ProcessorCount) : 1;
+    private static int NumberOfThreads => Multicore ? Math.Min(512, Math.Max(1, Environment.ProcessorCount)) : 1;
 
     /// <summary>
     /// List of adjacency matrices, one per automaton component.
@@ -133,9 +133,12 @@ public sealed partial class DeterministicFiniteAutomaton
     private int _numberOfPlants;
 
     /// <summary>
-    /// Reverse transitions for each component, organized by state and event.
+    /// Reserved for compatibility with legacy binary graphs. New searches use a transient CSR index.
     /// </summary>
     private List<int>[][][] _reverseTransitionsList;
+
+    [NonSerialized] private ReverseIndex[] _reverse;
+    [NonSerialized] private int[][] _participants;
 
     /// <summary>
     /// Tuple size used for representing composite states.
@@ -173,8 +176,7 @@ public sealed partial class DeterministicFiniteAutomaton
     /// <remarks>
     /// Delegates to <see cref="DeterministicFiniteAutomaton(IEnumerable{Transition}, AbstractState, string)"/>.
     /// Duplicate identical transitions are ignored, and the alphabet is ordered with uncontrollable events before
-    /// controllable events. Worst-case time complexity is O(|delta| * (|Q| + |Sigma|)) (parallelized per state when
-    /// <see cref="Multicore"/> is <c>true</c>), and space complexity is O(|Q| + |Sigma| + |delta|) for in-memory
+    /// controllable events. Expected indexing time and space are O(|Q| + |Sigma| + |delta|) for in-memory
     /// sparse storage (or O(|Q| * |Sigma|) when disk storage is enabled).
     /// </remarks>
     public DeterministicFiniteAutomaton(IEnumerable<(AbstractState, AbstractEvent, AbstractState)> transitions,
@@ -208,15 +210,13 @@ public sealed partial class DeterministicFiniteAutomaton
     /// </exception>
     /// <remarks>
     /// <para>
-    /// Materializes <paramref name="transitions"/>, collects all distinct states (swapping <paramref name="initial"/>
-    /// to index 0), collects all distinct trigger events sorted by <see cref="AbstractEvent.Controllability"/>
+    /// Indexes <paramref name="transitions"/> in one pass, collecting distinct states (swapping <paramref name="initial"/>
+    /// to index 0) and distinct trigger events ordered by <see cref="AbstractEvent.Controllability"/>
     /// (uncontrollable before controllable), and populates the component adjacency matrix. Duplicate identical
     /// transitions are silently ignored.
     /// </para>
     /// <para>
-    /// Worst-case time complexity is O(|delta| * (|Q| + |Sigma|)) (parallelized per origin state according to
-    /// <see cref="Multicore"/>) because each state scans the transition array and resolves event and destination
-    /// indices linearly. Space complexity is O(|Q| + |Sigma| + |delta|) for sparse in-memory storage, or
+    /// Expected indexing time and space are O(|Q| + |Sigma| + |delta|) for sparse in-memory storage, or
     /// O(|Q| * |Sigma|) when disk storage is enabled.
     /// </para>
     /// </remarks>
@@ -236,43 +236,7 @@ public sealed partial class DeterministicFiniteAutomaton
     {
         Name = name;
 
-        var transitionsLocal = transitions as Transition[] ?? transitions.ToArray();
-
-        // Build the state list from all transitions and include the initial state.
-        _statesList.Add(transitionsLocal.SelectMany(t => new[] { t.Origin, t.Destination }).Union(new[] { initial })
-            .Distinct().ToArray());
-        // Build the union of events, ordering them by controllability.
-        var triggers = transitionsLocal.Select(t => t.Trigger);
-        if (alphabet != null) triggers = triggers.Concat(alphabet);
-        _eventsUnion = triggers.Distinct().OrderBy(i => i.Controllability).ToArray();
-        // Create an adjacency matrix for the single automaton component.
-        _adjacencyList.Add(new AdjacencyMatrix(_statesList[0].Length, _eventsUnion.Length));
-
-        // Ensure that the initial state is positioned at index 0.
-        var initialIdx = Array.IndexOf(_statesList[0], initial);
-        if (initialIdx != 0) (_statesList[0][0], _statesList[0][initialIdx]) = (_statesList[0][initialIdx], _statesList[0][0]);
-
-        // Initialize the events availability array (all events available initially).
-        var events = new bool[_eventsUnion.Length];
-        for (var i = 0; i < events.Length; ++i)
-            events[i] = true;
-        _eventsList.Add(events);
-
-        Size = _statesList[0].Length;
-
-        _bits[0] = 0;
-        _maxSize[0] = (1 << MinNumOfBits(_statesList[0].Length)) - 1;
-        _tupleSize = 1;
-
-        // Build the transitions for each state in the adjacency list.
-        for (var i = 0; i < _statesList[0].Length; ++i)
-        {
-            _adjacencyList[0].Add(i,
-                transitionsLocal.AsParallel().WithDegreeOfParallelism(NumberOfThreads)
-                    .Where(t => t.Origin == _statesList[0][i]).Select(t =>
-                        (Array.IndexOf(_eventsUnion, t.Trigger),
-                            Array.IndexOf(_statesList[0], t.Destination))).ToArray());
-        }
+        InitializeIndexed(transitions, initial, alphabet);
     }
 
     /// <summary>
@@ -658,8 +622,8 @@ public sealed partial class DeterministicFiniteAutomaton
     /// <remarks>
     /// <para>
     /// <b>Side effect:</b> When the automaton is non-empty and has multiple components or an explicit valid-state
-    /// dictionary, accessing this property flattens this instance in place into a single component (and invokes
-    /// <see cref="GC.Collect()"/>) before running state elimination. The result is not cached and is recomputed on
+    /// dictionary, accessing this property flattens this instance in place into a single component
+    /// before running state elimination. The result is not cached and is recomputed on
     /// every access.
     /// </para>
     /// <para>
@@ -732,21 +696,21 @@ public sealed partial class DeterministicFiniteAutomaton
     /// </value>
     /// <remarks>
     /// <para>
-    /// Accessing this property eagerly constructs a per-component state-to-index dictionary in O(sum_i |Q_i|) time
+    /// Accessing this property constructs state and event indexes in O(|Sigma| + sum_i |Q_i|) expected time
     /// and space and captures it in the returned closure; the delegate is not cached across property accesses.
     /// </para>
     /// <para>
     /// When invoked with <see cref="Epsilon.EpsilonEvent"/>, the delegate immediately returns <see cref="Some{T}"/>
     /// wrapping the input state without checking whether that state belongs to this automaton. For non-epsilon
-    /// events, a <see cref="CompoundState"/> is unpacked into its component states (or joined into a single state if
-    /// this automaton has one component); events outside a component's local alphabet leave that component's state
+    /// events, a stored compound state is matched directly in a flat automaton, with joined labels as a fallback.
+    /// Otherwise it is unpacked by component. Events outside a component's alphabet leave that component's state
     /// unchanged. If an explicit valid-state dictionary is present, the destination tuple must belong to it (note
     /// that membership of the origin tuple itself is not checked against that dictionary).
     /// </para>
     /// <para>
     /// Invoking the returned delegate with a <c>null</c> state and a non-epsilon event throws
-    /// <see cref="ArgumentNullException"/>. Each invocation takes O(|Sigma| + n * log |Sigma|) worst-case time
-    /// (linear search over <see cref="Events"/> plus per-component adjacency lookups across n components) and O(n)
+    /// <see cref="ArgumentNullException"/>. After indexing, each invocation takes O(n * log(2 + |Sigma|)) expected
+    /// time for the event lookup and per-component adjacency lookups across n components, and O(n)
     /// auxiliary space.
     /// </para>
     /// </remarks>
@@ -756,6 +720,7 @@ public sealed partial class DeterministicFiniteAutomaton
         {
             var n = _statesList.Count;
             var st = new Dictionary<AbstractState, int>[n];
+            var eventIndex = IndexEvents(_eventsUnion);
             for (var i = 0; i < n; ++i)
             {
                 st[i] = new Dictionary<AbstractState, int>(_statesList[i].Length);
@@ -768,7 +733,8 @@ public sealed partial class DeterministicFiniteAutomaton
                 if (e == Epsilon.EpsilonEvent) return Some<AbstractState>.Create(s);
                 var p = s as CompoundState;
                 var S = p != null ? p.S : new[] { s };
-                if (n == 1 && S.Length > 1) S = new[] { p.Join() };
+                if (n == 1 && p != null)
+                    S = new[] { st[0].ContainsKey(p) ? s : p.Join() };
 
                 if (S.Length != n) return None<AbstractState>.Create();
 
@@ -779,8 +745,7 @@ public sealed partial class DeterministicFiniteAutomaton
                         return None<AbstractState>.Create();
                 }
 
-                var k = Array.IndexOf(_eventsUnion, e);
-                if (k < 0) return None<AbstractState>.Create();
+                if (e == null || !eventIndex.TryGetValue(e, out var k)) return None<AbstractState>.Create();
 
                 for (var i = 0; i < n; ++i)
                 {
@@ -867,7 +832,7 @@ public sealed partial class DeterministicFiniteAutomaton
     /// Creates a copy of this automaton with internal component collections pre-sized to the specified capacity.
     /// </summary>
     /// <param name="capacity">
-    /// The initial capacity of the component lists and bit-packing arrays. Must be greater than or equal to the
+    /// The initial capacity of the component lists. Must be greater than or equal to the
     /// current number of components in this automaton.
     /// </param>
     /// <returns>
@@ -900,6 +865,12 @@ public sealed partial class DeterministicFiniteAutomaton
             G._maxSize[i] = _maxSize[i];
         }
 
+        // Capacity reserves list storage only. Extra zero offsets would start phantom tuple words.
+        if (capacity != _statesList.Count)
+        {
+            Array.Resize(ref G._bits, _statesList.Count);
+            Array.Resize(ref G._maxSize, _statesList.Count);
+        }
         G.Size = Size;
         G.Name = Name;
         G._numberOfPlants = _numberOfPlants;
@@ -943,6 +914,36 @@ public sealed partial class DeterministicFiniteAutomaton
         return new CompoundState(states, marked ? Marking.Marked : Marking.Unmarked);
     }
 
+    // Consecutive bits avoid the padding between words in the legacy StatesTuple layout.
+    private sealed class SearchLayout
+    {
+        private readonly int[] _shifts;
+        internal int Width { get; }
+
+        internal SearchLayout(DFA dfa)
+        {
+            _shifts = new int[dfa._statesList.Count];
+            for (var i = 0; i < _shifts.Length; ++i)
+            {
+                _shifts[i] = Width;
+                Width += ComputeBitsRequired(dfa._statesList[i].Length);
+            }
+        }
+
+        internal void Unpack(ulong key, int[] positions, int[] masks)
+        {
+            for (var i = 0; i < positions.Length; ++i)
+                positions[i] = (int)(key >> _shifts[i]) & masks[i];
+        }
+
+        internal ulong Pack(int[] positions)
+        {
+            ulong key = 0;
+            for (var i = 0; i < positions.Length; ++i) key |= (ulong)positions[i] << _shifts[i];
+            return key;
+        }
+    }
+
     /// <summary>
     /// Performs a depth-first search (DFS) to explore all composite states.
     /// Optionally checks for "bad" states during the search.
@@ -957,7 +958,10 @@ public sealed partial class DeterministicFiniteAutomaton
         Size = 0;
 
         // Create the initial composite state tuple.
-        var initialState = new StatesTuple(new int[_statesList.Count], _bits, _tupleSize);
+        var initialState = new StatesTuple(_tupleSize);
+        var layout = new SearchLayout(this);
+        var packed = acceptAllStates && layout.Width <= 64 ? new HashSet<ulong> { 0 } : null;
+        var packedStack = packed == null ? null : new Stack<ulong>();
 
         // If not accepting all states and the initial state is invalid, the automaton is empty: drop every
         // remaining (now unreachable) valid state so that no orphan state survives, then return.
@@ -967,21 +971,37 @@ public sealed partial class DeterministicFiniteAutomaton
             return false;
         }
 
-        _validStates[initialState] = true;
-        statesStack.Push(initialState);
+        if (packed != null) packedStack.Push(0);
+        else
+        {
+            _validStates[initialState] = !acceptAllStates;
+            statesStack.Push(initialState);
+        }
 
         // Launch parallel tasks for DFS using (NumberOfThreads - 1) threads.
         var tasks = new Task[NumberOfThreads - 1];
-        for (int i = 0; i < NumberOfThreads - 1; i++)
+        for (int i = 0; i < tasks.Length; i++)
         {
-            tasks[i] = Task.Run(() => DepthFirstSearchThread(acceptAllStates, statesStack));
+            tasks[i] = Task.Run(() => DepthFirstSearchThread(acceptAllStates, statesStack, layout, packed, packedStack));
         }
         // Execute DFS on the current thread.
-        DepthFirstSearchThread(acceptAllStates, statesStack);
-        Task.WaitAll(tasks.ToArray());
+        DepthFirstSearchThread(acceptAllStates, statesStack, layout, packed, packedStack);
+        Task.WaitAll(tasks);
 
-        // Allow garbage collection of the DFS stack.
-        statesStack = null;
+        if (packed != null)
+        {
+            // Only the final, persistent filter needs the serialized word-aligned representation.
+            var keys = packed.ToArray();
+            packed = null;
+            var positions = new int[_statesList.Count];
+            _validStates = new Dictionary<StatesTuple, bool>(keys.Length, StatesTupleComparator.GetInstance());
+            foreach (var key in keys)
+            {
+                layout.Unpack(key, positions, _maxSize);
+                _validStates.Add(new StatesTuple(positions, _bits, _tupleSize), false);
+            }
+        }
+        if (acceptAllStates) return false;
 
         bool newBadStates = false;
         int uncontrollableEventsCount = UncontrollableEventsCount;
@@ -1013,27 +1033,38 @@ public sealed partial class DeterministicFiniteAutomaton
     /// <summary>
     /// Performs DFS in a separate thread. This method is used by <see cref="DepthFirstSearch"/> for parallel state exploration.
     /// </summary>
-    /// <param name="param">Parameter indicating whether all states should be accepted.</param>
-    /// <param name="statesStack">The shared stack containing state tuples to be processed.</param>
-    private void DepthFirstSearchThread(object param, Stack<StatesTuple> statesStack)
+    private void DepthFirstSearchThread(bool acceptAllStates, Stack<StatesTuple> statesStack,
+        SearchLayout layout, HashSet<ulong> packed, Stack<ulong> packedStack)
     {
         var length = 0;
         var numAutomata = _statesList.Count;
         var stateArr = new int[numAutomata];
         var stateArrNext = new int[numAutomata];
-        var acceptAllStates = (bool)param;
+        var scratch = new StatesTuple(_tupleSize);
 
         while (true)
         {
-            StatesTuple tuple;
-            lock (_lockObject)
+            if (packed != null)
             {
-                if (statesStack.Count == 0) break;
-                tuple = statesStack.Pop();
+                ulong current;
+                lock (_lockObject)
+                {
+                    if (packedStack.Count == 0) break;
+                    current = packedStack.Pop();
+                }
+                layout.Unpack(current, stateArr, _maxSize);
             }
-
+            else
+            {
+                StatesTuple tuple;
+                lock (_lockObject)
+                {
+                    if (statesStack.Count == 0) break;
+                    tuple = statesStack.Pop();
+                }
+                tuple.Get(stateArr, _bits, _maxSize);
+            }
             ++length;
-            tuple.Get(stateArr, _bits, _maxSize);
 
             int e;
             for (e = 0; e < _eventsUnion.Length; ++e)
@@ -1054,20 +1085,22 @@ public sealed partial class DeterministicFiniteAutomaton
                 }
 
                 if (nextEvent) continue;
-                tuple = new StatesTuple(stateArrNext, _bits, _tupleSize);
+                if (packed != null)
+                {
+                    var key = layout.Pack(stateArrNext);
+                    lock (_lockObject)
+                        if (packed.Add(key)) packedStack.Push(key);
+                    continue;
+                }
+                scratch.Set(stateArrNext, _bits);
                 lock (_lockObject)
                 {
-                    if (_validStates.TryGetValue(tuple, out var invalid))
-                    {
-                        if (invalid) continue;
-                        _validStates[tuple] = true;
-                        statesStack.Push(tuple);
-                    }
-                    else if (acceptAllStates)
-                    {
-                        _validStates[tuple] = true;
-                        statesStack.Push(tuple);
-                    }
+                    if (acceptAllStates ? _validStates.ContainsKey(scratch)
+                        : !_validStates.TryGetValue(scratch, out var seen) || seen) continue;
+
+                    _validStates[scratch] = !acceptAllStates;
+                    statesStack.Push(scratch);
+                    scratch = new StatesTuple(_tupleSize);
                 }
             }
         }
@@ -1166,6 +1199,7 @@ public sealed partial class DeterministicFiniteAutomaton
         var nextPosition = new int[n];
         var uncontrollableEventsCount = UncontrollableEventsCount;
         var nextStates = new StatesTuple[uncontrollableEventsCount];
+        var nextTuple = new StatesTuple(_tupleSize);
 
         while (true)
         {
@@ -1228,7 +1262,8 @@ public sealed partial class DeterministicFiniteAutomaton
                 if (nextState) break;
                 if (nextEvent) continue;
 
-                nextStates[k++] = new StatesTuple(nextPosition, _bits, _tupleSize);
+                if (nextStates[k].MData == null) nextStates[k] = new StatesTuple(_tupleSize);
+                nextStates[k++].Set(nextPosition, _bits);
             }
 
             if (nextState) continue;
@@ -1242,7 +1277,7 @@ public sealed partial class DeterministicFiniteAutomaton
                 {
                     if (!_validStates.TryGetValue(nextStates[i], out var vValue))
                     {
-                        statesStack.Push(nextStates[i]);
+                        statesStack.Push(nextStates[i].Copy());
                         removeBadStates.Push(true);
                         ++j;
                     }
@@ -1283,12 +1318,12 @@ public sealed partial class DeterministicFiniteAutomaton
                 }
 
                 if (nextEvent) continue;
-                var nextTuple = new StatesTuple(nextPosition, _bits, _tupleSize);
+                nextTuple.Set(nextPosition, _bits);
 
                 lock (_lockObject)
                 {
                     if (_validStates.ContainsKey(nextTuple)) continue;
-                    statesStack.Push(nextTuple);
+                    statesStack.Push(nextTuple.Copy());
                     removeBadStates.Push(false);
                 }
             }
@@ -1303,11 +1338,25 @@ public sealed partial class DeterministicFiniteAutomaton
     private IEnumerable<Transition> GetTransitionsFromState(int[] pos)
     {
         var n = _statesList.Count;
+        if (n == 1 && _numberOfPlants == 1)
+        {
+            var probe = _validStates == null ? default : new StatesTuple(_tupleSize);
+            foreach (var edge in _adjacencyList[0].EnumerateTransitions(pos[0]))
+            {
+                if (_validStates != null)
+                {
+                    probe.MData[0] = (uint)edge.s;
+                    if (!_validStates.ContainsKey(probe)) continue;
+                }
+                yield return new Transition(_statesList[0][pos[0]], _eventsUnion[edge.e], _statesList[0][edge.s]);
+            }
+            yield break;
+        }
         var nextPosition = new int[n];
+        var scratch = _validStates == null ? default : new StatesTuple(_tupleSize);
         int e, i;
         var uncontrollableEventsCount = UncontrollableEventsCount;
-        var nextStates = new StatesTuple[uncontrollableEventsCount];
-        var vEvents = new int[uncontrollableEventsCount];
+        var pending = new Transition[uncontrollableEventsCount];
         var k = 0;
 
         var currentState = ComposeState(pos);
@@ -1356,18 +1405,15 @@ public sealed partial class DeterministicFiniteAutomaton
 
             if (nextEvent) continue;
 
-            nextStates[k] = new StatesTuple(nextPosition, _bits, _tupleSize);
-            if (_validStates != null && !_validStates.ContainsKey(nextStates[k])) continue;
-            vEvents[k] = e;
-            ++k;
+            if (_validStates != null)
+            {
+                scratch.Set(nextPosition, _bits);
+                if (!_validStates.ContainsKey(scratch)) continue;
+            }
+            pending[k++] = new Transition(currentState, _eventsUnion[e], ComposeState(nextPosition));
         }
 
-        for (i = 0; i < k; ++i)
-        {
-            nextStates[i].Get(nextPosition, _bits, _maxSize);
-            var nextState = ComposeState(nextPosition);
-            yield return new Transition(currentState, _eventsUnion[vEvents[i]], nextState);
-        }
+        for (i = 0; i < k; ++i) yield return pending[i];
 
         // Process controllable events.
         for (e = uncontrollableEventsCount; e < _eventsUnion.Length; ++e)
@@ -1387,9 +1433,11 @@ public sealed partial class DeterministicFiniteAutomaton
             }
 
             if (nextEvent) continue;
-            var nextTuple = new StatesTuple(nextPosition, _bits, _tupleSize);
-
-            if (_validStates != null && !_validStates.ContainsKey(nextTuple)) continue;
+            if (_validStates != null)
+            {
+                scratch.Set(nextPosition, _bits);
+                if (!_validStates.ContainsKey(scratch)) continue;
+            }
             var nextState = ComposeState(nextPosition);
             yield return new Transition(currentState, _eventsUnion[e], nextState);
         }
@@ -1425,16 +1473,21 @@ public sealed partial class DeterministicFiniteAutomaton
     /// <param name="statesStack">
     /// A shared stack used to store state tuples for inverse search.
     /// </param>
-    private void InverseSearchThread(object pParam, Stack<StatesTuple> statesStack)
+    private void InverseSearchThread(bool pParam, Stack<StatesTuple> statesStack)
     {
         var length = 0;
-        var n = _statesList.Count;
-        var pos = new int[n];
-        var nextPos = new int[n];
-        var movs = new int[n];
-
-        var vNotCheckValidState = (bool)pParam;
-
+        var predecessors = new Predecessors(this);
+        var acceptAll = pParam;
+        Action<StatesTuple> visit = scratch =>
+        {
+            lock (statesStack)
+            {
+                if ((!_validStates.TryGetValue(scratch, out var seen) && !acceptAll) || seen) return;
+                var owned = scratch.Copy();
+                _validStates[owned] = true;
+                statesStack.Push(owned);
+            }
+        };
         while (true)
         {
             StatesTuple tuple;
@@ -1443,51 +1496,9 @@ public sealed partial class DeterministicFiniteAutomaton
                 if (statesStack.Count == 0) break;
                 tuple = statesStack.Pop();
             }
-            tuple.Get(pos, _bits, _maxSize);
-
             ++length;
-
-            for (var e = 0; e < _eventsUnion.Length; ++e)
-            {
-                var nextEvent = false;
-                for (int i = 0; i < n; ++i)
-                {
-                    if (_reverseTransitionsList[i][pos[i]][e].Any()) continue;
-                    nextEvent = true;
-                    break;
-                }
-
-                if (nextEvent) continue;
-
-                for (int i = 0; i < n - 1; ++i)
-                    nextPos[i] = _reverseTransitionsList[i][pos[i]][e][movs[i]];
-                movs[n - 1] = -1;
-                while (true)
-                {
-                    int i;
-                    for (i = n - 1; i >= 0; --i)
-                    {
-                        ++movs[i];
-                        if (movs[i] < _reverseTransitionsList[i][pos[i]][e].Count) break;
-                        movs[i] = 0;
-                        nextPos[i] = _reverseTransitionsList[i][pos[i]][e][0];
-                    }
-
-                    if (i < 0) break;
-
-                    nextPos[i] = _reverseTransitionsList[i][pos[i]][e][movs[i]];
-
-                    tuple = new StatesTuple(nextPos, _bits, _tupleSize);
-                    lock (statesStack)
-                    {
-                        if ((!_validStates.TryGetValue(tuple, out var value) && !vNotCheckValidState) || value) continue;
-                        _validStates[tuple] = true;
-                        statesStack.Push(tuple);
-                    }
-                }
-            }
+            predecessors.Visit(tuple, _eventsUnion.Length, visit);
         }
-
         Interlocked.Add(ref _size, length);
     }
 
@@ -1518,47 +1529,119 @@ public sealed partial class DeterministicFiniteAutomaton
     /// </summary>
     private void MakeReverseTransitions()
     {
-        if (_reverseTransitionsList != null) return;
+        if (_reverse != null) return;
+        // A component outside the event alphabet stays put. Do not store those implicit self-loops.
+        _participants = new int[_eventsUnion.Length][];
+        var components = Enumerable.Range(0, _statesList.Count).ToArray();
+        for (var e = 0; e < _participants.Length; ++e)
+            _participants[e] = components.Where(i => _eventsList[i][e]).ToArray();
 
-        _reverseTransitionsList = new List<int>[_statesList.Count][][];
+        var reverse = new ReverseIndex[components.Length];
+        Parallel.For(0, components.Length, new ParallelOptions { MaxDegreeOfParallelism = NumberOfThreads },
+            i => reverse[i] = new ReverseIndex(_adjacencyList[i]));
+        _reverse = reverse;
+    }
 
-        Parallel.For(0, _statesList.Count, new ParallelOptions { MaxDegreeOfParallelism = NumberOfThreads }, Loop);
-        return;
+    private sealed class ReverseIndex
+    {
+        internal readonly int[] Offsets, Events, Origins;
 
-        void Loop(int aut)
+        internal ReverseIndex(AdjacencyMatrix matrix, bool sortByEvent = true)
         {
-            var states = _statesList[aut];
-            var adj = _adjacencyList[aut];
-            var evs = _eventsList[aut];
-            var trans = new List<int>[states.Length][];
+            Offsets = new int[matrix.Length + 1];
+            for (var s = 0; s < matrix.Length; ++s)
+                foreach (var edge in matrix.EnumerateTransitions(s)) ++Offsets[edge.s + 1];
+            for (var s = 0; s < matrix.Length; ++s) Offsets[s + 1] += Offsets[s];
 
-            for (var state = 0; state < states.Length; ++state)
+            Events = new int[Offsets[matrix.Length]];
+            Origins = new int[Events.Length];
+            var cursor = (int[])Offsets.Clone();
+            for (var s = 0; s < matrix.Length; ++s)
+                foreach (var (e, dest) in matrix.EnumerateTransitions(s))
+                {
+                    var k = cursor[dest]++;
+                    Events[k] = e;
+                    Origins[k] = s;
+                }
+            if (!sortByEvent) return;
+            for (var s = 0; s < matrix.Length; ++s)
+                if (Offsets[s + 1] - Offsets[s] > 1)
+                    Array.Sort(Events, Origins, Offsets[s], Offsets[s + 1] - Offsets[s]);
+        }
+
+        internal int First(int state, int e)
+        {
+            var lo = Offsets[state];
+            var end = Offsets[state + 1];
+            var hi = end;
+            while (lo < hi)
             {
-                trans[state] = new List<int>[_eventsUnion.Length];
-                for (var e = 0; e < _eventsUnion.Length; ++e)
-                    trans[state][e] = new List<int>();
+                var mid = lo + ((hi - lo) >> 1);
+                if (Events[mid] < e) lo = mid + 1;
+                else hi = mid;
             }
+            return lo < end && Events[lo] == e ? lo : -1;
+        }
+    }
 
-            for (var state = 0; state < states.Length; ++state)
+    // Reuse one set of Cartesian-product cursors per worker across all predecessor lookups.
+    private sealed class Predecessors
+    {
+        private readonly DFA _dfa;
+        private readonly int[] _pos, _next, _first, _cursor;
+        private readonly StatesTuple _scratch;
+
+        internal Predecessors(DFA dfa)
+        {
+            _dfa = dfa;
+            var n = dfa._statesList.Count;
+            _pos = new int[n];
+            _next = new int[n];
+            _first = new int[n];
+            _cursor = new int[n];
+            _scratch = new StatesTuple(dfa._tupleSize);
+        }
+
+        internal void Visit(StatesTuple state, int eventCount, Action<StatesTuple> visit)
+        {
+            state.Get(_pos, _dfa._bits, _dfa._maxSize);
+            Array.Copy(_pos, _next, _pos.Length);
+            for (var e = 0; e < eventCount; ++e)
             {
-                foreach (var tr in adj[state])
-                    trans[tr.s][tr.e].Add(state);
+                var components = _dfa._participants[e];
+                var k = 0;
+                for (; k < components.Length; ++k)
+                {
+                    var i = components[k];
+                    var index = _dfa._reverse[i];
+                    var start = index.First(_pos[i], e);
+                    if (start < 0) break;
+                    _cursor[i] = _first[i] = start;
+                    _next[i] = index.Origins[start];
+                }
+                if (k == components.Length)
+                {
+                    do
+                    {
+                        _scratch.Set(_next, _dfa._bits);
+                        visit(_scratch);
+                        for (k = components.Length - 1; k >= 0; --k)
+                        {
+                            var i = components[k];
+                            var index = _dfa._reverse[i];
+                            var next = ++_cursor[i];
+                            if (next < index.Offsets[_pos[i] + 1] && index.Events[next] == e)
+                            {
+                                _next[i] = index.Origins[next];
+                                break;
+                            }
+                            _cursor[i] = _first[i];
+                            _next[i] = index.Origins[_first[i]];
+                        }
+                    } while (k >= 0);
+                }
+                foreach (var i in components) _next[i] = _pos[i];
             }
-
-            for (var e = 0; e < _eventsUnion.Length; ++e)
-            {
-                if (evs[e]) continue;
-                for (var state = 0; state < states.Length; ++state)
-                    trans[state][e].Add(state);
-            }
-
-            for (var state = 0; state < states.Length; ++state)
-            {
-                foreach (var p in trans[state])
-                    p.TrimExcess();
-            }
-
-            _reverseTransitionsList[aut] = trans;
         }
     }
 
@@ -1580,39 +1663,10 @@ public sealed partial class DeterministicFiniteAutomaton
             return;
         }
 
-        // Build reverse transitions in CSR format: for each destination state v,
-        // revOffsets[v]..revOffsets[v + 1] lists (revEvents[k], revOrigins[k])
-        // such that delta(origin, e) = v.
-        var revCounts = new int[numStatesOld];
-        var totalTransitions = 0;
-        for (var origin = 0; origin < numStatesOld; ++origin)
-        {
-            var outgoing = oldAdjacency[origin];
-            totalTransitions += outgoing.Count;
-            for (var j = 0; j < outgoing.Count; ++j)
-                revCounts[outgoing[j].s]++;
-        }
-
-        var revOffsets = new int[numStatesOld + 1];
-        for (var s = 0; s < numStatesOld; ++s)
-            revOffsets[s + 1] = revOffsets[s] + revCounts[s];
-
-        var revEvents = new int[totalTransitions];
-        var revOrigins = new int[totalTransitions];
-        var revCursor = new int[numStatesOld];
-        Array.Copy(revOffsets, revCursor, numStatesOld);
-
-        for (var origin = 0; origin < numStatesOld; ++origin)
-        {
-            var outgoing = oldAdjacency[origin];
-            for (var j = 0; j < outgoing.Count; ++j)
-            {
-                var (e, dest) = outgoing[j];
-                var idx = revCursor[dest]++;
-                revEvents[idx] = e;
-                revOrigins[idx] = origin;
-            }
-        }
+        var reverse = new ReverseIndex(oldAdjacency, sortByEvent: false);
+        var revOffsets = reverse.Offsets;
+        var revEvents = reverse.Events;
+        var revOrigins = reverse.Origins;
 
         // Refinable partition representation:
         // - elements[blockStart[b] .. blockEnd[b]) holds the states in block b.
@@ -1827,10 +1881,8 @@ public sealed partial class DeterministicFiniteAutomaton
 
             // Every state in block b shares identical outgoing transitions modulo blockOf.
             var rep = elements[start];
-            var repTransitions = oldAdjacency[rep];
-            for (var j = 0; j < repTransitions.Count; ++j)
+            foreach (var (e, dest) in oldAdjacency.EnumerateTransitions(rep))
             {
-                var (e, dest) = repTransitions[j];
                 var destBlock = blockOf[dest];
                 var newDest = destBlock == initialBlock ? 0 : destBlock == 0 ? initialBlock : destBlock;
                 newTransitions.Add(newIdx, e, newDest);
@@ -1857,64 +1909,22 @@ public sealed partial class DeterministicFiniteAutomaton
     /// <returns>True if any bad state was removed; otherwise, false.</returns>
     private bool RemoveBadStates(StatesTuple initialPos, int uncontrolEventsCount, bool defaultValue = false)
     {
-        var numAut = _statesList.Count;
+        if (uncontrolEventsCount == 0) return false;
         var stack = new Stack<StatesTuple>();
-        var pos = new int[numAut];
-        var nextPos = new int[numAut];
-        var movs = new int[numAut];
+        var predecessors = new Predecessors(this);
         var found = false;
-
-        stack.Push(initialPos);
-
-        while (stack.Count > 0)
+        Action<StatesTuple> visit = scratch =>
         {
-            var tuple = stack.Pop();
-            tuple.Get(pos, _bits, _maxSize);
-
-            for (var e = 0; e < uncontrolEventsCount; ++e)
+            lock (_lockObject)
             {
-                var nextEvent = false;
-
-                for (int i = 0; i < numAut; ++i)
-                {
-                    if (_reverseTransitionsList[i][pos[i]][e].Count > 0) continue;
-                    nextEvent = true;
-                    break;
-                }
-
-                if (nextEvent) continue;
-
-                for (int i = 0; i < numAut; ++i)
-                    nextPos[i] = _reverseTransitionsList[i][pos[i]][e][movs[i]];
-                movs[numAut - 1] = -1;
-                while (true)
-                {
-                    int i;
-                    for (i = numAut - 1; i >= 0; --i)
-                    {
-                        ++movs[i];
-                        var origins = _reverseTransitionsList[i][pos[i]][e];
-                        if (movs[i] < origins.Count) break;
-                        movs[i] = 0;
-                        nextPos[i] = origins[movs[i]];
-                    }
-
-                    if (i < 0) break;
-                    nextPos[i] = _reverseTransitionsList[i][pos[i]][e][movs[i]];
-
-                    tuple = new StatesTuple(nextPos, _bits, _tupleSize);
-
-                    lock (_lockObject)
-                    {
-                        if (!_validStates.TryGetValue(tuple, out var vValue) || vValue != defaultValue) continue;
-                        _validStates[tuple] = !defaultValue;
-                        stack.Push(tuple);
-                        found = true;
-                    }
-                }
+                if (!_validStates.TryGetValue(scratch, out var value) || value != defaultValue) return;
+                _validStates[scratch] = !defaultValue;
+                stack.Push(scratch.Copy());
+                found = true;
             }
-        }
-
+        };
+        stack.Push(initialPos);
+        while (stack.Count > 0) predecessors.Visit(stack.Pop(), uncontrolEventsCount, visit);
         return found;
     }
 
@@ -1924,6 +1934,7 @@ public sealed partial class DeterministicFiniteAutomaton
     /// </summary>
     private void RemoveNoAccessibleStates()
     {
+        if (IsEmpty()) return;
         if (_validStates == null)
         {
             _validStates = new Dictionary<StatesTuple, bool>(StatesTupleComparator.GetInstance());
@@ -2078,27 +2089,34 @@ public sealed partial class DeterministicFiniteAutomaton
     /// </summary>
     private void Simplify()
     {
-        var newStates = new AbstractState[Size];
-        var newAdjacencyMatrix = new AdjacencyMatrix((int)Size, _eventsUnion.Length, true);
         var n = _statesList.Count;
-        var positionNewStates = new Dictionary<StatesTuple, int>(StatesTupleComparator.GetInstance());
-
         if (_validStates == null && n == 1) return;
 
+        var newStates = new AbstractState[Size];
+        var newAdjacencyMatrix = new AdjacencyMatrix((int)Size, _eventsUnion.Length);
+        var positionNewStates = new Dictionary<StatesTuple, int>((int)Size, StatesTupleComparator.GetInstance());
         var id = 0;
         var pos0 = new int[n];
 
         if (_validStates != null)
         {
+            // Reverse searches seed marked states first; dictionary order does not identify the initial state.
+            var initial = new StatesTuple(_tupleSize);
+            if (_validStates.ContainsKey(initial))
+            {
+                newStates[0] = ComposeState(pos0);
+                positionNewStates.Add(initial, id++);
+            }
             foreach (var state in _validStates)
             {
+                if (StatesTupleComparator.GetInstance().Equals(initial, state.Key)) continue;
                 state.Key.Get(pos0, _bits, _maxSize);
                 newStates[id] = ComposeState(pos0);
                 positionNewStates.Add(state.Key, id);
                 ++id;
             }
         }
-        else
+        else if (!IsEmpty())
         {
             do
             {
@@ -2166,8 +2184,6 @@ public sealed partial class DeterministicFiniteAutomaton
         _numberOfPlants = 1;
         _maxSize = new int[1];
         _maxSize[0] = (1 << MinNumOfBits((int)Size)) - 1;
-
-        GC.Collect();
     }
 
     /// <summary>
@@ -2189,7 +2205,7 @@ public sealed partial class DeterministicFiniteAutomaton
     /// </returns>
     /// <remarks>
     /// <b>Side effect:</b> Mutates this instance in place by collapsing multi-component or valid-state-filtered
-    /// representations into a single component (invoking <see cref="GC.Collect()"/>) and overwriting entries in the
+    /// representations into a single component and overwriting entries in the
     /// internal state array. Worst-case time complexity is O(|Q| * |Sigma| * n) for flattening plus O(|Q|) for
     /// renaming, where n is the number of components.
     /// </remarks>

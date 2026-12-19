@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -6,57 +7,58 @@ namespace UltraDES;
 partial class DeterministicFiniteAutomaton
 {
     /// <summary>
-    /// Builds the same single-component DFA as the internal transition-list constructor (same state order, initial
-    /// state at index 0, same alphabet order), but indexes states and events with hash maps, so construction takes
-    /// O(|delta| + |Q| + |Sigma|) expected time instead of O(|delta| * |Q|). Used by the EFA flattening and the TDES
-    /// constructions, which produce large automata state by state.
+    /// Shares the indexed construction path used by the public constructors.
     /// </summary>
     internal static DeterministicFiniteAutomaton FromTransitionList(IReadOnlyList<Transition> transitions,
-        AbstractState initial, string name, IEnumerable<AbstractEvent> alphabet)
+        AbstractState initial, string name, IEnumerable<AbstractEvent> alphabet) =>
+        new(transitions, initial, name, alphabet);
+
+    private void InitializeIndexed(IEnumerable<Transition> transitions, AbstractState initial,
+        IEnumerable<AbstractEvent> alphabet)
     {
-        var dfa = new DeterministicFiniteAutomaton(1) { Name = name };
-
-        var stateIndex = new Dictionary<AbstractState, int>();
+        if (transitions == null) throw new ArgumentNullException(nameof(transitions));
         var states = new List<AbstractState>();
-        void AddState(AbstractState s)
+        var stateIndex = new Dictionary<AbstractState, int>();
+        int Index(AbstractState state)
         {
-            if (stateIndex.ContainsKey(s)) return;
-            stateIndex[s] = states.Count;
-            states.Add(s);
+            if (stateIndex.TryGetValue(state, out var id)) return id;
+            stateIndex.Add(state, states.Count);
+            states.Add(state);
+            return states.Count - 1;
         }
-        foreach (var t in transitions) { AddState(t.Origin); AddState(t.Destination); }
-        AddState(initial);
-        var statesArray = states.ToArray();
-        var initialIdx = stateIndex[initial];
-        if (initialIdx != 0)
-        {
-            (statesArray[0], statesArray[initialIdx]) = (statesArray[initialIdx], statesArray[0]);
-            stateIndex[statesArray[0]] = 0;
-            stateIndex[statesArray[initialIdx]] = initialIdx;
-        }
-        dfa._statesList.Add(statesArray);
 
-        var triggers = transitions.Select(t => t.Trigger);
-        if (alphabet != null) triggers = triggers.Concat(alphabet);
-        dfa._eventsUnion = triggers.Distinct().OrderBy(i => i.Controllability).ToArray();
-        var eventIndex = new Dictionary<AbstractEvent, int>();
-        for (var i = 0; i < dfa._eventsUnion.Length; i++) eventIndex[dfa._eventsUnion[i]] = i;
-
-        dfa._adjacencyList.Add(new AdjacencyMatrix(statesArray.Length, dfa._eventsUnion.Length));
-        dfa._eventsList.Add(Enumerable.Repeat(true, dfa._eventsUnion.Length).ToArray());
-        dfa.Size = statesArray.Length;
-        dfa._bits[0] = 0;
-        dfa._maxSize[0] = (1 << MinNumOfBits(statesArray.Length)) - 1;
-        dfa._tupleSize = 1;
-
-        var outgoing = new List<(int, int)>[statesArray.Length];
+        // Bucket by event so even reverse-ordered input appends to the backend's sorted rows.
+        var edges = new Dictionary<AbstractEvent, List<(int From, int To)>>();
+        var events = new List<AbstractEvent>();
         foreach (var t in transitions)
         {
-            var o = stateIndex[t.Origin];
-            (outgoing[o] ??= new List<(int, int)>()).Add((eventIndex[t.Trigger], stateIndex[t.Destination]));
+            if (!edges.TryGetValue(t.Trigger, out var bucket))
+            {
+                events.Add(t.Trigger);
+                edges.Add(t.Trigger, bucket = new List<(int, int)>());
+            }
+            bucket.Add((Index(t.Origin), Index(t.Destination)));
         }
-        for (var i = 0; i < statesArray.Length; i++)
-            dfa._adjacencyList[0].Add(i, outgoing[i]?.ToArray() ?? System.Array.Empty<(int, int)>());
-        return dfa;
+        if (alphabet != null)
+            foreach (var e in alphabet)
+                if (edges.TryAdd(e, null)) events.Add(e);
+
+        var first = Index(initial);
+        (states[0], states[first]) = (states[first], states[0]);
+        int Remap(int i) => i == first ? 0 : i == 0 ? first : i;
+        _statesList.Add(states.ToArray());
+        Size = states.Count;
+        _maxSize[0] = (1 << MinNumOfBits(states.Count)) - 1;
+        _tupleSize = 1;
+        _eventsUnion = events.Where(e => !e.IsControllable).Concat(events.Where(e => e.IsControllable)).ToArray();
+        _eventsList.Add(Enumerable.Repeat(true, events.Count).ToArray());
+        var matrix = new AdjacencyMatrix(states.Count, events.Count);
+        for (var e = 0; e < _eventsUnion.Length; ++e)
+        {
+            var bucket = edges[_eventsUnion[e]];
+            if (bucket == null) continue;
+            foreach (var (from, to) in bucket) matrix.Add(Remap(from), e, Remap(to));
+        }
+        _adjacencyList.Add(matrix);
     }
 }

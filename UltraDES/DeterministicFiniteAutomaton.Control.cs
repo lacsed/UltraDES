@@ -37,14 +37,13 @@ partial class DeterministicFiniteAutomaton
     /// <list type="bullet">
     ///   <item><description><c>hasNextPlant</c>: <c>true</c> if a valid next state exists for the plant; otherwise, <c>false</c>.</description></item>
     ///   <item><description><c>hasNextSup</c>: <c>true</c> if a valid next state exists for the supervisor; otherwise, <c>false</c>.</description></item>
-    ///   <item><description><c>stateArrPlantNext</c>: The next state array for the plant.</description></item>
-    ///   <item><description><c>stateArrSupNext</c>: The next state array for the supervisor.</description></item>
     /// </list>
     /// </returns>
-    private (bool hasNextPlant, bool hasNextSup, int[] stateArrPlantNext, int[] stateArrSupNext) CheckState(DFA plant, int numPlant, int numSup, int[] stateArrPlant, int[] stateArrSup, int evPlant, int evSup)
+    /// <param name="stateArrPlantNext">Reusable destination buffer for the plant.</param>
+    /// <param name="stateArrSupNext">Reusable destination buffer for the supervisor.</param>
+    private (bool hasNextPlant, bool hasNextSup) CheckState(DFA plant, int numPlant, int numSup,
+        int[] stateArrPlant, int[] stateArrSup, int evPlant, int evSup, int[] stateArrPlantNext, int[] stateArrSupNext)
     {
-        var stateArrPlantNext = new int[numPlant];
-        var stateArrSupNext = new int[numSup];
         bool hasNextPlant = true, hasNextSup = true;
         if (evPlant == -1)
         {
@@ -94,7 +93,7 @@ partial class DeterministicFiniteAutomaton
             }
         }
 
-        return (hasNextPlant, hasNextSup, stateArrPlantNext, stateArrSupNext);
+        return (hasNextPlant, hasNextSup);
     }
 
     /// <summary>
@@ -139,7 +138,7 @@ partial class DeterministicFiniteAutomaton
     /// <remarks>
     /// Calls <see cref="ControllabilityAndDisabledEvents(IEnumerable{DeterministicFiniteAutomaton}, bool)"/> with
     /// <c>getDisabledEvents</c> set to <c>false</c>, terminating immediately upon detecting an uncontrollable
-    /// violation (Ramadge and Wonham, 1987). Not thread-safe on a shared receiver instance.
+    /// violation (Ramadge and Wonham, 1987).
     /// </remarks>
     public Controllability Controllability(IEnumerable<DFA> plants) =>
         ControllabilityAndDisabledEvents(plants, false).Item1;
@@ -216,10 +215,7 @@ partial class DeterministicFiniteAutomaton
     /// <see cref="UltraDES.Controllability.Controllable"/> with an empty dictionary.
     /// </para>
     /// <para>
-    /// Side effects and thread safety: temporarily allocates or resets internal state-filter metadata on this
-    /// instance during traversal and restores it before returning, so this method is not thread-safe on a shared
-    /// receiver. When <paramref name="plants"/> contains two or more automata, any plant with an active valid-state
-    /// filter may be flattened in place by lazy parallel composition.
+    /// All traversal buffers and visited sets are local. Filtered operands are never modified.
     /// </para>
     /// <para>
     /// Complexity: O(|Q_joint| * |Sigma_union| * (n_G + n_S)) time and
@@ -253,7 +249,10 @@ partial class DeterministicFiniteAutomaton
         var statePlant = new StatesTuple(plant._tupleSize);
         var stateSup = new StatesTuple(_tupleSize);
         var controllable = UltraDES.Controllability.Controllable;
-        var disabled = new Dictionary<AbstractState, List<AbstractEvent>>((int)Size);
+        var disabled = new Dictionary<AbstractState, List<AbstractEvent>>();
+        if (IsEmpty() || plant.IsEmpty()) return (controllable, disabled);
+        var nextPlant = new int[numPlant];
+        var nextSup = new int[numSup];
         List<AbstractEvent> currentDisabled = null;
         var comparer = StatesTupleComparator.GetInstance();
 
@@ -261,17 +260,19 @@ partial class DeterministicFiniteAutomaton
         // A supervisor state may be reached together with several plant states, and every such pair must be
         // expanded (Ramadge-Wonham controllability is a property of the reachable pairs, not of supervisor states).
         // Keys and set elements are copies: statePlant/stateSup are reused buffers.
-        var visited = new Dictionary<StatesTuple, HashSet<StatesTuple>>(comparer);
-
-        if (!filteredStates)
-            _validStates = new Dictionary<StatesTuple, bool>((int)Size, comparer);
+        var plantLayout = new SearchLayout(plant);
+        var supLayout = new SearchLayout(this);
+        var packed = plantLayout.Width + supLayout.Width <= 64 ? new HashSet<ulong>() : null;
+        var visited = packed == null ? new Dictionary<StatesTuple, HashSet<StatesTuple>>(comparer) : null;
+        var plantEvents = IndexEvents(plant._eventsUnion);
+        var supEvents = IndexEvents(_eventsUnion);
 
         for (var e = 0; e < evs.Length; ++e)
         {
             if (!evs[e].IsControllable)
                 ++numUncontEvs;
-            evsMapG[e] = Array.IndexOf(plant._eventsUnion, evs[e]);
-            evsMapS[e] = Array.IndexOf(_eventsUnion, evs[e]);
+            evsMapG[e] = plantEvents.TryGetValue(evs[e], out var g) ? g : -1;
+            evsMapS[e] = supEvents.TryGetValue(evs[e], out var h) ? h : -1;
         }
 
         stateSup.Set(stateArrSup, _bits);
@@ -304,19 +305,19 @@ partial class DeterministicFiniteAutomaton
 
             for (var e = 0; e < evs.Length; ++e)
             {
-                var t = CheckState(plant, numPlant, numSup, stateArrPlant, stateArrSup, evsMapG[e], evsMapS[e]);
+                var t = CheckState(plant, numPlant, numSup, stateArrPlant, stateArrSup, evsMapG[e], evsMapS[e], nextPlant, nextSup);
                 var hasNextPlant = t.hasNextPlant;
                 var hasNextSup = t.hasNextSup;
 
                 if (hasNextPlant && GfilteredStates)
                 {
-                    statePlant.Set(t.stateArrPlantNext, plant._bits);
+                    statePlant.Set(nextPlant, plant._bits);
                     hasNextPlant = plant._validStates.ContainsKey(statePlant);
                 }
 
                 if (hasNextSup && filteredStates)
                 {
-                    stateSup.Set(t.stateArrSupNext, _bits);
+                    stateSup.Set(nextSup, _bits);
                     hasNextSup = _validStates.ContainsKey(stateSup);
                 }
 
@@ -340,10 +341,10 @@ partial class DeterministicFiniteAutomaton
                     if (getDisabledEvents && !currentDisabled.Contains(evs[e]))
                         currentDisabled.Add(evs[e]);
                 }
-                else if (MarkVisited(t.stateArrPlantNext, t.stateArrSupNext))
+                else if (MarkVisited(nextPlant, nextSup))
                 {
-                    plantStack.Push(t.stateArrPlantNext);
-                    supStack.Push(t.stateArrSupNext);
+                    plantStack.Push((int[])nextPlant.Clone());
+                    supStack.Push((int[])nextSup.Clone());
                 }
             }
 
@@ -351,31 +352,25 @@ partial class DeterministicFiniteAutomaton
                 break;
         }
 
-        if (filteredStates)
-            foreach (var t in _validStates.Reverse())
-                _validStates[t.Key] = false;
-        else
-            _validStates = null;
-
         return (controllable, disabled);
 
         // Marks the pair (plant tuple, supervisor tuple) as visited. Returns false if it had already been visited.
         bool MarkVisited(int[] arrPlant, int[] arrSup)
         {
+            if (packed != null)
+                return packed.Add(plantLayout.Pack(arrPlant) | (supLayout.Pack(arrSup) << plantLayout.Width));
+
             stateSup.Set(arrSup, _bits);
             if (!visited.TryGetValue(stateSup, out var plantStates))
             {
-                var supKey = new StatesTuple(arrSup, _bits, _tupleSize);
                 plantStates = new HashSet<StatesTuple>(comparer);
-                visited.Add(supKey, plantStates);
-                if (!filteredStates)
-                    _validStates.Add(supKey, true); // kept for the unfiltered case; not used as visited marker
+                visited.Add(stateSup.Copy(), plantStates);
             }
 
             statePlant.Set(arrPlant, plant._bits);
             if (plantStates.Contains(statePlant))
                 return false;
-            plantStates.Add(new StatesTuple(arrPlant, plant._bits, plant._tupleSize));
+            plantStates.Add(statePlant.Copy());
             return true;
         }
     }
@@ -436,13 +431,13 @@ partial class DeterministicFiniteAutomaton
 
         MakeReverseTransitions();
 
-        var initialIndex = new StatesTuple(new int[_statesList.Count], _bits, _tupleSize);
+        var initialIndex = new StatesTuple(_tupleSize);
         statesStack.Push(initialIndex);
         removeBadStates.Push(false);
 
         var tasks = new Task[NumberOfThreads - 1];
-        for (var i = 0; i < NumberOfThreads - 1; ++i)
-            tasks[i] = Task.Factory.StartNew(() => FindStates(nPlant, statesStack, removeBadStates));
+        for (var i = 0; i < tasks.Length; ++i)
+            tasks[i] = Task.Run(() => FindStates(nPlant, statesStack, removeBadStates));
 
         FindStates(nPlant, statesStack, removeBadStates);
         Task.WaitAll(tasks);
@@ -458,6 +453,7 @@ partial class DeterministicFiniteAutomaton
             if (nonBlocking)
                 vNewBadStates |= RemoveBlockingStates(true);
         } while (vNewBadStates);
+        ReleaseReverseTransitions();
     }
 
     /// <summary>
@@ -640,15 +636,13 @@ partial class DeterministicFiniteAutomaton
     ///   <item>
     ///     <description>
     ///       Unions the local supervisors with <paramref name="conflictResolvingSupervisor"/>, verifies global
-    ///       nonconflict via <see cref="IsConflicting(IEnumerable{DeterministicFiniteAutomaton})"/>, and invokes
-    ///       <see cref="GC.Collect()"/> before returning.
+    ///       nonconflict via <see cref="IsConflicting(IEnumerable{DeterministicFiniteAutomaton})"/>.
     ///     </description>
     ///   </item>
     /// </list>
     /// </para>
     /// <para>
-    /// Side effects: triggers <see cref="GC.Collect()"/>; input plants with active valid-state filters may be
-    /// flattened in place during local plant composition.
+    /// Cached filtered plants are flattened on private copies before parallel synthesis.
     /// </para>
     /// <para>
     /// Complexity: Grouping plants takes O(p^2 * |Sigma|) per specification; local synthesis is exponential in the
@@ -683,7 +677,6 @@ partial class DeterministicFiniteAutomaton
 
         if (IsConflicting(complete))
             throw new Exception("Conflicting Supervisors");
-        GC.Collect();
         return complete;
     }
 
@@ -750,7 +743,6 @@ partial class DeterministicFiniteAutomaton
             throw new Exception("Conflicting Supervisors");
 
         compoundPlants = localProblems.Select(automata => automata.Plant).ToList();
-        GC.Collect();
         return complete;
     }
 
@@ -775,6 +767,7 @@ partial class DeterministicFiniteAutomaton
             .Select(index => plants[index])
             .Aggregate((a, b) => a.ParallelCompositionWith(b, false));
 
+        localPlant = FlattenFiltered(localPlant);
         cache[cacheKey] = localPlant;
         return localPlant;
     }
@@ -881,8 +874,7 @@ partial class DeterministicFiniteAutomaton
     /// </list>
     /// </para>
     /// <para>
-    /// Side effects: any plant or specification automaton with an active valid-state filter is flattened in place
-    /// during lazy composition.
+    /// Filtered operands are flattened on private copies.
     /// </para>
     /// <para>
     /// Complexity: Let |Q| &lt;= prod_i |Q_G,i| * prod_j |Q_E,j| be the composite state space size, |Sigma| the
@@ -904,11 +896,12 @@ partial class DeterministicFiniteAutomaton
     {
         var plant = plants.Aggregate((a, b) => a.ParallelCompositionWith(b, false));
         var specification = specifications.Aggregate((a, b) => a.ParallelCompositionWith(b, false));
+        plant = FlattenFiltered(plant);
         var result = plant.ParallelCompositionWith(specification, false);
-        result.FindSupervisor(plant._statesList.Count, nonBlocking);
+        if (!result.IsEmpty()) result.FindSupervisor(plant._statesList.Count, nonBlocking);
 
         result.Name = $"Sup({result.Name})";
-        result._numberOfPlants = plant._statesList.Count;
+        if (!result.IsEmpty()) result._numberOfPlants = plant._statesList.Count;
 
         return result;
     }
@@ -925,10 +918,6 @@ partial class DeterministicFiniteAutomaton
     /// A new single-component <see cref="DeterministicFiniteAutomaton"/> named <c>"sup(&lt;plant&gt;||&lt;spec&gt;)"</c>
     /// built from the transitions whose origin and destination are not in the computed forbidden-state set.
     /// </returns>
-    /// <exception cref="KeyNotFoundException">
-    /// Thrown if a reachable plant or composed-supervisor state has no outgoing transitions, or if a marked
-    /// supervisor state has no incoming transitions among non-forbidden states.
-    /// </exception>
     /// <remarks>
     /// <para>
     /// Kept only for backward compatibility; prefer
@@ -936,12 +925,7 @@ partial class DeterministicFiniteAutomaton
     /// Computes <c>sup = plant.ParallelCompositionWith(spec)</c>, seeds forbidden states where an uncontrollable
     /// event enabled in <paramref name="plant"/> is absent in <c>sup</c>, and iterates backward uncontrollable
     /// propagation and backward nonblocking verification before rebuilding the automaton from the remaining
-    /// transitions (Wonham and Ramadge, 1987). Note that the legacy loop condition exits when either check returns
-    /// <c>true</c> and always retains <c>sup.InitialState</c> even if forbidden.
-    /// </para>
-    /// <para>
-    /// Side effects: <c>ParallelCompositionWith</c> may flatten <paramref name="plant"/> or <paramref name="spec"/>
-    /// in place if their internal valid-state filter is active.
+    /// transitions (Wonham and Ramadge, 1987). Iteration stops when the forbidden set stabilizes.
     /// </para>
     /// </remarks>
     [Obsolete("MonolithicSupervisorLegacy is deprecated, please use MonolithicSupervisor instead.")]
@@ -949,20 +933,22 @@ partial class DeterministicFiniteAutomaton
     {
         var forbidden = new HashSet<AbstractState>();
         var sup = plant.ParallelCompositionWith(spec);
-        SupervisorPlantState(sup, plant, forbidden);
-
-        bool controllable = false, nonblocking = false;
-
-        while (!controllable && !nonblocking)
+        var name = $"sup({sup.Name})";
+        if (!sup.IsEmpty())
         {
-            controllable = VerifyControllability(sup, forbidden);
-            nonblocking = VerifyBlocking(sup, forbidden);
+            SupervisorPlantState(sup, plant, forbidden);
+            // Propagation reaches a fixed point internally. Only new blocking states can restart it.
+            do
+            {
+                VerifyControllability(sup, forbidden);
+            } while (VerifyBlocking(sup, forbidden));
         }
 
-        var trans = sup.Transitions.Where(t => !forbidden.Contains(t.Origin) && !forbidden.Contains(t.Destination))
-            .ToList();
+        if (sup.IsEmpty() || forbidden.Contains(sup.InitialState))
+            return EmptyComposition(name, sup.Events);
 
-        return new DFA(trans, sup.InitialState, $"sup({sup.Name})");
+        var trans = sup.Transitions.Where(t => !forbidden.Contains(t.Origin) && !forbidden.Contains(t.Destination));
+        return new DFA(trans, sup.InitialState, name, sup.Events).AccessiblePart;
     }
 
     /// <summary>
@@ -976,7 +962,7 @@ partial class DeterministicFiniteAutomaton
     /// </returns>
     private bool RemoveBlockingStates(bool checkForBadStates = false)
     {
-        MakeReverseTransitions();
+        if (IsEmpty()) return false;
         int n = _statesList.Count, i;
 
         var markedStates = new List<int>[n];
@@ -985,29 +971,37 @@ partial class DeterministicFiniteAutomaton
         pos[n - 1] = -1;
         var statesStack = new Stack<StatesTuple>();
 
-        var vNotCheckValidState = false;
-        if (_validStates == null)
-        {
-            vNotCheckValidState = true;
-            _validStates = new Dictionary<StatesTuple, bool>(StatesTupleComparator.GetInstance());
-        }
+        var acceptAll = _validStates == null;
+        _validStates ??= new Dictionary<StatesTuple, bool>(StatesTupleComparator.GetInstance());
 
+        // Only the smaller seed set matters. Saturation avoids overflow on large implicit products.
+        long markedCount = 1;
         for (i = 0; i < n; ++i)
         {
-            markedStates[i] = _statesList[i].Where(st => st.IsMarked)
-                .Select(st => Array.IndexOf(_statesList[i], st)).ToList();
+            var marked = markedStates[i] = new List<int>();
+            for (var j = 0; j < _statesList[i].Length; ++j)
+                if (_statesList[i][j].IsMarked) marked.Add(j);
+            markedCount = Math.Min((long)_validStates.Count + 1, markedCount * marked.Count);
         }
 
-        // If some component has no marked state there is no marked composite state at all,
-        // hence nothing is coaccessible (and indexing markedStates[i][0] below would be out of range).
-        var hasMarkedTuples = markedStates.All(m => m.Count > 0);
+        var scanValid = !acceptAll && _validStates.Count < markedCount;
+        if (scanValid)
+        {
+            foreach (var state in _validStates.Keys)
+            {
+                state.Get(statePos, _bits, _maxSize);
+                if (IsMarketState(statePos)) statesStack.Push(state);
+            }
+            foreach (var state in statesStack) _validStates[state] = true;
+        }
 
-        while (hasMarkedTuples)
+        var scratch = new StatesTuple(_tupleSize);
+        while (!scanValid && markedCount != 0)
         {
             for (i = n - 1; i >= 0; --i)
             {
                 ++pos[i];
-                if (pos[i] < markedStates[i].Count())
+                if (pos[i] < markedStates[i].Count)
                     break;
                 pos[i] = 0;
             }
@@ -1017,27 +1011,26 @@ partial class DeterministicFiniteAutomaton
 
             for (i = 0; i < n; ++i)
                 statePos[i] = markedStates[i][pos[i]];
-            var tuple = new StatesTuple(statePos, _bits, _tupleSize);
-            if (!_validStates.TryGetValue(tuple, out var vValue) && !vNotCheckValidState || vValue)
-                continue;
+            scratch.Set(statePos, _bits);
+            if (!acceptAll && !_validStates.ContainsKey(scratch)) continue;
+            var tuple = scratch.Copy();
             _validStates[tuple] = true;
             statesStack.Push(tuple);
         }
 
-        markedStates = null;
         Size = 0;
-        var tasks = new Task[NumberOfThreads - 1];
+        if (statesStack.Count != 0 || checkForBadStates) MakeReverseTransitions();
+        if (statesStack.Count != 0)
+        {
+            var tasks = new Task[NumberOfThreads - 1];
+            for (i = 0; i < tasks.Length; ++i)
+                tasks[i] = Task.Run(() => InverseSearchThread(acceptAll, statesStack));
+            InverseSearchThread(acceptAll, statesStack);
+            Task.WaitAll(tasks);
+        }
 
-        for (i = 0; i < NumberOfThreads - 1; ++i)
-            tasks[i] = Task.Factory.StartNew(() => InverseSearchThread(vNotCheckValidState, statesStack));
-
-        InverseSearchThread(vNotCheckValidState, statesStack);
-
-        Task.WaitAll(tasks);
-
-        statesStack = null;
         var vNewBadStates = false;
-        var uncontrollableEventsCount = UncontrollableEvents.Count();
+        var uncontrollableEventsCount = UncontrollableEventsCount;
 
         if (checkForBadStates)
         {
@@ -1045,15 +1038,20 @@ partial class DeterministicFiniteAutomaton
             vNewBadStates = removedStates.Aggregate(vNewBadStates, (current, p) => current | RemoveBadStates(p, uncontrollableEventsCount, true));
         }
 
-        _reverseTransitionsList = null;
-
-        foreach (var p in _validStates)
-            if (!p.Value)
-                _validStates.Remove(p.Key);
-            else
-                _validStates[p.Key] = false;
+        ReleaseReverseTransitions();
+        foreach (var key in _validStates.Keys.ToArray())
+            if (!_validStates[key]) _validStates.Remove(key);
+            else _validStates[key] = false;
 
         return vNewBadStates;
+    }
+
+    private void ReleaseReverseTransitions()
+    {
+        _reverse = null;
+        _participants = null;
+        // Discard any old-format reverse table restored from a legacy file, too.
+        if (_reverseTransitionsList != null) _reverseTransitionsList = null;
     }
 
     /// <summary>
@@ -1069,10 +1067,8 @@ partial class DeterministicFiniteAutomaton
     /// </returns>
     private static Dictionary<AbstractState, AbstractState> SupervisorPlantState(DFA sup, DFA plant, HashSet<AbstractState> forbidden)
     {
-        var transG = plant.Transitions.GroupBy(t => t.Origin)
-            .ToDictionary(g => g.Key, g => g.Select(t => (t.Trigger, t.Destination)).ToArray());
-        var transS = sup.Transitions.GroupBy(t => t.Origin)
-            .ToDictionary(g => g.Key, g => g.Select(t => (t.Trigger, t.Destination)).ToArray());
+        var transG = plant.Transitions.ToLookup(t => t.Origin, t => (t.Trigger, t.Destination));
+        var transS = sup.Transitions.ToLookup(t => t.Origin, t => (t.Trigger, t.Destination));
 
         var map = new Dictionary<AbstractState, AbstractState>((int)sup.Size);
 
@@ -1118,9 +1114,9 @@ partial class DeterministicFiniteAutomaton
     {
         var reverseTrans = sup.Transitions
             .Where(t => !forbidden.Contains(t.Origin) && !forbidden.Contains(t.Destination))
-            .GroupBy(t => t.Destination).ToDictionary(g => g.Key, g => g.Select(t => t.Origin));
+            .ToLookup(t => t.Destination, t => t.Origin);
 
-        var frontier = new HashSet<AbstractState>(sup.MarkedStates);
+        var frontier = new HashSet<AbstractState>(sup.MarkedStates.Except(forbidden));
         var visited = new HashSet<AbstractState>();
 
         while (frontier.Any())
@@ -1180,13 +1176,8 @@ partial class DeterministicFiniteAutomaton
     /// A new <see cref="DeterministicFiniteAutomaton"/> named <c>"RED(&lt;supervisor.Name&gt;)"</c> representing the
     /// reduced supervisor.
     /// </returns>
-    /// <exception cref="KeyNotFoundException">
-    /// Thrown when a state of <paramref name="plant"/> or <paramref name="supervisor"/> has no outgoing transitions
-    /// (after self-loop completion for events unique to the other automaton), or when <paramref name="supervisor"/>
-    /// contains states not reached in synchronous exploration with <paramref name="plant"/>.
-    /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// Thrown when <paramref name="supervisor"/> is empty or has no initial-state equivalence class.
+    /// Thrown when <paramref name="plant"/> or <paramref name="supervisor"/> is empty.
     /// </exception>
     /// <remarks>
     /// <para>
@@ -1234,8 +1225,8 @@ partial class DeterministicFiniteAutomaton
     /// </remarks>
     public static DFA ReduceSupervisor(DFA plant, DFA supervisor, long maxIt = long.MaxValue)
     {
-        var (trans, initial) = Reduction(plant, supervisor, null, maxIt);
-        return new DFA(trans, initial, $"RED({supervisor.Name})");
+        var (trans, initial, alphabet) = Reduction(plant, supervisor, null, maxIt);
+        return new DFA(trans, initial, $"RED({supervisor.Name})", alphabet);
     }
 
     /// <summary>
@@ -1288,8 +1279,8 @@ partial class DeterministicFiniteAutomaton
     {
         return agents.AsParallel().WithDegreeOfParallelism(NumberOfThreads).Select(Gk =>
         {
-            var (trans, initial) = Reduction(globalPlant, supervisor, Gk.Events.ToSet(), maxIt);
-            return new DFA(trans, initial, $"LOC({supervisor.Name}, ({Gk.Name}))");
+            var (trans, initial, alphabet) = Reduction(globalPlant, supervisor, Gk.Events.ToSet(), maxIt);
+            return new DFA(trans, initial, $"LOC({supervisor.Name}, ({Gk.Name}))", alphabet);
         }).ToArray();
     }
 
@@ -1321,7 +1312,7 @@ partial class DeterministicFiniteAutomaton
     /// </exception>
     /// <exception cref="AggregateException">
     /// Thrown when localization fails for one or more plant components (for example, when the synthesized monolithic
-    /// supervisor is empty or has states without outgoing transitions).
+    /// supervisor is empty).
     /// </exception>
     /// <remarks>
     /// Composes the global plant with <see cref="ParallelComposition(IEnumerable{DeterministicFiniteAutomaton}, bool)"/>,
@@ -1364,9 +1355,6 @@ partial class DeterministicFiniteAutomaton
     /// <exception cref="InvalidOperationException">
     /// Thrown when <paramref name="plants"/> or <paramref name="specifications"/> is empty, or when the synthesized
     /// monolithic supervisor is empty.
-    /// </exception>
-    /// <exception cref="KeyNotFoundException">
-    /// Thrown when reduction encounters a plant or supervisor state without outgoing transitions.
     /// </exception>
     /// <remarks>
     /// Composes the global plant with <see cref="ParallelComposition(IEnumerable{DeterministicFiniteAutomaton}, bool)"/>,
@@ -1422,7 +1410,7 @@ partial class DeterministicFiniteAutomaton
     /// <see cref="LocalModularSupervisor(IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton}, IEnumerable{DeterministicFiniteAutomaton})"/>,
     /// this does not take the transitive event-sharing closure across plants), composes them into a local plant,
     /// synthesizes a nonblocking local supervisor, verifies global nonconflict of all local supervisors via
-    /// <see cref="IsConflicting(IEnumerable{DeterministicFiniteAutomaton})"/>, triggers <see cref="GC.Collect()"/>,
+    /// <see cref="IsConflicting(IEnumerable{DeterministicFiniteAutomaton})"/>,
     /// and localizes each local supervisor to its selected local plants via
     /// <see cref="LocalizeSupervisor(DeterministicFiniteAutomaton, DeterministicFiniteAutomaton, IEnumerable{DeterministicFiniteAutomaton}, long)"/>.
     /// </para>
@@ -1442,7 +1430,6 @@ partial class DeterministicFiniteAutomaton
 
         if (IsConflicting(supervisors.Select(t => t.localSup)))
             throw new Exception("Conflicting Supervisors");
-        GC.Collect();
         return supervisors.AsParallel().WithDegreeOfParallelism(NumberOfThreads).SelectMany(t => LocalizeSupervisor(t.localPlant, t.localSup, t.localPlants, maxIt)).ToArray();
     }
 
@@ -1484,8 +1471,7 @@ partial class DeterministicFiniteAutomaton
     /// For each specification (in parallel, controlled by <see cref="Multicore"/>), selects the plants directly
     /// sharing at least one event with that specification (without transitive closure over other plants), composes
     /// them into a local plant, synthesizes a nonblocking local supervisor, verifies global nonconflict of all local
-    /// supervisors via <see cref="IsConflicting(IEnumerable{DeterministicFiniteAutomaton})"/>, triggers
-    /// <see cref="GC.Collect()"/>, and reduces each local supervisor via
+    /// supervisors via <see cref="IsConflicting(IEnumerable{DeterministicFiniteAutomaton})"/>, and reduces each local supervisor via
     /// <see cref="ReduceSupervisor(DeterministicFiniteAutomaton, DeterministicFiniteAutomaton, long)"/>.
     /// </para>
     /// <para>
@@ -1504,7 +1490,6 @@ partial class DeterministicFiniteAutomaton
 
         if (IsConflicting(supervisors.Select(t => t.localSup)))
             throw new Exception("Conflicting Supervisors");
-        GC.Collect();
         return supervisors.AsParallel().WithDegreeOfParallelism(NumberOfThreads).Select(t => ReduceSupervisor(t.localPlant, t.localSup, maxIt)).ToArray();
     }
 
@@ -1522,12 +1507,15 @@ partial class DeterministicFiniteAutomaton
     /// <list type="bullet">
     ///   <item><description>An array of transitions for the reduced DFA.</description></item>
     ///   <item><description>The initial abstract state of the reduced DFA.</description></item>
+    ///   <item><description>The retained alphabet, including events disabled in every state.</description></item>
     /// </list>
     /// </returns>
-    private static (Transition[] trans, AbstractState initial) Reduction(DFA P, DFA S, HashSet<AbstractEvent> Ek, long maxIt = long.MaxValue)
+    private static (Transition[] trans, AbstractState initial, HashSet<AbstractEvent> alphabet) Reduction(DFA P, DFA S, HashSet<AbstractEvent> Ek, long maxIt = long.MaxValue)
     {
+        if (S.IsEmpty() || P.IsEmpty()) throw new InvalidOperationException("Reduction requires nonempty automata.");
         AbstractEvent[] events;
-        if (Ek == null)
+        var localizing = Ek != null;
+        if (!localizing)
         {
             Ek = P.Events.ToSet();
             events = Ek.Where(e => e.IsControllable).ToArray();
@@ -1541,7 +1529,10 @@ partial class DeterministicFiniteAutomaton
         var transP = P.Transitions.Union(P.States.SelectMany(q => eventsS.Select(e => new Transition(q, e, q)))).GroupBy(t => t.Origin).ToDictionary(g => g.Key, g => g.ToArray());
         var transS = S.Transitions.Union(S.States.SelectMany(q => eventsP.Select(e => new Transition(q, e, q)))).GroupBy(t => t.Origin).ToDictionary(g => g.Key, g => g.ToArray());
 
+        foreach (var q in P.States) transP.TryAdd(q, Array.Empty<Transition>());
+        foreach (var q in S.States) transS.TryAdd(q, Array.Empty<Transition>());
         var pairs = MatchingPairs(P, S, transP, transS);
+        foreach (var q in transS.Keys) pairs.TryAdd(q, Array.Empty<AbstractState>());
 
         var E = transS.ToDictionary(k => k.Key, k => new HashSet<AbstractEvent>(k.Value.Select(t => t.Trigger)));
         var D = transS.ToDictionary(k => k.Key, k => events.Where(e => k.Value.All(t => t.Trigger != e) && pairs[k.Key].Any(qp => transP[qp].Any(t => t.Trigger == e))).ToSet());
@@ -1620,7 +1611,6 @@ partial class DeterministicFiniteAutomaton
                     continue;
                 waitList.Clear();
                 cnode = i;
-                const int stackSize = 10000000;
                 var flag = false;
 
                 flag = CheckMergibility(i, j);
@@ -1650,12 +1640,14 @@ partial class DeterministicFiniteAutomaton
 
         var Ecom = S.Events.Except(Ek).Where(e => trans.Any(t => t.Origin != t.Destination && t.Trigger == e)).ToArray();
         var Eloc = Ek.Union(Ecom).ToSet();
+        if (!localizing)
+            Eloc.UnionWith(S.Events.Except(trans.Select(t => t.Trigger)));
 
         trans = trans.Where(t => Eloc.Contains(t.Trigger)).ToArray();
 
         var initial = cover2state[cover.Single(x => x.Contains(stateIdx[S.InitialState]))];
 
-        return (trans, initial);
+        return (trans, initial, Eloc);
     }
 
     /// <summary>

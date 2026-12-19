@@ -12,9 +12,10 @@ namespace UltraDES
     /// membership checks.
     /// </summary>
     [Serializable]
-    internal sealed class AdjacencyMatrixBitArrayImpl : IAdjacencyMatrixImplementation
+    internal sealed class AdjacencyMatrixBitArrayImpl : IAdjacencyMatrixImplementation, ISortedTransitionRows
     {
         private readonly SortedList<int, int>[] _internal;
+        SortedList<int, int> ISortedTransitionRows.Row(int state) => _internal[state];
         private readonly BitArray[] _events; // Each state has a BitArray to mark events
 
         /// <inheritdoc/>
@@ -158,6 +159,7 @@ namespace UltraDES
         /// <param name="e">The zero-based event index.</param>
         public void Remove(int origin, int e)
         {
+            if (_events[origin] == null) return;
             _events[origin][e] = false;
             _internal[origin]?.Remove(e);
         }

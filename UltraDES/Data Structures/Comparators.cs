@@ -45,6 +45,9 @@ namespace UltraDES
         public bool Equals(StatesTuple a, StatesTuple b)
         {
             if (a.MData == null || b.MData == null) return false;
+#if NET8_0_OR_GREATER
+            return a.MData.AsSpan().SequenceEqual(b.MData);
+#else
             if (a.MData.Length != b.MData.Length) return false;
             for (var i = a.MData.Length - 1; i >= 0; --i)
             {
@@ -52,6 +55,7 @@ namespace UltraDES
                     return false;
             }
             return true;
+#endif
         }
 
         /// <summary>
@@ -181,11 +185,15 @@ public class IntArrayComparator : IEqualityComparer<int[]>
     {
         if (ReferenceEquals(a, b)) return true;
         if (a == null || b == null) return false;
+#if NET8_0_OR_GREATER
+        return a.AsSpan().SequenceEqual(b);
+#else
         if (a.Length != b.Length) return false;
 
         for (int i = 0; i < a.Length; i++)
             if (a[i] != b[i]) return false;
         return true;
+#endif
     }
 
 

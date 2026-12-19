@@ -10,9 +10,10 @@ namespace UltraDES;
 /// membership tests.
 /// </summary>
 [Serializable]
-internal sealed class AdjacencyMatrixUIntImpl : IAdjacencyMatrixImplementation
+internal sealed class AdjacencyMatrixUIntImpl : IAdjacencyMatrixImplementation, ISortedTransitionRows
 {
     private readonly SortedList<int, int>[] _internal;
+    SortedList<int, int> ISortedTransitionRows.Row(int state) => _internal[state];
     private readonly uint[] _eventMask; // 1 bit per event, 32 bits in total
 
     /// <inheritdoc/>
