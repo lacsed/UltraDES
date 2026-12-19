@@ -120,7 +120,8 @@ namespace UltraDES.PetriNets.Structural
 
                 if (posIndices.Count > 0 && negIndices.Count > 0)
                 {
-                    int totalRows = rows.Count;
+                    var index = new SupportIndex(m);
+                    foreach (var row in rows) index.Add(row.Supp);
                     for (int pi = 0; pi < posIndices.Count; pi++)
                     {
                         int pIdx = posIndices[pi];
@@ -134,12 +135,13 @@ namespace UltraDES.PetriNets.Structural
 
                             // Algebraic rank bound: any extreme ray after nonZeroEliminated constraints
                             // has support cardinality at most nonZeroEliminated + 1.
-                            if (UnionPopCount(pRow.Supp, qRow.Supp) > maxSupport)
+                            int size = UnionPopCount(pRow.Supp, qRow.Supp);
+                            if (size > maxSupport)
                                 continue;
 
                             // Combinatorial adjacency test (Colom-Silva 1991 / Fukuda-Prodon 1996):
                             // (p, q) yields an extreme ray iff no other existing ray r has supp(r) ⊆ supp(p) ∪ supp(q).
-                            if (HasContainedOtherSupportLong(rows, totalRows, pIdx, qIdx, pRow.Supp, qRow.Supp))
+                            if (index.HasOtherSubset(pRow.Supp, qRow.Supp, size))
                                 continue;
 
                             long bq = checked(-qRow.B[col]);
@@ -259,7 +261,8 @@ namespace UltraDES.PetriNets.Structural
 
                 if (posIndices.Count > 0 && negIndices.Count > 0)
                 {
-                    int totalRows = rows.Count;
+                    var index = new SupportIndex(m);
+                    foreach (var row in rows) index.Add(row.Supp);
                     for (int pi = 0; pi < posIndices.Count; pi++)
                     {
                         int pIdx = posIndices[pi];
@@ -271,10 +274,11 @@ namespace UltraDES.PetriNets.Structural
                             int qIdx = negIndices[ni];
                             var qRow = rows[qIdx];
 
-                            if (UnionPopCount(pRow.Supp, qRow.Supp) > maxSupport)
+                            int size = UnionPopCount(pRow.Supp, qRow.Supp);
+                            if (size > maxSupport)
                                 continue;
 
-                            if (HasContainedOtherSupportBig(rows, totalRows, pIdx, qIdx, pRow.Supp, qRow.Supp))
+                            if (index.HasOtherSubset(pRow.Supp, qRow.Supp, size))
                                 continue;
 
                             var bq = BigInteger.Negate(qRow.B[col]);
@@ -399,58 +403,45 @@ namespace UltraDES.PetriNets.Structural
             return bestCol;
         }
 
-        private static bool HasContainedOtherSupportLong(
-            List<LongRow> rows,
-            int totalRows,
-            int pIdx,
-            int qIdx,
-            ulong[] pSupp,
-            ulong[] qSupp)
+        // A subset's first set bit must occur in the candidate union. Index each
+        // nonempty support once, and reject larger supports before comparing words.
+        private sealed class SupportIndex
         {
-            int words = pSupp.Length;
-            for (int r = 0; r < totalRows; r++)
-            {
-                if (r == pIdx || r == qIdx) continue;
-                var rSupp = rows[r].Supp;
-                bool subset = true;
-                for (int w = 0; w < words; w++)
-                {
-                    if ((rSupp[w] & ~(pSupp[w] | qSupp[w])) != 0UL)
-                    {
-                        subset = false;
-                        break;
-                    }
-                }
-                if (subset) return true;
-            }
-            return false;
-        }
+            private readonly List<(ulong[] Bits, int Size)>?[] _byFirstBit;
 
-        private static bool HasContainedOtherSupportBig(
-            List<BigRow> rows,
-            int totalRows,
-            int pIdx,
-            int qIdx,
-            ulong[] pSupp,
-            ulong[] qSupp)
-        {
-            int words = pSupp.Length;
-            for (int r = 0; r < totalRows; r++)
+            public SupportIndex(int dimension) => _byFirstBit = new List<(ulong[], int)>?[dimension];
+
+            public void Add(ulong[] bits)
             {
-                if (r == pIdx || r == qIdx) continue;
-                var rSupp = rows[r].Supp;
-                bool subset = true;
-                for (int w = 0; w < words; w++)
+                int word = 0;
+                while (bits[word] == 0) word++;
+                int first = word * 64 + FirstBit(bits[word]);
+                int size = 0;
+                for (int w = word; w < bits.Length; w++) size += PopCount(bits[w]);
+                (_byFirstBit[first] ??= new()).Add((bits, size));
+            }
+
+            public bool HasOtherSubset(ulong[] p, ulong[] q, int size)
+            {
+                for (int w = 0; w < p.Length; w++)
                 {
-                    if ((rSupp[w] & ~(pSupp[w] | qSupp[w])) != 0UL)
+                    for (ulong bits = p[w] | q[w]; bits != 0; bits &= bits - 1)
                     {
-                        subset = false;
-                        break;
+                        var bucket = _byFirstBit[w * 64 + FirstBit(bits)];
+                        if (bucket == null) continue;
+                        foreach (var (candidate, count) in bucket)
+                        {
+                            if (count > size || candidate == p || candidate == q) continue;
+                            int i = w;
+                            while (i < p.Length && (candidate[i] & ~(p[i] | q[i])) == 0) i++;
+                            if (i == p.Length) return true;
+                        }
                     }
                 }
-                if (subset) return true;
+                return false;
             }
-            return false;
+
+            private static int FirstBit(ulong bits) => PopCount((bits & unchecked(0UL - bits)) - 1);
         }
 
         private static ulong[] OrBitsets(ulong[] a, ulong[] b)

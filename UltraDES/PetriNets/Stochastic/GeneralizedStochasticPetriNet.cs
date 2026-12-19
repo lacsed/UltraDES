@@ -309,7 +309,7 @@ namespace UltraDES.PetriNets.Stochastic
         /// <remarks>
         /// <para>
         /// Vanishing markings are eliminated by solving the absorption system <c>(I − P_VV) B = P_VT</c> exactly
-        /// (Gaussian elimination with partial pivoting), which handles loops of immediate transitions; the
+        /// by sparse elimination within each strongly connected component, including immediate loops; the
         /// reduced generator over tangible markings is then assembled from the timed firing rates weighted by
         /// <c>B</c>. The steady state is the unique stationary distribution when the reduced chain is
         /// irreducible; when it is reducible (for example with absorbing deadlock markings), the returned
@@ -349,14 +349,7 @@ namespace UltraDES.PetriNets.Stochastic
             int m = reduction.Vanishing.Length;
             var chain = new ContinuousTimeMarkovChain(reduction.Tangible, reduction.Generator, reduction.TangibleIndex);
 
-            var initial = new double[n];
-            if (reduction.InitialTangibleIndex >= 0)
-                initial[reduction.InitialTangibleIndex] = 1.0;
-            else
-                for (int k = 0; k < n; k++)
-                    initial[k] = reduction.Absorption[reduction.InitialVanishingIndex, k];
-
-            var pi = GspnSteadyStateSolver.Solve(reduction.Generator, initial, options);
+            var pi = GspnSteadyStateSolver.Solve(reduction.Generator, reduction.Initial, options);
 
             var steadyState = new Dictionary<Marking, double>(n + m);
             for (int i = 0; i < n; i++)
@@ -389,17 +382,12 @@ namespace UltraDES.PetriNets.Stochastic
 
             if (m > 0)
             {
-                var inflow = new double[m];
-                for (int v = 0; v < m; v++)
-                    for (int i = 0; i < n; i++)
-                        inflow[v] += pi[i] * reduction.TimedToVanishing[i, v];
+                for (int i = 0; i < n; i++)
+                    foreach (var (v, rate) in reduction.TimedToVanishing.Row(i))
+                        reduction.Flow.AddInflow(v, pi[i] * rate);
 
-                var a = new double[m, m];
-                for (int i = 0; i < m; i++)
-                    for (int j = 0; j < m; j++)
-                        a[i, j] = (i == j ? 1.0 : 0.0) - reduction.VanishingJump[j, i];
-
-                var visitRates = GspnLinearAlgebra.Solve(a, inflow);
+                var visitRates = new double[m];
+                reduction.Flow.Drain(new Dictionary<int, double>(), visitRates);
                 for (int v = 0; v < m; v++)
                     foreach (var (t, probability) in reduction.Switching[v])
                         throughputs[t] += visitRates[v] * probability;

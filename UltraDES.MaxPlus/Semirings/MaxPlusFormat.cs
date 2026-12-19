@@ -146,6 +146,25 @@ public static class MaxPlusFormat
         return value.ToString(format, provider);
     }
 
+#if NET8_0_OR_GREATER
+    internal static bool TryFormatScalar(double value, double epsilonValue, Span<char> destination,
+        out int charsWritten, ReadOnlySpan<char> format, IFormatProvider? provider)
+    {
+        var symbolic = format.IsEmpty || format is "G" or "g";
+        var symbol = value == epsilonValue ? EpsilonSymbol : value == -epsilonValue ? TopSymbol :
+            symbolic && value == 0 ? UnitSymbol : null;
+        if (symbol is not null)
+        {
+            var fits = symbol.AsSpan().TryCopyTo(destination);
+            charsWritten = fits ? symbol.Length : 0;
+            return fits;
+        }
+
+        if (symbolic || format is "E" or "e") format = "R";
+        return value.TryFormat(destination, out charsWritten, format, provider ?? CultureInfo.InvariantCulture);
+    }
+#endif
+
     /// <summary>
     /// Strips optional enclosing square brackets.
     /// </summary>

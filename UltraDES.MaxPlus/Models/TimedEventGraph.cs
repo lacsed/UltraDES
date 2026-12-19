@@ -167,10 +167,11 @@ public sealed class TimedEventGraph
     public MaxPlusMatrix OutputMatrix()
     {
         var n = Transitions.Count;
-        var c = new MaxPlusMatrix(Outputs.Count, n);
+        var data = new double[checked(Outputs.Count * n)];
+        Array.Fill(data, double.NegativeInfinity);
         for (var l = 0; l < Outputs.Count; l++)
-            c = c.With(l, _transitionIndex[Outputs[l]], MaxPlus.E);
-        return c;
+            data[l * n + _transitionIndex[Outputs[l]]] = 0.0;
+        return new MaxPlusMatrix(Outputs.Count, n, data, takeOwnership: true);
     }
 
     private List<MaxPlusMatrix> Build(bool internalSources)
@@ -204,7 +205,38 @@ public sealed class TimedEventGraph
     /// circuit, so only internal transitions matter. See Baccelli et al. (1992), Theorem 2.38; Murata (1989),
     /// Section VI; Heidergott et al. (2006), Chapter 7.
     /// </remarks>
-    public bool IsLive => Spectral.KarpEigenvalue(ImplicitMatrices()[0]).IsEpsilon;
+    public bool IsLive
+    {
+        get
+        {
+            // Kahn's algorithm on A_0 only. Neither delays nor positive markings
+            // affect this graph; parallel places contribute separate edges.
+            var n = Transitions.Count;
+            var outgoing = new List<int>?[n];
+            var indegree = new int[n];
+            foreach (var place in Places)
+            {
+                if (place.InitialTokens != 0 || !_transitionIndex.TryGetValue(place.From, out var from))
+                    continue;
+                var to = _transitionIndex[place.To];
+                (outgoing[from] ??= new List<int>()).Add(to);
+                indegree[to]++;
+            }
+
+            var queue = new int[n];
+            var tail = 0;
+            for (var i = 0; i < n; i++)
+                if (indegree[i] == 0) queue[tail++] = i;
+
+            for (var head = 0; head < tail; head++)
+            {
+                if (outgoing[queue[head]] is not { } edges) continue;
+                foreach (var to in edges)
+                    if (--indegree[to] == 0) queue[tail++] = to;
+            }
+            return tail == n;
+        }
+    }
 
     /// <summary>
     /// Converts the dater equations into a first-order max-plus linear system

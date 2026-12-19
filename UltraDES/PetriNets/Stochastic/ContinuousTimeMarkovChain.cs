@@ -27,7 +27,7 @@ namespace UltraDES.PetriNets.Stochastic
     {
         private const double ValidationTolerance = 1e-8;
 
-        private readonly double[,] _generator;
+        private readonly GspnSparseMatrix _generator;
         private readonly Dictionary<Marking, int> _stateToIndex;
 
         /// <summary>
@@ -74,8 +74,10 @@ namespace UltraDES.PetriNets.Stochastic
                     throw new ArgumentException($"Duplicate state '{state}' at index {i}.", nameof(states));
             }
 
+            var rows = new Dictionary<int, double>[n];
             for (int i = 0; i < n; i++)
             {
+                rows[i] = new Dictionary<int, double>();
                 double rowSum = 0.0;
                 double absSum = 0.0;
                 for (int j = 0; j < n; j++)
@@ -89,6 +91,7 @@ namespace UltraDES.PetriNets.Stochastic
                     if (i == j && v > ValidationTolerance)
                         throw new ArgumentException(
                             $"Diagonal generator entry [{i},{i}] = {v} is positive.", nameof(generator));
+                    if (v != 0.0) rows[i].Add(j, v);
                     rowSum += v;
                     absSum += Math.Abs(v);
                 }
@@ -99,14 +102,14 @@ namespace UltraDES.PetriNets.Stochastic
             }
 
             States = states;
-            _generator = (double[,])generator.Clone();
+            _generator = new GspnSparseMatrix(rows);
             _stateToIndex = index;
         }
 
         /// <summary>
         /// Initializes a CTMC from data already validated by the GSPN reduction (no defensive copies).
         /// </summary>
-        internal ContinuousTimeMarkovChain(Marking[] states, double[,] generator, Dictionary<Marking, int> stateToIndex)
+        internal ContinuousTimeMarkovChain(Marking[] states, GspnSparseMatrix generator, Dictionary<Marking, int> stateToIndex)
         {
             States = Array.AsReadOnly(states);
             _generator = generator;
@@ -127,7 +130,7 @@ namespace UltraDES.PetriNets.Stochastic
         /// transition rate from <see cref="States"/> <c>[i]</c> to <see cref="States"/> <c>[j]</c> for
         /// <c>i ≠ j</c>, and <c>Q[i,i] = −Σ_{j≠i} Q[i,j]</c>.
         /// </summary>
-        public double[,] Generator => (double[,])_generator.Clone();
+        public double[,] Generator => _generator.ToDense();
 
         /// <summary>
         /// Returns the generator entry <c>Q[i,j]</c>: the transition rate from state <paramref name="i"/> to
@@ -182,9 +185,5 @@ namespace UltraDES.PetriNets.Stochastic
             return _stateToIndex.TryGetValue(marking, out index);
         }
 
-        /// <summary>
-        /// Gets the internal generator matrix without copying, for use by the steady-state solvers.
-        /// </summary>
-        internal double[,] GeneratorUnsafe => _generator;
     }
 }

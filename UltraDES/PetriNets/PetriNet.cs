@@ -49,6 +49,8 @@ namespace UltraDES.PetriNets
         /// The weights
         /// </summary>
         private readonly Weight _weights = new Dictionary<Node, Dictionary<Node, uint>>();
+        private readonly Dictionary<Node, List<(Node Neighbor, uint Weight)>> _inputs = new();
+        private readonly Dictionary<Node, List<(Node Neighbor, uint Weight)>> _outputs = new();
 
         /// <summary>
         /// Gets the places belonging to this Petri net.
@@ -133,8 +135,19 @@ namespace UltraDES.PetriNets
                     _places.Add(y as Place);
                 }
 
-                if (!_weights.ContainsKey(x)) _weights.Add(x, new Dictionary<Node, uint>(1));
-                _weights[x].Add(y, w);
+                if (!_weights.TryGetValue(x, out var row)) _weights.Add(x, row = new Dictionary<Node, uint>(1));
+                row.Add(y, w);
+            }
+
+            // Preserve the traversal order of Arcs, including when sources are interleaved.
+            foreach (var (source, row) in _weights)
+            foreach (var (target, weight) in row)
+            {
+                if (weight == 0) continue;
+                if (!_inputs.TryGetValue(target, out var incoming)) _inputs.Add(target, incoming = new());
+                if (!_outputs.TryGetValue(source, out var outgoing)) _outputs.Add(source, outgoing = new());
+                incoming.Add((source, weight));
+                outgoing.Add((target, weight));
             }
         }
 
@@ -179,28 +192,7 @@ namespace UltraDES.PetriNets
         /// Populates internal structures in O(|F|) average time and space, where |F| is the number of arcs.
         /// </remarks>
         public PetriNet(IEnumerable<(Node x, Node y)> arcs, string name)
-        {
-            Name = name;
-            foreach (var (x, y) in arcs)
-            {
-                var w = 1u;
-                if (x is Place)
-                {
-                    _places.Add(x as Place);
-                    if (!(y is Transition)) throw new Exception("An arc should be composed of a Place and a Transition");
-                    _transitions.Add(y as Transition);
-                }
-                else
-                {
-                    _transitions.Add(x as Transition);
-                    if (!(y is Place)) throw new Exception("An arc should be composed of a Place and a Transition");
-                    _places.Add(y as Place);
-                }
-
-                if (!_weights.ContainsKey(x)) _weights.Add(x, new Dictionary<Node, uint>(1));
-                _weights[x].Add(y, w);
-            }
-        }
+            : this(arcs.Select(a => (a.x, a.y, 1u)), name) { }
 
         /// <summary>
         /// Gets a deferred sequence of all directed arcs <c>(x, y)</c> stored in this Petri net (including any arcs
@@ -218,9 +210,10 @@ namespace UltraDES.PetriNets
         /// A deferred sequence of predecessor <see cref="Node"/> instances satisfying <c>Weight(x, b) &gt; 0</c>.
         /// </returns>
         /// <remarks>
-        /// Scans all stored arcs in O(|F|) time upon enumeration, where |F| is the number of arcs in the net.
+        /// Enumeration takes time proportional to the number of positive incoming arcs.
         /// </remarks>
-        public IEnumerable<Node> Inputs(Node b) => Arcs.Where(arc => arc.y == b && Weight(arc.x,arc.y)>0).Select(arc => arc.x);
+        public IEnumerable<Node> Inputs(Node b) => b != null && _inputs.TryGetValue(b, out var row)
+            ? row.Select(a => a.Neighbor) : Enumerable.Empty<Node>();
         /// <summary>
         /// Returns the postset (<c>b•</c>) of node <paramref name="b"/>: all nodes reachable from <paramref name="b"/>
         /// via a strictly positive weighted arc.
@@ -230,9 +223,10 @@ namespace UltraDES.PetriNets
         /// A deferred sequence of successor <see cref="Node"/> instances satisfying <c>Weight(b, y) &gt; 0</c>.
         /// </returns>
         /// <remarks>
-        /// Scans all stored arcs in O(|F|) time upon enumeration, where |F| is the number of arcs in the net.
+        /// Enumeration takes time proportional to the number of positive outgoing arcs.
         /// </remarks>
-        public IEnumerable<Node> Outputs(Node b) => Arcs.Where(arc => arc.x == b && Weight(arc.x, arc.y) > 0).Select(arc => arc.y);
+        public IEnumerable<Node> Outputs(Node b) => b != null && _outputs.TryGetValue(b, out var row)
+            ? row.Select(a => a.Neighbor) : Enumerable.Empty<Node>();
         /// <summary>
         /// Returns the preset transitions (<c>•p</c>) that deposit tokens into place <paramref name="p"/> via
         /// positively weighted arcs.
@@ -273,7 +267,7 @@ namespace UltraDES.PetriNets
         /// Thrown when <paramref name="x"/> is <c>null</c>, or when <paramref name="y"/> is <c>null</c> and
         /// <paramref name="x"/> has outgoing arcs.
         /// </exception>
-        public uint Weight(Node x, Node y) => _weights.ContainsKey(x) ? _weights[x].ContainsKey(y) ? _weights[x][y] : 0u : 0u;
+        public uint Weight(Node x, Node y) => _weights.TryGetValue(x, out var row) && row.TryGetValue(y, out var w) ? w : 0u;
         /// <summary>
         /// Returns the pre-incidence weight <c>Pre(p, t) = Weight(p, t)</c> of the arc from place <paramref name="p"/>
         /// to transition <paramref name="t"/>.
@@ -314,10 +308,9 @@ namespace UltraDES.PetriNets
         /// input places are always enabled.
         /// </returns>
         /// <remarks>
-        /// Full enumeration takes O(|T| · |F|) time because <see cref="Inputs(Transition)"/> scans all arcs for each
-        /// transition.
+        /// Full enumeration takes O(|T| + |F|) time.
         /// </remarks>
-        public IEnumerable<Transition> EnabledTransitions(Marking m) => _transitions.Where(t => Inputs(t).All(p => m[p] >= _weights[p][t] || m[p] == null));
+        public IEnumerable<Transition> EnabledTransitions(Marking m) => _transitions.Where(t => IsEnabled(m, t));
 
         /// <summary>
         /// Fires a single enabled transition <paramref name="t"/> from marking <paramref name="m"/>,
@@ -332,27 +325,18 @@ namespace UltraDES.PetriNets
         /// <paramref name="m"/> is not mutated.
         /// </returns>
         /// <exception cref="InvalidOperationException">
-        /// Thrown if <paramref name="t"/> is not enabled at <paramref name="m"/> (some input place has a finite token
-        /// count strictly less than the input arc weight).
+        /// Thrown if <paramref name="t"/> is unknown or not enabled at <paramref name="m"/>.
         /// </exception>
         /// <remarks>
         /// First validates enabling over all input places, then subtracts input arc weights and adds output arc
         /// weights using nullable unsigned arithmetic (preserving <c>null</c> / <c>ω</c>). Runs in
-        /// O(|F| + (|•t| + |t•|) · |P|) time because each <see cref="Marking.Update(Place, Nullable{uint})"/> copies the
-        /// marking dictionary.
+        /// O(|M| + |•t| + |t•|) time including one copy of the stored marking entries.
         /// </remarks>
         public Marking Fire(Marking m, Transition t)
         {
-            foreach (var p in Inputs(t))
-            {
-                var weight = Weight(p, t);
-                var tokens = m[p];
-                if (tokens.HasValue && tokens.Value < weight)
-                    throw new InvalidOperationException($"Transition '{t}' is not enabled at place '{p}': has {tokens.Value} token(s), requires {weight}.");
-            }
-
-            return Outputs(t).Aggregate(Inputs(t).Aggregate(m, (mark, p) => mark.Update(p, mark[p] - _weights[p][t])),
-                (mark, p) => mark.Update(p, mark[p] + _weights[t][p]));
+            if (!TryFire(m, t, out var next))
+                throw new InvalidOperationException($"Transition '{t}' is unknown or not enabled at the given marking.");
+            return next;
         }
 
         /// <summary>
@@ -374,7 +358,7 @@ namespace UltraDES.PetriNets
         /// it is fired.
         /// </exception>
         /// <remarks>
-        /// Does not mutate <paramref name="m"/>. Runs in O(k · (|F| + d · |P|)) time, where k is the number of
+        /// Does not mutate <paramref name="m"/>. Runs in O(k · (|P| + d)) time, where k is the number of
         /// transitions fired and d is the maximum incident degree of a transition.
         /// </remarks>
         public Marking Fire(Marking m, IEnumerable<Transition> transitions) => transitions.Aggregate(m, Fire);
@@ -394,7 +378,7 @@ namespace UltraDES.PetriNets
         /// <remarks>
         /// <para>
         /// Builds the union of presets <c>•S</c> and postsets <c>S•</c> as hash sets and checks subset inclusion in
-        /// O(|S| · |F|) time. Once a siphon becomes empty of tokens, it remains permanently empty under any firing
+        /// time proportional to the places and their incident arcs. Once a siphon empties, it stays empty under any firing
         /// sequence (Murata, 1989).
         /// </para>
         /// </remarks>
@@ -421,7 +405,7 @@ namespace UltraDES.PetriNets
         /// <remarks>
         /// <para>
         /// Builds the union of presets <c>•S</c> and postsets <c>S•</c> as hash sets and checks subset inclusion in
-        /// O(|S| · |F|) time. Once a trap is marked (in an ordinary net), it remains marked under every firing
+        /// time proportional to the places and their incident arcs. Once a trap is marked, it remains marked under every firing
         /// sequence (Murata, 1989).
         /// </para>
         /// </remarks>

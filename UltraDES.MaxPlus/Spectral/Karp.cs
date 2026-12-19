@@ -206,52 +206,48 @@ public static partial class Spectral
             }
         }
 
-        // DP table: d[k * m + v] = maximum weight of a walk of length k from local source 0 to v.
-        var d = new double[(m + 1) * m];
-        Array.Fill(d, double.NegativeInfinity);
-        d[0] = 0.0; // D_0(0) = 0
+        // First find D_m, then replay D_0 through D_(m-1), reducing the ratios
+        // as each prefix becomes available. This retains Karp's full min over k
+        // in O(m) DP space, at the cost of a second pass over the internal arcs.
+        var current = new WalkWeight[m];
+        var next = new WalkWeight[m];
+        Array.Fill(current, WalkWeight.Missing);
+        current[0] = default;
 
+        void Advance()
+        {
+            Array.Fill(next, WalkWeight.Missing);
+            foreach (var (u, v, w) in internalEdges)
+            {
+                if (double.IsNegativeInfinity(current[u].Value)) continue;
+                var candidate = current[u].Add(w);
+                if (candidate.GreaterThan(next[v])) next[v] = candidate;
+            }
+            (current, next) = (next, current);
+        }
+
+        for (var k = 0; k < m; k++) Advance();
+        var last = current;
+        current = new WalkWeight[m];
+        Array.Fill(current, WalkWeight.Missing);
+        current[0] = default;
+        var minimum = new double[m];
+        Array.Fill(minimum, double.PositiveInfinity);
         for (var k = 0; k < m; k++)
         {
-            var curRow = k * m;
-            var nextRow = (k + 1) * m;
-            for (var e = 0; e < internalEdges.Count; e++)
+            if (k != 0) Advance();
+            for (var v = 0; v < m; v++)
             {
-                var (u, v, w) = internalEdges[e];
-                var du = d[curRow + u];
-                if (double.IsNegativeInfinity(du))
+                if (double.IsNegativeInfinity(last[v].Value) || double.IsNegativeInfinity(current[v].Value))
                     continue;
-                var cand = du + w;
-                if (cand > d[nextRow + v])
-                    d[nextRow + v] = cand;
+                var ratio = last[v].Difference(current[v]) / (m - k);
+                if (ratio < minimum[v]) minimum[v] = ratio;
             }
         }
 
-        var lastRow = m * m;
         var maxMean = double.NegativeInfinity;
-        for (var v = 0; v < m; v++)
-        {
-            var dmv = d[lastRow + v];
-            if (double.IsNegativeInfinity(dmv))
-                continue;
-
-            var minRatio = double.PositiveInfinity;
-            var hasPrefix = false;
-            for (var k = 0; k < m; k++)
-            {
-                var dkv = d[k * m + v];
-                if (double.IsNegativeInfinity(dkv))
-                    continue;
-
-                var ratio = (dmv - dkv) / (m - k);
-                if (ratio < minRatio)
-                    minRatio = ratio;
-                hasPrefix = true;
-            }
-
-            if (hasPrefix && minRatio > maxMean)
-                maxMean = minRatio;
-        }
+        foreach (var mean in minimum)
+            if (mean < double.PositiveInfinity && mean > maxMean) maxMean = mean;
 
         return maxMean;
     }

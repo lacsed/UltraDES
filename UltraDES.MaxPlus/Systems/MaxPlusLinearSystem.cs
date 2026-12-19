@@ -28,9 +28,39 @@ namespace UltraDES.MaxPlus;
 /// </remarks>
 public sealed record MaxPlusLinearSystem(MaxPlusMatrix A, MaxPlusMatrix B, MaxPlusMatrix C)
 {
+    private readonly MaxPlusMatrix _a = Validate(A, B, C);
+    private readonly MaxPlusMatrix _b = B;
+    private readonly MaxPlusMatrix _c = C;
+
     /// <summary>The <c>n × n</c> state matrix (validated: square, no <c>⊤</c> entries).</summary>
     /// <remarks>See Baccelli et al. (1992), Section 5.2.</remarks>
-    public MaxPlusMatrix A { get; init; } = Validate(A, B, C);
+    public MaxPlusMatrix A
+    {
+        get => _a;
+        init => _a = Validate(value, _b, _c);
+    }
+
+    /// <summary>The <c>n × p</c> input matrix.</summary>
+    public MaxPlusMatrix B
+    {
+        get => _b;
+        init
+        {
+            Validate(_a, value, _c);
+            _b = value;
+        }
+    }
+
+    /// <summary>The <c>q × n</c> output matrix.</summary>
+    public MaxPlusMatrix C
+    {
+        get => _c;
+        init
+        {
+            Validate(_a, _b, value);
+            _c = value;
+        }
+    }
 
     /// <summary>Number of state components <c>n</c>.</summary>
     /// <remarks>See Baccelli et al. (1992), Section 5.2.</remarks>

@@ -173,7 +173,7 @@ public static partial class Spectral
             var repNode = cg.Components[col][0];
             for (var row = 0; row < n; row++)
             {
-                var v = p[row * n + repNode];
+                var v = p[row * n + repNode].Value;
                 result[row * k + col] = v == 0.0 ? 0.0 : v;
             }
         }
@@ -246,7 +246,7 @@ public static partial class Spectral
     /// (must be at least <c>1</c>; default <c>10_000</c>).
     /// </param>
     /// <param name="tolerance">
-    /// A finite, non-negative tolerance used both for the critical graph and for checking
+    /// A finite, non-negative tolerance for the critical graph and an absolute sup-norm bound for checking
     /// <c>B^(k + c) ⊗ x_0 ≈ B^k ⊗ x_0</c>, where <c>B = A − λ</c> (default
     /// <see cref="MaxPlusTolerance.Default"/>).
     /// </param>
@@ -309,6 +309,9 @@ public static partial class Spectral
 
         var (lambda, cyclicity, normalized) = PrepareTransient(matrix, tolerance);
 
+        if (NeedsCompensation(matrix, initialState._data, tolerance))
+            return CompensatedTransient(matrix, initialState._data, 1, lambda, cyclicity, maxSteps, tolerance);
+
         var history = new MaxPlusVector[cyclicity];
         var current = initialState;
         history[0] = current;
@@ -319,7 +322,7 @@ public static partial class Spectral
             if (step >= cyclicity)
             {
                 var slot = step % cyclicity;
-                if (current.ApproximatelyEquals(history[slot], tolerance))
+                if (WithinAbsoluteTolerance(current._data, history[slot]._data, tolerance))
                     return new TransientResult(step - cyclicity, cyclicity, lambda);
             }
             history[step % cyclicity] = current;
@@ -341,7 +344,7 @@ public static partial class Spectral
     /// (must be at least <c>1</c>; default <c>10_000</c>).
     /// </param>
     /// <param name="tolerance">
-    /// A finite, non-negative tolerance used both for the critical graph and for checking
+    /// A finite, non-negative tolerance for the critical graph and an absolute sup-norm bound for checking
     /// <c>B^(k + c) ≈ B^k</c>, where <c>B = A − λ</c> (default <see cref="MaxPlusTolerance.Default"/>).
     /// </param>
     /// <returns>
@@ -378,8 +381,11 @@ public static partial class Spectral
 
         var (lambda, cyclicity, normalized) = PrepareTransient(matrix, tolerance);
 
-        var history = new MaxPlusMatrix[cyclicity];
         var current = MaxPlusMatrix.Identity(matrix.Rows);
+        if (NeedsCompensation(matrix, current._data, tolerance))
+            return CompensatedTransient(matrix, current._data, matrix.Rows, lambda, cyclicity, maxSteps, tolerance);
+
+        var history = new MaxPlusMatrix[cyclicity];
         history[0] = current;
 
         for (var step = 1; step <= maxSteps; step++)
@@ -388,7 +394,7 @@ public static partial class Spectral
             if (step >= cyclicity)
             {
                 var slot = step % cyclicity;
-                if (current.ApproximatelyEquals(history[slot], tolerance))
+                if (WithinAbsoluteTolerance(current._data, history[slot]._data, tolerance))
                     return new TransientResult(step - cyclicity, cyclicity, lambda);
             }
             history[step % cyclicity] = current;
@@ -396,6 +402,79 @@ public static partial class Spectral
 
         throw new InvalidOperationException(
             $"Periodic regime was not reached within {maxSteps} steps (cyclicity {cyclicity}, eigenvalue {lambda}).");
+    }
+
+    private static bool NeedsCompensation(MaxPlusMatrix matrix, double[] initial, double tolerance)
+    {
+        // At large offsets even a single addition can swallow a change larger
+        // than the fixed coupling tolerance. Keep the SIMD path at ordinary scales.
+        var limit = tolerance / (2.220446049250313e-16 * matrix.Rows);
+        foreach (var value in matrix._data)
+            if (!double.IsInfinity(value) && Math.Abs(value) > limit) return true;
+        foreach (var value in initial)
+            if (!double.IsInfinity(value) && Math.Abs(value) > limit) return true;
+        return false;
+    }
+
+    private static TransientResult CompensatedTransient(MaxPlusMatrix matrix, double[] initial, int columns,
+        MaxPlus lambda, int cyclicity, int maxSteps, double tolerance)
+    {
+        var n = matrix.Rows;
+        var weights = NormalizeWeights(matrix, lambda.Value);
+        var history = new WalkWeight[cyclicity][];
+        var current = Array.ConvertAll(initial, value => new WalkWeight(value));
+        history[0] = current;
+        WalkWeight[]? spare = null;
+        for (var step = 1; step <= maxSteps; step++)
+        {
+            var next = spare ?? new WalkWeight[initial.Length];
+            Array.Fill(next, WalkWeight.Missing);
+            for (var i = 0; i < n; i++)
+            for (var k = 0; k < n; k++)
+            {
+                var weight = weights[i * n + k];
+                if (double.IsNegativeInfinity(weight.Value)) continue;
+                for (var j = 0; j < columns; j++)
+                {
+                    var previous = current[k * columns + j];
+                    if (double.IsNegativeInfinity(previous.Value)) continue;
+                    var candidate = weight.Add(previous);
+                    ref var best = ref next[i * columns + j];
+                    if (candidate.GreaterThan(best)) best = candidate;
+                }
+            }
+
+            var slot = step % cyclicity;
+            spare = history[slot];
+            if (spare != null && WithinAbsoluteTolerance(next, spare, tolerance))
+                return new TransientResult(step - cyclicity, cyclicity, lambda);
+            history[slot] = current = next;
+        }
+        throw new InvalidOperationException(
+            $"Periodic regime was not reached within {maxSteps} steps (cyclicity {cyclicity}, eigenvalue {lambda}).");
+    }
+
+    private static bool WithinAbsoluteTolerance(WalkWeight[] current, WalkWeight[] previous, double tolerance)
+    {
+        for (var i = 0; i < current.Length; i++)
+        {
+            if (double.IsNegativeInfinity(current[i].Value) || double.IsNegativeInfinity(previous[i].Value))
+            {
+                if (current[i].Value != previous[i].Value) return false;
+            }
+            else if (Math.Abs(current[i].Difference(previous[i])) > tolerance) return false;
+        }
+        return true;
+    }
+
+    private static bool WithinAbsoluteTolerance(double[] current, double[] previous, double tolerance)
+    {
+        // Only a fixed sup-norm bound is preserved by non-expansiveness. Epsilon
+        // must match exactly; a large common offset must not hide drift.
+        for (var i = 0; i < current.Length; i++)
+            if (current[i] != previous[i] && Math.Abs(current[i] - previous[i]) > tolerance)
+                return false;
+        return true;
     }
 
     private static void ValidateTransientInputs(MaxPlusMatrix matrix, int maxSteps, double tolerance)
@@ -420,6 +499,8 @@ public static partial class Spectral
         var lambda = KarpEigenvalue(matrix);
         var p = ComputeNormalizedPlus(matrix, lambda.Value);
         var cg = BuildCriticalGraphFromNormalizedPlus(matrix, lambda.Value, p, tolerance);
+        if (cg.Components.Count == 0 || cg.Arcs.Count == 0)
+            throw new InvalidOperationException("Transient analysis requires a non-empty critical graph. Check the numerical tolerance.");
         var cyclicity = ComputeCyclicityFromCriticalGraph(cg);
 
         var n = matrix.Rows;
@@ -444,49 +525,44 @@ public static partial class Spectral
         return (lambda, cyclicity, normalized);
     }
 
-    /// <summary>
-    /// Computes <c>P = (A_λ)^+ = A_λ ⊗ (E ⊕ A_λ)^(n - 1)</c> for <c>A_λ = A − λ</c> using binary
-    /// exponentiation in <c>O(n^3 log n)</c>, avoiding any dependency on WP2's <c>Kleene.cs</c>.
-    /// Bounding walk lengths to at most <c>n</c> prevents exponential amplification of floating-point
-    /// rounding errors in <c>λ</c> on zero-weight critical cycles.
-    /// </summary>
-    private static double[] ComputeNormalizedPlus(MaxPlusMatrix matrix, double lambda)
+    private static WalkWeight[] NormalizeWeights(MaxPlusMatrix matrix, double lambda)
+        => Array.ConvertAll(matrix._data, w => double.IsNegativeInfinity(w)
+            ? WalkWeight.Missing : new WalkWeight(w).Add(-lambda));
+
+    // Floyd-Warshall on nonempty walks in A - lambda. A normalized cycle cannot
+    // improve a walk. Ignore gains within the error of n rounded copies of
+    // lambda, or overlapping near-zero cycles can amplify roundoff exponentially.
+    private static WalkWeight[] ComputeNormalizedPlus(MaxPlusMatrix matrix, double lambda)
     {
         var n = matrix.Rows;
-        var src = matrix._data;
-        var aNorm = new double[n * n];
-        var ePlusA = new double[n * n];
+        var roundoff = n * 2.220446049250313e-16 * Math.Abs(lambda);
+        var p = NormalizeWeights(matrix, lambda);
 
-        for (var idx = 0; idx < aNorm.Length; idx++)
+        for (var k = 0; k < n; k++)
         {
-            var v = src[idx];
-            var nv = double.IsNegativeInfinity(v) ? double.NegativeInfinity : v - lambda;
-            if (nv == 0.0) nv = 0.0;
-            aNorm[idx] = nv;
-            ePlusA[idx] = nv;
+            for (var i = 0; i < n; i++)
+            {
+                var ik = p[i * n + k];
+                if (i == k || double.IsNegativeInfinity(ik.Value)) continue;
+                for (var j = 0; j < n; j++)
+                {
+                    var kj = p[k * n + j];
+                    if (j == k || double.IsNegativeInfinity(kj.Value)) continue;
+                    var candidate = ik.Add(kj);
+                    ref var best = ref p[i * n + j];
+                    if (double.IsNegativeInfinity(best.Value) ||
+                        (candidate.GreaterThan(best) && candidate.Difference(best) > roundoff))
+                        best = candidate;
+                }
+            }
         }
-
-        for (var i = 0; i < n; i++)
-        {
-            var diagIdx = i * n + i;
-            if (0.0 > ePlusA[diagIdx])
-                ePlusA[diagIdx] = 0.0;
-        }
-
-        var aLam = new MaxPlusMatrix(n, n, aNorm, takeOwnership: true);
-        if (n <= 1)
-            return aLam._data;
-
-        var ePlusAMat = new MaxPlusMatrix(n, n, ePlusA, takeOwnership: true);
-        var star = ePlusAMat.Power(n - 1);
-        var plus = aLam * star;
-        return plus._data;
+        return p;
     }
 
     private static CriticalGraph BuildCriticalGraphFromNormalizedPlus(
         MaxPlusMatrix matrix,
         double lambda,
-        double[] p,
+        WalkWeight[] p,
         double tolerance)
     {
         var n = matrix.Rows;
@@ -497,7 +573,7 @@ public static partial class Spectral
         var criticalNodes = new List<int>();
         for (var i = 0; i < n; i++)
         {
-            var diag = p[i * n + i];
+            var diag = p[i * n + i].Value;
             if (!double.IsNegativeInfinity(diag) && Math.Abs(diag) <= effTol)
             {
                 isCritical[i] = true;
@@ -524,10 +600,10 @@ public static partial class Spectral
                 if (double.IsNegativeInfinity(aij))
                     continue;
 
-                var normWeight = aij - lambda;
+                var normWeight = new WalkWeight(aij).Add(-lambda);
                 if (i == j)
                 {
-                    if (Math.Abs(normWeight) <= effTol)
+                    if (Math.Abs(normWeight.Value) <= effTol)
                         criticalArcs.Add((j, i)); // self-loop i -> i
                 }
                 else
@@ -535,7 +611,7 @@ public static partial class Spectral
                     // Under Baccelli's convention, A[i, j] is arc j -> i; closing the circuit needs
                     // a walk from i back to j, whose max normalized weight is P[j, i].
                     var back = p[j * n + i];
-                    if (!double.IsNegativeInfinity(back) && Math.Abs(normWeight + back) <= effTol)
+                    if (!double.IsNegativeInfinity(back.Value) && Math.Abs(normWeight.Add(back).Value) <= effTol)
                         criticalArcs.Add((j, i));
                 }
             }
