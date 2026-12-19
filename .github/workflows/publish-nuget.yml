@@ -135,12 +135,14 @@ jobs:
 
       - name: Test UltraDES.MaxPlus on .NET 8, .NET 9 and .NET 10
         run: |
-          for fw in net8.0 net9.0; do
-            echo "== MaxPlus tests: test host $fw"
-            dotnet test UltraDES.MaxPlus.Tests/UltraDES.MaxPlus.Tests.csproj -c Release -f "$fw" --no-restore
+          for lib in net8.0 netstandard2.1; do
+            for fw in net8.0 net9.0; do
+              echo "== MaxPlus tests: library $lib, test host $fw"
+              dotnet test UltraDES.MaxPlus.Tests/UltraDES.MaxPlus.Tests.csproj -c Release -f "$fw" -p:MaxPlusTargetFramework="$lib" -p:CoreTargetFramework="$lib" --no-restore
+            done
+            echo "== MaxPlus tests: library $lib, test host net9.0 rolled forward to .NET 10"
+            DOTNET_ROLL_FORWARD=LatestMajor dotnet test UltraDES.MaxPlus.Tests/UltraDES.MaxPlus.Tests.csproj -c Release -f net9.0 -p:MaxPlusTargetFramework="$lib" -p:CoreTargetFramework="$lib" --no-restore
           done
-          echo "== MaxPlus tests: test host net9.0 rolled forward to .NET 10"
-          DOTNET_ROLL_FORWARD=LatestMajor dotnet test UltraDES.MaxPlus.Tests/UltraDES.MaxPlus.Tests.csproj -c Release -f net9.0 --no-restore
 
       - name: Pack
         run: |
