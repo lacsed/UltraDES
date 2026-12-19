@@ -46,11 +46,10 @@ internal sealed partial class SymbolicSynthesisEngine
     private readonly long _startOperationCount;
     private readonly int _startGarbageCollections;
 
-    private readonly int[] _curCube;
-    private readonly int[] _nextCube;
     private readonly int[] _swapRenamingId;
     private readonly int[] _transitions;
     private readonly int[] _controllableGuards;
+    private (int Relation, int SwapId)[][] _partitions;
 
     private long _imageOperations;
 
@@ -195,7 +194,7 @@ internal sealed partial class SymbolicSynthesisEngine
 
         if (sharedContext != null)
         {
-            InitializeSharedCubes(
+            InitializeSharedSwaps(
                 sharedContext,
                 _sharedBlocks,
                 _bitCount,
@@ -209,14 +208,12 @@ internal sealed partial class SymbolicSynthesisEngine
                 out _edgeOrder,
                 out _saturationEdgeOrder,
                 out _allCurrentVars,
-                out _curCube,
-                out _nextCube,
                 out _swapRenamingId,
                 out _transitions);
         }
         else
         {
-            InitializeBddAndCubes(
+            InitializeBddAndSwaps(
                 automatonCount,
                 _bitCount,
                 _events,
@@ -231,8 +228,6 @@ internal sealed partial class SymbolicSynthesisEngine
                 out _firstVar,
                 out _allCurrentVars,
                 out _bdd,
-                out _curCube,
-                out _nextCube,
                 out _swapRenamingId,
                 out _transitions);
         }
@@ -401,7 +396,7 @@ internal sealed partial class SymbolicSynthesisEngine
         events = eventList.ToArray();
     }
 
-    private static void InitializeSharedCubes(
+    private static void InitializeSharedSwaps(
         SymbolicSharedContext sharedContext,
         SymbolicSharedContext.AutomatonBlock[] blocks,
         int[] bitCount,
@@ -415,8 +410,6 @@ internal sealed partial class SymbolicSynthesisEngine
         out int[] edgeOrder,
         out int[] saturationEdgeOrder,
         out int[] allCurrentVars,
-        out int[] curCube,
-        out int[] nextCube,
         out int[] swapRenamingId,
         out int[] transitions)
     {
@@ -439,56 +432,20 @@ internal sealed partial class SymbolicSynthesisEngine
         saturationEdgeOrder = ComputeSaturationEdgeOrder(edgeOrder, eventAutomata, bitCount, firstVar, bdd.VariableCount);
 
         var currentVarsList = new List<int>();
-        for (var pos = 0; pos < automatonCount; pos++)
+        var seen = new HashSet<int>();
+        foreach (var a in bddOrder)
         {
-            var a = bddOrder[pos];
-            var bits = bitCount[a];
-            var baseVar = firstVar[a];
-            for (var k = 0; k < bits; k++)
-            {
-                var v = baseVar + 2 * k;
-                if (currentVarsList.Count == 0 || currentVarsList[currentVarsList.Count - 1] != v)
-                    currentVarsList.Add(v);
-            }
+            // Repeated references share the entire block, not just its last bit.
+            if (!seen.Add(blocks[a].GlobalIndex)) continue;
+            for (var k = 0; k < bitCount[a]; k++) currentVarsList.Add(firstVar[a] + 2 * k);
         }
 
         allCurrentVars = currentVarsList.ToArray();
-
-        curCube = new int[eventCount];
-        nextCube = new int[eventCount];
-        swapRenamingId = new int[eventCount];
+        swapRenamingId = BuildEventSwaps(bdd, eventAutomata, bitCount, firstVar, blocks);
         transitions = new int[eventCount];
-
-        var curVars = new List<int>();
-        var nextVars = new List<int>();
-
-        for (var e = 0; e < eventCount; e++)
-        {
-            curVars.Clear();
-            nextVars.Clear();
-
-            var involved = eventAutomata[e];
-            for (var i = 0; i < involved.Length; i++)
-            {
-                var a = involved[i];
-                var bits = bitCount[a];
-                var baseVar = firstVar[a];
-                for (var k = 0; k < bits; k++)
-                {
-                    var x = baseVar + 2 * k;
-                    curVars.Add(x);
-                    nextVars.Add(x + 1);
-                }
-            }
-
-            curCube[e] = bdd.AddRef(bdd.Cube(curVars));
-            nextCube[e] = bdd.AddRef(bdd.Cube(nextVars));
-            swapRenamingId[e] = sharedContext.GetOrCreateSwapRenaming(curVars);
-            transitions[e] = BddManager.False;
-        }
     }
 
-    private static void InitializeBddAndCubes(
+    private static void InitializeBddAndSwaps(
         int automatonCount,
         int[] bitCount,
         AbstractEvent[] events,
@@ -503,8 +460,6 @@ internal sealed partial class SymbolicSynthesisEngine
         out int[] firstVar,
         out int[] allCurrentVars,
         out BddManager bdd,
-        out int[] curCube,
-        out int[] nextCube,
         out int[] swapRenamingId,
         out int[] transitions)
     {
@@ -536,44 +491,28 @@ internal sealed partial class SymbolicSynthesisEngine
             ExactPeakTracking = exactPeakTracking
         };
 
-        // Allocate per-event cubes and variable swap renamings.
-        curCube = new int[eventCount];
-        nextCube = new int[eventCount];
-        swapRenamingId = new int[eventCount];
+        swapRenamingId = BuildEventSwaps(bdd, eventAutomata, bitCount, firstVar, null);
         transitions = new int[eventCount];
+    }
 
-        var curVars = new List<int>();
-        var nextVars = new List<int>();
-        var swapMap = new Dictionary<int, int>();
-
-        for (var e = 0; e < eventCount; e++)
+    private static int[] BuildEventSwaps(BddManager bdd, int[][] eventAutomata, int[] bitCount,
+        int[] firstVar, SymbolicSharedContext.AutomatonBlock[] blocks)
+    {
+        var ids = new int[eventAutomata.Length];
+        var current = new List<int>();
+        var seen = blocks == null ? null : new HashSet<int>();
+        for (var e = 0; e < ids.Length; e++)
         {
-            curVars.Clear();
-            nextVars.Clear();
-            swapMap.Clear();
-
-            var involved = eventAutomata[e];
-            for (var i = 0; i < involved.Length; i++)
+            current.Clear();
+            seen?.Clear();
+            foreach (var a in eventAutomata[e])
             {
-                var a = involved[i];
-                var bits = bitCount[a];
-                var baseVar = firstVar[a];
-                for (var k = 0; k < bits; k++)
-                {
-                    var x = baseVar + 2 * k;
-                    var xp = x + 1;
-                    curVars.Add(x);
-                    nextVars.Add(xp);
-                    swapMap[x] = xp;
-                    swapMap[xp] = x;
-                }
+                if (seen != null && !seen.Add(blocks[a].GlobalIndex)) continue;
+                for (var k = 0; k < bitCount[a]; k++) current.Add(firstVar[a] + 2 * k);
             }
-
-            curCube[e] = bdd.AddRef(bdd.Cube(curVars));
-            nextCube[e] = bdd.AddRef(bdd.Cube(nextVars));
-            swapRenamingId[e] = bdd.CreateRenaming(swapMap);
-            transitions[e] = BddManager.False;
+            ids[e] = bdd.GetOrCreateSwapRenaming(current);
         }
+        return ids;
     }
 
     public static SymbolicSupervisor Synthesize(
@@ -615,6 +554,8 @@ internal sealed partial class SymbolicSynthesisEngine
                 continue;
             }
 
+            if (TryPartitionEvent(e)) continue;
+
             var tp = BuildComponentGroupTransition(_plantInvolved[e], e);
             var ts = BuildComponentGroupTransition(_specInvolved[e], e);
 
@@ -622,8 +563,8 @@ internal sealed partial class SymbolicSynthesisEngine
 
             if (!_events[e].IsControllable && _plantInvolved[e].Length > 0 && _specInvolved[e].Length > 0)
             {
-                var plantEn = _bdd.AddRef(_bdd.Exists(tp, _nextCube[e]));
-                var specEn = _bdd.AddRef(_bdd.Exists(ts, _nextCube[e]));
+                var plantEn = _bdd.AddRef(_bdd.RenameRelProd(tp, BddManager.True, _swapRenamingId[e]));
+                var specEn = _bdd.AddRef(_bdd.RenameRelProd(ts, BddManager.True, _swapRenamingId[e]));
                 var viol = _bdd.AddRef(_bdd.Diff(plantEn, specEn));
                 _bdd.DelRef(plantEn);
                 _bdd.DelRef(specEn);
@@ -667,7 +608,7 @@ internal sealed partial class SymbolicSynthesisEngine
                         var te = _transitions[e];
                         if (te == BddManager.False) continue;
 
-                        var ge = _bdd.AddRef(_bdd.Exists(te, _nextCube[e]));
+                        var ge = _bdd.AddRef(_bdd.RenameRelProd(te, BddManager.True, _swapRenamingId[e]));
                         var jPred = PreImage(e, te, excl);
                         var lhs = _bdd.AddRef(_bdd.And(ge, excl));
                         var holds = _bdd.Implies(lhs, jPred) == BddManager.True;
@@ -773,12 +714,15 @@ internal sealed partial class SymbolicSynthesisEngine
 
         var reachableCount = _bdd.SatCount(reachable, _allCurrentVars);
 
-        // 7. Release all temporaries so GC can reclaim them; keep N, reachable, controllable guards, T_e, X0, Xm.
+        // 7. Release temporary partitions. The supervisor steps with guards and local transition tables.
         _bdd.DelRef(valid);
-        for (var e = 0; e < eventCount; e++)
+        if (_partitions != null)
         {
-            _bdd.DelRef(_curCube[e]);
-            _bdd.DelRef(_nextCube[e]);
+            foreach (var parts in _partitions)
+            {
+                if (parts == null) continue;
+                foreach (var part in parts) _bdd.DelRef(part.Relation);
+            }
         }
 
         _bdd.CollectGarbage();
@@ -1181,28 +1125,71 @@ internal sealed partial class SymbolicSynthesisEngine
         return reachable;
     }
 
-    private int PreImage(int eventIndex, int relation, int stateSet)
+    private int PreImage(int eventIndex, int relation, int stateSet) =>
+        EventProduct(eventIndex, relation, stateSet, backward: true);
+
+    private int Image(int eventIndex, int relation, int stateSet) =>
+        EventProduct(eventIndex, relation, stateSet, backward: false);
+
+    private int EventProduct(int eventIndex, int relation, int stateSet, bool backward)
     {
         if (relation == BddManager.False || stateSet == BddManager.False)
             return BddManager.False;
 
         _imageOperations++;
-        var renamed = _bdd.AddRef(_bdd.Rename(stateSet, _swapRenamingId[eventIndex]));
-        var pre = _bdd.AddRef(_bdd.AndExists(relation, renamed, _nextCube[eventIndex]));
-        _bdd.DelRef(renamed);
-        return pre;
+        var parts = _partitions?[eventIndex];
+        if (parts == null)
+            return _bdd.AddRef(backward
+                ? _bdd.RenameRelProd(relation, stateSet, _swapRenamingId[eventIndex])
+                : _bdd.RelProdRename(relation, stateSet, _swapRenamingId[eventIndex]));
+
+        // Each block occurs in exactly one factor, so quantify and rename it immediately.
+        // The next kernel protects its input before allocating any nodes.
+        foreach (var part in parts)
+        {
+            stateSet = backward
+                ? _bdd.RenameRelProd(part.Relation, stateSet, part.SwapId)
+                : _bdd.RelProdRename(part.Relation, stateSet, part.SwapId);
+            if (stateSet == BddManager.False) break;
+        }
+        return _bdd.AddRef(stateSet);
     }
 
-    private int Image(int eventIndex, int relation, int stateSet)
+    private bool TryPartitionEvent(int e)
     {
-        if (relation == BddManager.False || stateSet == BddManager.False)
-            return BddManager.False;
+        // Keep small products fused. Efficient exclusions can rewrite T_e with a cross-block
+        // guard, and uncontrollable violations need separate plant/specification predicates.
+        var involved = _eventAutomata[e];
+        if (involved.Length < 4 ||
+            (_resolvedExclusions.Count != 0 && _options.StateExclusionApplication == StateExclusionApplication.Efficient) ||
+            (!_events[e].IsControllable && _plantInvolved[e].Length != 0 && _specInvolved[e].Length != 0))
+            return false;
 
-        _imageOperations++;
-        var imgNext = _bdd.AddRef(_bdd.AndExists(relation, stateSet, _curCube[eventIndex]));
-        var img = _bdd.AddRef(_bdd.Rename(imgNext, _swapRenamingId[eventIndex]));
-        _bdd.DelRef(imgNext);
-        return img;
+        var seen = _sharedBlocks == null ? null : new HashSet<int>();
+        foreach (var a in involved)
+        {
+            if (_bitCount[a] == 0 || (seen != null && !seen.Add(_sharedBlocks[a].GlobalIndex))) return false;
+        }
+
+        _partitions ??= new (int Relation, int SwapId)[_events.Length][];
+        var parts = _partitions[e] = new (int Relation, int SwapId)[involved.Length];
+        var levels = new List<int>();
+        // The residual relation is the identity of conjunction; the factors carry all constraints.
+        _transitions[e] = BddManager.True;
+        for (var i = 0; i < involved.Length; i++)
+        {
+            var a = involved[i];
+            levels.Clear();
+            for (var k = 0; k < _bitCount[a]; k++) levels.Add(_firstVar[a] + 2 * k);
+            var local = BuildLocalTransition(a, e);
+            parts[i] = (local, _bdd.GetOrCreateSwapRenaming(levels));
+            if (local == BddManager.False)
+            {
+                _transitions[e] = BddManager.False;
+                break;
+            }
+        }
+        return true;
     }
 
     private int BuildValidPredicate()

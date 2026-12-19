@@ -85,6 +85,8 @@ public sealed class BddManager
     private const int OpAndExists = 11;
     private const int OpRename = 12;
     private const int OpRestrict = 13;
+    private const int OpRelProdRename = 14;
+    private const int OpRenameRelProd = 15;
 
     private const int MinCapacity = 4;
     private const int MaxCapacity = 1 << 30;
@@ -102,6 +104,9 @@ public sealed class BddManager
     private int[] _next; // hash chain for live nodes, free list for free slots; 0 terminates both lists
     private bool[] _mark;
     private int _capacity;
+    private int[] _allocated; // Dense handles, compacted during collection; length in use is AllocatedNodes.
+    private readonly HashSet<int> _roots = new HashSet<int>();
+    private int _usedNodes; // Immutable subgraphs: only root membership changes invalidate this count.
 
     // Unique table bucket heads (0 = empty chain; terminals are never stored in chains).
     private int[] _buckets;
@@ -245,6 +250,7 @@ public sealed class BddManager
         _refCount = new int[_capacity];
         _next = new int[_capacity];
         _mark = new bool[_capacity];
+        _allocated = new int[_capacity];
 
         _level[False] = variableCount;
         _level[True] = variableCount;
@@ -326,7 +332,7 @@ public sealed class BddManager
     /// Defaults to <c>false</c>.
     /// </summary>
     /// <remarks>
-    /// Each recount executes <see cref="CountUsedNodes"/> in O(<see cref="Capacity"/>) time, which can add
+    /// Each recount executes <see cref="CountUsedNodes"/> in time proportional to the live graph, which can add
     /// substantial overhead when enabled during large symbolic computations.
     /// </remarks>
     public bool ExactPeakTracking { get; set; }
@@ -368,16 +374,18 @@ public sealed class BddManager
     /// </summary>
     /// <returns>The number of currently used non-terminal nodes.</returns>
     /// <remarks>
-    /// Scans all slots in the node table for externally referenced roots, performs an iterative depth-first mark
-    /// traversal, and clears the mark array. Does not allocate BDD nodes or modify reference counts.
-    /// Complexity: O(<see cref="Capacity"/>) time and O(<see cref="Capacity"/>) worst-case auxiliary stack space.
+    /// Traverses the live graph from active roots and clears only visited marks. Does not allocate BDD nodes
+    /// or modify reference counts. O(live nodes) time and scratch space, O(1) for an unchanged root set.
     /// </remarks>
     public int CountUsedNodes()
     {
-        var used = MarkExternalRoots();
-        Array.Clear(_mark, 0, _capacity);
-        if (used > _peakUsedNodes) _peakUsedNodes = used;
-        return used;
+        if (_usedNodes < 0)
+        {
+            MarkExternalRoots(record: true);
+            UnmarkVisited();
+        }
+        if (_usedNodes > _peakUsedNodes) _peakUsedNodes = _usedNodes;
+        return _usedNodes;
     }
 
     #endregion
@@ -394,7 +402,11 @@ public sealed class BddManager
     public int AddRef(int f)
     {
         ValidateNode(f, nameof(f));
-        if (f >= 2) _refCount[f]++;
+        if (f >= 2 && _refCount[f]++ == 0)
+        {
+            _roots.Add(f);
+            _usedNodes = -1;
+        }
         return f;
     }
 
@@ -406,7 +418,7 @@ public sealed class BddManager
     /// <remarks>
     /// When <see cref="ExactPeakTracking"/> is <c>true</c> and the reference count of <paramref name="f"/> is
     /// dropping from <c>1</c> to <c>0</c>, <see cref="CountUsedNodes"/> is invoked before decrementing, increasing
-    /// the time complexity of that call from O(1) to O(<see cref="Capacity"/>).
+    /// the time complexity of that call from O(1) to O(live nodes) in the worst case.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="f"/> is not a live node handle of this manager.</exception>
     /// <exception cref="InvalidOperationException">
@@ -419,7 +431,12 @@ public sealed class BddManager
         var count = _refCount[f];
         if (count <= 0)
             throw new InvalidOperationException($"The reference count of node {f} is already zero.");
-        if (count == 1 && ExactPeakTracking) CountUsedNodes();
+        if (count == 1)
+        {
+            if (ExactPeakTracking) CountUsedNodes();
+            _roots.Remove(f);
+            _usedNodes = -1;
+        }
         _refCount[f] = count - 1;
     }
 
@@ -430,13 +447,13 @@ public sealed class BddManager
     /// <remarks>
     /// <para>
     /// The collection marks all nodes reachable from external roots (updating <see cref="PeakUsedNodes"/>), marks
-    /// nodes on the internal protection stack, sweeps all non-terminal slots to rebuild unique-table hash chains and
+    /// nodes on the internal protection stack, sweeps allocated non-terminal slots to rebuild unique-table hash chains and
     /// the free list, increments <see cref="GarbageCollections"/>, and clears all five computed tables. If fewer than
     /// 20% of slots are free after sweeping, the node table capacity doubles (up to <c>2^30</c>), the unique table is
     /// rehashed, and each adaptive cache below <c>min(MaxCacheSize, newCapacity)</c> doubles.
     /// </para>
     /// <para>
-    /// Complexity: O(<see cref="Capacity"/> + <see cref="CacheSize"/>) time, plus O(<see cref="Capacity"/>) array
+    /// Complexity: O(<see cref="AllocatedNodes"/> + <see cref="CacheSize"/>) time, plus O(<see cref="Capacity"/>) array
     /// reallocation when the node table grows.
     /// </para>
     /// </remarks>
@@ -447,24 +464,35 @@ public sealed class BddManager
 
     private void CollectGarbageInternal()
     {
-        var cap = _capacity;
+        MarkExternalRoots(record: false);
+        if (_usedNodes > _peakUsedNodes) _peakUsedNodes = _usedNodes;
+        var live = _usedNodes;
+        for (var i = 0; i < _protectTop; i++) live += MarkFrom(_protect[i], false);
 
-        // Mark from external roots first: this is the "used nodes" count.
-        var used = MarkExternalRoots();
-        if (used > _peakUsedNodes) _peakUsedNodes = used;
-
-        // Then mark from the protection stack (operands and intermediate results of running operations).
-        for (var i = 0; i < _protectTop; i++) MarkFrom(_protect[i], false);
-
-        // Sweep: rebuild hash chains and the free list.
-        Array.Clear(_buckets, 0, _buckets.Length);
-        _freeHead = 0;
-        _freeCount = 0;
-        for (var n = cap - 1; n >= 2; n--)
+        // Choose the final bucket count before inserting any survivors. Keep existing free slots linked.
+        var allocated = AllocatedNodes;
+        var remaining = _capacity - 2 - live;
+        if ((long)remaining * 5 < _capacity && _capacity < MaxCapacity)
+            Grow();
+        else if (allocated >= _capacity / 8)
+            Array.Clear(_buckets, 0, _buckets.Length);
+        else
         {
+            for (var i = 0; i < allocated; i++)
+            {
+                var n = _allocated[i];
+                _buckets[BucketOf(_level[n], _low[n], _high[n])] = 0;
+            }
+        }
+
+        var kept = 0;
+        for (var i = 0; i < allocated; i++)
+        {
+            var n = _allocated[i];
             if (_mark[n])
             {
                 _mark[n] = false;
+                _allocated[kept++] = n;
                 var b = BucketOf(_level[n], _low[n], _high[n]);
                 _next[n] = _buckets[b];
                 _buckets[b] = n;
@@ -484,27 +512,18 @@ public sealed class BddManager
         _garbageCollections++;
         ClearCaches();
 
-        if ((long)_freeCount * 5 < cap) Grow();
+        if (_freeCount == 0) throw new OutOfMemoryException("The BDD node table is full and cannot grow any further.");
     }
 
-    private int MarkExternalRoots()
+    private void MarkExternalRoots(bool record)
     {
-        var used = 0;
-        var cap = _capacity;
-        for (var n = 2; n < cap; n++)
-            if (_refCount[n] > 0 && !_mark[n]) used += MarkFrom(n, false);
-        return used;
+        _usedNodes = 0;
+        foreach (var root in _roots) _usedNodes += MarkFrom(root, record);
     }
 
     private void Grow()
     {
         var oldCap = _capacity;
-        if (oldCap >= MaxCapacity)
-        {
-            if (_freeCount == 0) throw new OutOfMemoryException("The BDD node table is full and cannot grow any further.");
-            return;
-        }
-
         var newCap = (int)Math.Min((long)oldCap * 2, MaxCapacity);
         Array.Resize(ref _level, newCap);
         Array.Resize(ref _low, newCap);
@@ -512,6 +531,7 @@ public sealed class BddManager
         Array.Resize(ref _refCount, newCap);
         Array.Resize(ref _next, newCap);
         Array.Resize(ref _mark, newCap);
+        Array.Resize(ref _allocated, newCap);
 
         for (var n = newCap - 1; n >= oldCap; n--)
         {
@@ -524,18 +544,8 @@ public sealed class BddManager
         _capacity = newCap;
 
         var bucketCount = RoundUpToPowerOfTwo(newCap, MaxCapacity);
-        if (bucketCount != _buckets.Length)
-        {
-            _buckets = new int[bucketCount];
-            _bucketMask = bucketCount - 1;
-            for (var n = 2; n < oldCap; n++)
-            {
-                if (_level[n] < 0) continue;
-                var b = BucketOf(_level[n], _low[n], _high[n]);
-                _next[n] = _buckets[b];
-                _buckets[b] = n;
-            }
-        }
+        _buckets = new int[bucketCount];
+        _bucketMask = bucketCount - 1;
 
         var cacheTarget = Math.Min(_maxCacheSize, newCap);
         GrowCacheIfBelow(_applyCache, cacheTarget);
@@ -658,6 +668,7 @@ public sealed class BddManager
         _buckets[b] = r;
 
         var allocated = _capacity - 2 - _freeCount;
+        _allocated[allocated - 1] = r;
         if (allocated > _peakAllocatedNodes) _peakAllocatedNodes = allocated;
         return r;
     }
@@ -1237,6 +1248,78 @@ public sealed class BddManager
         }
     }
 
+    // The synthesis engine supplies a set over current (even) levels and an interleaved
+    // swap map. Its moved pairs identify the quantification cube as well as the rename.
+    // Unmoved levels are frame variables and must survive both operations unchanged.
+    internal int RelProdRename(int relation, int stateSet, int swapId) =>
+        InterleavedProduct(OpRelProdRename, relation, stateSet, swapId);
+
+    internal int RenameRelProd(int relation, int stateSet, int swapId) =>
+        InterleavedProduct(OpRenameRelProd, relation, stateSet, swapId);
+
+    private int InterleavedProduct(int op, int relation, int stateSet, int swapId)
+    {
+        ValidateNode(relation, nameof(relation));
+        ValidateNode(stateSet, nameof(stateSet));
+        var swap = _renamings[swapId];
+        if (swap.IsIdentity) return And(relation, stateSet);
+
+        var top = _protectTop;
+        Push(relation);
+        Push(stateSet);
+        try
+        {
+            return InterleavedProductRec(op, relation, stateSet, swapId, swap);
+        }
+        finally
+        {
+            _protectTop = top;
+        }
+    }
+
+    private int InterleavedProductRec(int op, int relation, int states, int swapId, Renaming map)
+    {
+        if (relation == False || states == False) return False;
+        if (relation == True && _level[states] >= map.End) return states;
+        if (_andExistsCache.TryGet(op, relation, states, swapId, out var result)) return result;
+        _operationCount++;
+
+        // For preimage, read the set as if its participating bits were already primed.
+        // For image, unprime on output. Both substitutions preserve order because
+        // only one member of each adjacent pair occurs in the input/output state set.
+        var backward = op == OpRenameRelProd;
+        var lr = _level[relation];
+        var ls = backward ? map[_level[states]] : _level[states];
+        var level = Math.Min(lr, ls);
+        var quantify = map[level] != level && (level & 1) == (backward ? 1 : 0);
+        var low = InterleavedProductRec(op, lr == level ? _low[relation] : relation,
+            ls == level ? _low[states] : states, swapId, map);
+        if (quantify && low == True)
+        {
+            result = True;
+        }
+        else
+        {
+            Push(low);
+            var high = InterleavedProductRec(op, lr == level ? _high[relation] : relation,
+                ls == level ? _high[states] : states, swapId, map);
+            if (quantify)
+            {
+                Push(high);
+                result = ApplyRec(OpOr, low, high);
+                _protectTop--;
+            }
+            else
+            {
+                result = MakeNode(backward ? level : map[level], low, high);
+            }
+            _protectTop--;
+        }
+
+        _andExistsCache.Put(op, relation, states, swapId, result);
+        return result;
+    }
+
     private int Quantify(int op, int f, int cube)
     {
         ValidateNode(f, nameof(f));
@@ -1351,6 +1434,40 @@ public sealed class BddManager
 
     #region Renaming and restriction
 
+    // Intern by participating current levels, independently of event or component order.
+    private Dictionary<int[], int> _swapRenamingCache;
+
+    internal int GetOrCreateSwapRenaming(List<int> currentLevels)
+    {
+        var key = currentLevels.ToArray();
+        Array.Sort(key);
+        var unique = 0;
+        foreach (var level in key)
+        {
+            if (level < 0 || level >= _variableCount - 1 || (level & 1) != 0)
+                throw new ArgumentException("Expected a current level with an adjacent next level.", nameof(currentLevels));
+            if (unique == 0 || key[unique - 1] != level) key[unique++] = level;
+        }
+        if (unique != key.Length) Array.Resize(ref key, unique);
+        _swapRenamingCache ??= new Dictionary<int[], int>(IntArrayEqualityComparer.Instance);
+        if (_swapRenamingCache.TryGetValue(key, out var id)) return id;
+
+        // Particularly for local partitions, avoid a manager-wide table for a small block.
+        var first = key.Length == 0 ? 0 : key[0];
+        var map = key.Length == 0 ? Array.Empty<int>() : new int[key[key.Length - 1] + 2 - first];
+        for (var i = 0; i < map.Length; i++) map[i] = first + i;
+        foreach (var x in key)
+        {
+            map[x - first] = x + 1;
+            map[x - first + 1] = x;
+        }
+
+        id = _renamings.Count;
+        _renamings.Add(new Renaming(map, key.Length == 0, first));
+        _swapRenamingCache.Add(key, id);
+        return id;
+    }
+
     /// <summary>
     /// Registers a simultaneous variable-to-variable substitution table and returns its zero-based identifier for use
     /// with <see cref="Rename"/>.
@@ -1430,7 +1547,7 @@ public sealed class BddManager
         Push(f);
         try
         {
-            return RenameRec(f, renamingId, renaming.Map);
+            return RenameRec(f, renamingId, renaming);
         }
         finally
         {
@@ -1438,9 +1555,9 @@ public sealed class BddManager
         }
     }
 
-    private int RenameRec(int f, int renamingId, int[] map)
+    private int RenameRec(int f, int renamingId, Renaming map)
     {
-        if (f < 2) return f;
+        if (_level[f] >= map.End) return f;
         if (_miscCache.TryGet(OpRename, f, renamingId, 0, out var r)) return r;
         _operationCount++;
 
@@ -1843,15 +1960,46 @@ public sealed class BddManager
 
     #region Nested types
 
+    private sealed class IntArrayEqualityComparer : IEqualityComparer<int[]>
+    {
+        public static readonly IntArrayEqualityComparer Instance = new IntArrayEqualityComparer();
+
+        public bool Equals(int[] x, int[] y)
+        {
+            if (ReferenceEquals(x, y)) return true;
+            if (x == null || y == null || x.Length != y.Length) return false;
+            for (var i = 0; i < x.Length; i++)
+                if (x[i] != y[i]) return false;
+            return true;
+        }
+
+        public int GetHashCode(int[] obj)
+        {
+            unchecked
+            {
+                var hash = 17;
+                for (var i = 0; i < obj.Length; i++)
+                    hash = hash * 31 + obj[i];
+                return hash;
+            }
+        }
+    }
+
     private sealed class Renaming
     {
-        public Renaming(int[] map, bool isIdentity)
+        private readonly int[] _map;
+        private readonly int _first;
+
+        public Renaming(int[] map, bool isIdentity, int first = 0)
         {
-            Map = map;
+            _map = map;
+            _first = first;
             IsIdentity = isIdentity;
         }
 
-        public int[] Map { get; }
+        public int End => _first + _map.Length;
+
+        public int this[int level] => (uint)(level - _first) < (uint)_map.Length ? _map[level - _first] : level;
 
         public bool IsIdentity { get; }
     }

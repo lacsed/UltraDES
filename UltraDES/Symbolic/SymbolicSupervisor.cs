@@ -22,8 +22,9 @@ namespace UltraDES.Symbolic;
 /// <para>
 /// Internally, the supervisor holds referenced BDD roots in <see cref="Manager"/> for the allowed-state
 /// (controlled-behavior) predicate <c>N</c>, the reachable state set <c>R</c>, the controllable event guards
-/// <c>G_e = N AND pre_e(N)</c>, per-event transition relations <c>T_e</c>, the initial predicate <c>X0</c>, and the
-/// marked predicate <c>Xm</c>. Query methods validate composite state tuples in <see cref="Automata"/> order and
+/// <c>G_e = N AND pre_e(N)</c>, unpartitioned transition relations, the initial predicate <c>X0</c>, and the
+/// marked predicate <c>Xm</c>. Local transition tables support stepping for all events, including those whose
+/// BDD partitions were released after synthesis. Query methods validate tuples in <see cref="Automata"/> order and
 /// evaluate the underlying BDDs directly without materializing an explicit automaton.
 /// </para>
 /// <para>
@@ -400,9 +401,9 @@ public sealed class SymbolicSupervisor
     /// </returns>
     /// <remarks>
     /// <para>
-    /// Enumerates reachable composite states by breadth-first search using <see cref="TryStep"/> over all events in
-    /// <see cref="Events"/>. Each explicit <see cref="State"/> is named by joining its component state string
-    /// representations with <c>'|'</c>, and is marked if and only if every component local state is marked. Events
+    /// Enumerates reachable composite states by breadth-first search over encoded tuples and event guards.
+    /// Each explicit <see cref="State"/> is named by joining its component state string representations with
+    /// <c>'|'</c>, adding a numeric suffix on collisions, and is marked if every component local state is marked. Events
     /// that are disabled at every reachable state are retained in the returned automaton's alphabet so that subsequent
     /// parallel compositions preserve synchronization semantics.
     /// </para>
@@ -429,31 +430,32 @@ public sealed class SymbolicSupervisor
 
         var numAut = _automata.Length;
         var initCodes = new int[numAut];
-        var initTuple = (AbstractState[])_initialState.Clone();
-        var initState = CreateCompositeState(initTuple);
+        var usedNames = new HashSet<string>(StringComparer.Ordinal);
+        var initState = CreateCompositeState(initCodes, usedNames);
 
         var visited = new Dictionary<int[], State>(IntArrayEqualityComparer.Instance)
         {
             [initCodes] = initState
         };
 
-        var queue = new Queue<(AbstractState[] Tuple, State CompositeState)>();
-        queue.Enqueue((initTuple, initState));
+        var queue = new Queue<(int[] Codes, State CompositeState)>();
+        queue.Enqueue((initCodes, initState));
 
         var transitions = new List<Transition>();
+        var assignment = new bool[_manager.VariableCount];
+        var nextCodes = new int[numAut];
 
         while (queue.Count > 0)
         {
-            var (currentTuple, currentState) = queue.Dequeue();
+            var (codes, currentState) = queue.Dequeue();
+            for (var a = 0; a < numAut; a++) EncodeCurrentCode(a, codes[a], assignment);
+            if (!_manager.Evaluate(_controlledBehavior, assignment)) continue;
 
             for (var evIdx = 0; evIdx < _events.Length; evIdx++)
             {
                 var ev = _events[evIdx];
-                if (!TryStep(currentTuple, ev, out var nextTuple)) continue;
-
-                var nextCodes = new int[numAut];
-                for (var a = 0; a < numAut; a++)
-                    nextCodes[a] = _stateToCode[a][nextTuple[a]];
+                if (ev.IsControllable && !_manager.Evaluate(_controllableGuards[evIdx], assignment)) continue;
+                if (!TryStepCodes(evIdx, codes, nextCodes)) continue;
 
                 if (!visited.TryGetValue(nextCodes, out var nextState))
                 {
@@ -461,9 +463,11 @@ public sealed class SymbolicSupervisor
                         throw new InvalidOperationException(
                             $"Reachable state enumeration exceeded maxStates ({maxStates}).");
 
-                    nextState = CreateCompositeState(nextTuple);
-                    visited[nextCodes] = nextState;
-                    queue.Enqueue((nextTuple, nextState));
+                    // The scratch array is reused across events. Only newly discovered keys need storage.
+                    var key = (int[])nextCodes.Clone();
+                    nextState = CreateCompositeState(key, usedNames);
+                    visited.Add(key, nextState);
+                    queue.Enqueue((key, nextState));
                 }
 
                 transitions.Add(new Transition(currentState, ev, nextState));
@@ -605,11 +609,28 @@ public sealed class SymbolicSupervisor
 
             codes[a] = code;
 
-            var bits = _bitCount[a];
-            var baseVar = _firstVar[a];
-            for (var k = 0; k < bits; k++)
-                assignment[baseVar + 2 * k] = ((code >> (bits - 1 - k)) & 1) != 0;
+            EncodeCurrentCode(a, code, assignment);
         }
+    }
+
+    private void EncodeCurrentCode(int a, int code, bool[] assignment)
+    {
+        var bits = _bitCount[a];
+        var baseVar = _firstVar[a];
+        for (var k = 0; k < bits; k++)
+            assignment[baseVar + 2 * k] = ((code >> (bits - 1 - k)) & 1) != 0;
+    }
+
+    private bool TryStepCodes(int evIdx, int[] codes, int[] nextCodes)
+    {
+        Array.Copy(codes, nextCodes, codes.Length);
+        foreach (var a in _eventAutomata[evIdx])
+        {
+            if (!_transitionsByAutomaton[a].TryGetValue(evIdx, out var trans) ||
+                !trans.TryGetValue(codes[a], out nextCodes[a])) return false;
+        }
+
+        return true;
     }
 
     private bool IsEventEnabledInAllowedState(int evIdx, int[] codes, bool[] assignment)
@@ -647,18 +668,22 @@ public sealed class SymbolicSupervisor
         return next;
     }
 
-    private static State CreateCompositeState(AbstractState[] tuple)
+    private State CreateCompositeState(int[] codes, HashSet<string> usedNames)
     {
         var allMarked = true;
         var sb = new StringBuilder();
-        for (var i = 0; i < tuple.Length; i++)
+        for (var i = 0; i < codes.Length; i++)
         {
             if (i > 0) sb.Append('|');
-            sb.Append(tuple[i]);
-            if (!tuple[i].IsMarked) allMarked = false;
+            var state = _automatonStates[i][codes[i]];
+            sb.Append(state);
+            if (!state.IsMarked) allMarked = false;
         }
 
-        return new State(sb.ToString(), allMarked ? Marking.Marked : Marking.Unmarked);
+        var baseName = sb.ToString();
+        var name = baseName;
+        for (var suffix = 1; !usedNames.Add(name); suffix++) name = $"{baseName}#{suffix}";
+        return new State(name, allMarked ? Marking.Marked : Marking.Unmarked);
     }
 
     private string BuildSupervisorName()
