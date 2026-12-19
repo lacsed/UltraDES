@@ -23,7 +23,6 @@ internal enum AutomatonRole : byte
 internal sealed class SymbolicSharedContext
 {
     private readonly Dictionary<BlockKey, AutomatonBlock> _blocks;
-    private readonly Dictionary<int[], int> _swapRenamingCache;
 
     public SymbolicSharedContext(
         DeterministicFiniteAutomaton[] plants,
@@ -96,8 +95,6 @@ internal sealed class SymbolicSharedContext
         {
             ExactPeakTracking = options.ExactPeakTracking
         };
-
-        _swapRenamingCache = new Dictionary<int[], int>(IntArrayEqualityComparer.Instance);
     }
 
     public BddManager Manager { get; }
@@ -109,46 +106,7 @@ internal sealed class SymbolicSharedContext
     public AutomatonBlock GetBlock(DeterministicFiniteAutomaton automaton, AutomatonRole role) =>
         _blocks[new BlockKey(automaton, role)];
 
-    public int GetOrCreateSwapRenaming(List<int> curVars)
-    {
-        int[] key;
-        if (curVars.Count == 0)
-        {
-            key = Array.Empty<int>();
-        }
-        else
-        {
-            key = curVars.ToArray();
-            Array.Sort(key);
-
-            // Deduplicate in case a duplicate automaton reference appeared twice in the same role.
-            var uniqueCount = 1;
-            for (var i = 1; i < key.Length; i++)
-            {
-                if (key[i] != key[uniqueCount - 1])
-                    key[uniqueCount++] = key[i];
-            }
-
-            if (uniqueCount != key.Length)
-                Array.Resize(ref key, uniqueCount);
-        }
-
-        if (_swapRenamingCache.TryGetValue(key, out var renamingId))
-            return renamingId;
-
-        var swapMap = new Dictionary<int, int>(key.Length * 2);
-        for (var i = 0; i < key.Length; i++)
-        {
-            var x = key[i];
-            var xp = x + 1;
-            swapMap[x] = xp;
-            swapMap[xp] = x;
-        }
-
-        renamingId = Manager.CreateRenaming(swapMap);
-        _swapRenamingCache[key] = renamingId;
-        return renamingId;
-    }
+    public int GetOrCreateSwapRenaming(List<int> curVars) => Manager.GetOrCreateSwapRenaming(curVars);
 
     private static AutomatonBlock ExtractBlock(
         DeterministicFiniteAutomaton aut,
@@ -312,30 +270,5 @@ internal sealed class SymbolicSharedContext
         public AbstractEvent[] Alphabet { get; }
 
         public Dictionary<AbstractEvent, Dictionary<int, int>> TransitionsByEvent { get; }
-    }
-
-    private sealed class IntArrayEqualityComparer : IEqualityComparer<int[]>
-    {
-        public static readonly IntArrayEqualityComparer Instance = new IntArrayEqualityComparer();
-
-        public bool Equals(int[] x, int[] y)
-        {
-            if (ReferenceEquals(x, y)) return true;
-            if (x == null || y == null || x.Length != y.Length) return false;
-            for (var i = 0; i < x.Length; i++)
-                if (x[i] != y[i]) return false;
-            return true;
-        }
-
-        public int GetHashCode(int[] obj)
-        {
-            unchecked
-            {
-                var hash = 17;
-                for (var i = 0; i < obj.Length; i++)
-                    hash = hash * 31 + obj[i];
-                return hash;
-            }
-        }
     }
 }

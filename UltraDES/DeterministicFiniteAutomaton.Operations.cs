@@ -145,35 +145,31 @@ partial class DeterministicFiniteAutomaton
     /// A new single-component <see cref="DeterministicFiniteAutomaton"/> named <c>"Prefix(&lt;Name&gt;)"</c> whose
     /// states are all marked via <see cref="AbstractState.ToMarked"/>.
     /// </value>
-    /// <exception cref="ArgumentNullException">
-    /// Thrown when this automaton is empty (so <see cref="InitialState"/> is <c>null</c>).
-    /// </exception>
     /// <remarks>
-    /// <para>
-    /// Maps each state in <see cref="States"/> to <see cref="AbstractState.ToMarked"/> and constructs a new
-    /// automaton from the remapped <see cref="Transitions"/>. Because all states become marked, the resulting
-    /// automaton satisfies L_m(result) = L(result) = L(G) (the prefix-closed generated language of this automaton,
-    /// not the prefix closure of L_m(G) when non-coaccessible states are present; use <see cref="Trim"/> first if
-    /// the prefix closure of L_m(G) is desired). Events that do not label any transition and isolated non-initial
-    /// states are omitted in the reconstructed automaton. This instance is not mutated.
-    /// </para>
-    /// <para>
-    /// Complexity: O(|Q| * |delta|) time (dominated by the transition-based constructor indexing outgoing
-    /// transitions per state) and O(|Q| + |delta|) space, where |Q| is the state count and |delta| is the transition
-    /// count.
-    /// </para>
+    /// Retains the indexed transition graph, isolated states and the entire alphabet. If marking makes
+    /// two states equal, a unique label keeps their outgoing transitions distinct. This instance is not mutated.
     /// </remarks>
     public DFA PrefixClosure
     {
         get
         {
-            // Create a mapping of each state to a marked version of that state.
-            var marked = States.ToDictionary(s => s, s => s.ToMarked);
-
-            return new DFA(
-                Transitions.Select(t => new Transition(marked[t.Origin], t.Trigger, marked[t.Destination])),
-                marked[InitialState],
-                $"Prefix({Name})");
+            var result = Clone();
+            result.Name = $"Prefix({Name})";
+            if (IsEmpty()) return result;
+            result.Simplify();
+            var marked = result._statesList[0].Select(q => q.ToMarked).ToArray();
+            var used = new HashSet<AbstractState>();
+            for (var i = 0; i < marked.Length; ++i)
+            {
+                if (used.Add(marked[i])) continue;
+                var suffix = 0;
+                AbstractState distinct;
+                do distinct = new State($"{marked[i]}#{i}_{suffix++}", Marking.Marked);
+                while (!used.Add(distinct));
+                marked[i] = distinct;
+            }
+            result._statesList[0] = marked;
+            return result;
         }
     }
 
@@ -219,6 +215,13 @@ partial class DeterministicFiniteAutomaton
     /// </summary>
     private void BuildProduct()
     {
+        if (IsEmpty() || _statesList.Count == 0 || _statesList.Any(states => states.Length == 0))
+        {
+            Size = 0;
+            _validStates = null;
+            return;
+        }
+
         int numAutomata = _statesList.Count;
         var origin = new int[numAutomata];
         var destination = new int[numAutomata];
@@ -233,6 +236,7 @@ partial class DeterministicFiniteAutomaton
             { initialState, false }
         };
 
+        var nextState = new StatesTuple(_tupleSize);
         // Explore the product state space.
         while (statesStack.Count > 0)
         {
@@ -253,11 +257,12 @@ partial class DeterministicFiniteAutomaton
                 }
 
                 if (nextEvent) continue;
-                var nextState = new StatesTuple(destination, _bits, _tupleSize);
+                nextState.Set(destination, _bits);
 
                 if (_validStates.ContainsKey(nextState)) continue;
                 statesStack.Push(nextState);
                 _validStates.Add(nextState, false);
+                nextState = new StatesTuple(_tupleSize);
             }
         }
 
@@ -266,30 +271,28 @@ partial class DeterministicFiniteAutomaton
 
     /// <summary>
     /// Concatenates two automata into one.
-    /// This method builds a new automaton that represents the sequential execution of G1 followed by G2.
+    /// Combines the component tables and remaps each operand to the shared event alphabet.
     /// </summary>
     /// <param name="G1">The first automaton.</param>
     /// <param name="G2">The second automaton.</param>
     /// <returns>A new DFA representing the concatenation of G1 and G2.</returns>
     private static DFA Concatenation(DFA G1, DFA G2)
     {
-        if (G1._validStates != null) G1.Simplify();
-        if (G2._validStates != null) G2.Simplify();
+        if (G1.IsEmpty() || G2.IsEmpty())
+            return EmptyComposition(G1.Name + "||" + G2.Name, G1.Events.Union(G2.Events));
 
-        int n = G1._adjacencyList.Count + G2._adjacencyList.Count;
-        var G12 = G1.Clone(n);
-
-        G12.Name += "||" + G2.Name;
-        G12._adjacencyList.Clear();
-        G12._eventsUnion = G12._eventsUnion.Concat(G2._eventsUnion)
-                                           .Distinct()
-                                           .OrderBy(i => i.Controllability)
-                                           .ToArray();
-        G12._eventsList.Clear();
+        G1 = FlattenFiltered(G1);
+        G2 = FlattenFiltered(G2);
+        var n = G1._statesList.Count + G2._statesList.Count;
+        var G12 = new DFA(n)
+        {
+            Name = G1.Name + "||" + G2.Name,
+            // An overflowing implicit product must not masquerade as empty before reachability runs.
+            Size = G2.Size > 0 && G1.Size > long.MaxValue / G2.Size ? long.MaxValue : G1.Size * G2.Size,
+            _eventsUnion = G1._eventsUnion.Union(G2._eventsUnion).OrderBy(e => e.Controllability).ToArray()
+        };
+        G12._statesList.AddRange(G1._statesList);
         G12._statesList.AddRange(G2._statesList);
-        G12._validStates = null;
-        G12._numberOfPlants = n;
-        G12.Size *= G2.Size;
 
         // Compute new tuple sizes and bit masks.
         G12._tupleSize = 1;
@@ -307,49 +310,69 @@ partial class DeterministicFiniteAutomaton
             k = p;
         }
 
-        // Process transitions for automata from G1.
-        for (var i = 0; i < G1._adjacencyList.Count; ++i)
+        var eventIndex = IndexEvents(G12._eventsUnion);
+        AppendComponents(G1);
+        AppendComponents(G2);
+
+        void AppendComponents(DFA operand)
         {
-            
-            var events = new bool[G12._eventsUnion.Length];
-            for (var e = 0; e < G1._eventsUnion.Length; ++e)
-                events[Array.IndexOf(G12._eventsUnion, G1._eventsUnion[e])] = G1._eventsList[i][e];
-
-            G12._eventsList.Add(events);
-
-            
-            var adjacency = new AdjacencyMatrix(G1._statesList[i].Length, G12._eventsUnion.Length);
-            for (var j = 0; j < G1._statesList[i].Length; ++j)
+            var oldEventToNew = operand._eventsUnion.Select(e => eventIndex[e]).ToArray();
+            for (var i = 0; i < operand._statesList.Count; ++i)
             {
-                foreach (var p in G1._adjacencyList[i][j])
-                    adjacency.Add(j, Array.IndexOf(G12._eventsUnion, G1._eventsUnion[p.e]), p.s);
-            }
-            G12._adjacencyList.Add(adjacency);
-        }
+                var flags = new bool[eventIndex.Count];
+                for (var e = 0; e < oldEventToNew.Length; ++e)
+                    flags[oldEventToNew[e]] = operand._eventsList[i][e];
+                G12._eventsList.Add(flags);
 
-        // Process transitions for automata from G2.
-        for (var i = G1._adjacencyList.Count; i < n; ++i)
-        {
-            
-            var events = new bool[G12._eventsUnion.Length];
-            for (var e = 0; e < G2._eventsUnion.Length; ++e)
-            {
-                events[Array.IndexOf(G12._eventsUnion, G2._eventsUnion[e])] =
-                    G2._eventsList[i - G1._adjacencyList.Count][e];
+                var source = operand._adjacencyList[i];
+                var adjacency = new AdjacencyMatrix(source.Length, flags.Length);
+                for (var j = 0; j < source.Length; ++j)
+                    foreach (var (e, target) in source.EnumerateTransitions(j))
+                        adjacency.Add(j, oldEventToNew[e], target);
+                G12._adjacencyList.Add(adjacency);
             }
-            G12._eventsList.Add(events);
-
-            
-            var adjacency = new AdjacencyMatrix(G12._statesList[i].Length, G12._eventsUnion.Length);
-            for (var j = 0; j < G12._statesList[i].Length; ++j)
-            {
-                foreach (var q in G2._adjacencyList[i - G1._adjacencyList.Count][j])
-                    adjacency.Add(j, Array.IndexOf(G12._eventsUnion, G2._eventsUnion[q.e]), q.s);
-            }
-            G12._adjacencyList.Add(adjacency);
         }
 
         return G12;
+    }
+
+    private static DFA EmptyComposition(string name, IEnumerable<AbstractEvent> alphabet)
+    {
+        var events = alphabet.Distinct().OrderBy(e => e.Controllability).ToArray();
+        var result = new DFA(1) { Name = name, _eventsUnion = events, _tupleSize = 1 };
+        result._statesList.Add(Array.Empty<AbstractState>());
+        result._eventsList.Add(Enumerable.Repeat(true, events.Length).ToArray());
+        result._adjacencyList.Add(new AdjacencyMatrix(0, events.Length));
+        return result;
+    }
+
+    private static DFA FlattenFiltered(DFA operand)
+    {
+        if (operand._validStates == null) return operand;
+        // Simplify reads the component data and replaces all component lists. Give it private list
+        // containers without deep-cloning the matrices or the filter it will immediately discard.
+        var copy = new DFA(operand._statesList.Count)
+        {
+            Name = operand.Name,
+            Size = operand.Size,
+            _eventsUnion = operand._eventsUnion,
+            _validStates = operand._validStates,
+            _bits = operand._bits,
+            _maxSize = operand._maxSize,
+            _tupleSize = operand._tupleSize
+        };
+        copy._statesList.AddRange(operand._statesList);
+        copy._eventsList.AddRange(operand._eventsList);
+        copy._adjacencyList.AddRange(operand._adjacencyList);
+        copy.Simplify();
+        return copy;
+    }
+
+    private static Dictionary<AbstractEvent, int> IndexEvents(AbstractEvent[] events)
+    {
+        var index = new Dictionary<AbstractEvent, int>(events.Length);
+        for (var e = 0; e < events.Length; ++e) index.Add(events[e], e);
+        return index;
     }
 
     /// <summary>
@@ -432,8 +455,9 @@ partial class DeterministicFiniteAutomaton
             invProj._eventsUnion = invProj._eventsUnion.Union(evs)
                                                        .OrderBy(i => i.Controllability)
                                                        .ToArray();
-            var evMap = _eventsUnion.Select(i => Array.IndexOf(invProj._eventsUnion, i)).ToArray();
-            var evMapNew = evs.Select(i => Array.IndexOf(invProj._eventsUnion, i)).ToArray();
+            var eventIndex = IndexEvents(invProj._eventsUnion);
+            var evMap = _eventsUnion.Select(e => eventIndex[e]).ToArray();
+            var evMapNew = evs.Select(e => eventIndex[e]).ToArray();
 
             // Update the transitions and events availability for each component.
             for (var i = 0; i < _statesList.Count; ++i)
@@ -441,11 +465,8 @@ partial class DeterministicFiniteAutomaton
                 invProj._adjacencyList[i] = new AdjacencyMatrix(_statesList[i].Length, envLength);
                 for (var j = 0; j < _statesList[i].Length; ++j)
                 {
-                    for (var e = 0; e < _eventsUnion.Length; ++e)
-                    {
-                        if (_adjacencyList[i].TryGet(j, e, out int val))
-                            invProj._adjacencyList[i].Add(j, evMap[e], val);
-                    }
+                    foreach (var (e, target) in _adjacencyList[i].EnumerateTransitions(j))
+                        invProj._adjacencyList[i].Add(j, evMap[e], target);
                     for (var e = 0; e < evs.Count; ++e)
                         invProj._adjacencyList[i].Add(j, evMapNew[e], j);
                 }
@@ -504,10 +525,7 @@ partial class DeterministicFiniteAutomaton
     /// </para>
     /// <para>
     /// Aggregates <paramref name="list"/> left-to-right using
-    /// <see cref="ParallelCompositionWith(DeterministicFiniteAutomaton, bool)"/>. Note that when two or more
-    /// automata are composed, any input automaton whose internal valid-state filter is active (for example, one
-    /// previously produced by <see cref="AccessiblePart"/>, <see cref="Trim"/>, or another composition with
-    /// <paramref name="removeNoAccessibleStates"/> set to <c>true</c>) is flattened in place during composition.
+    /// <see cref="ParallelCompositionWith(DeterministicFiniteAutomaton, bool)"/>. Filtered operands are flattened on copies.
     /// </para>
     /// <para>
     /// Complexity: Worst-case exponential in the number of automata m, with up to |Q_acc| &lt;= prod_i |Q_i|
@@ -558,12 +576,7 @@ partial class DeterministicFiniteAutomaton
     /// independently. A composite state is marked if and only if both constituent states are marked.
     /// </para>
     /// <para>
-    /// Side effects: if either this instance or <paramref name="G2"/> currently holds a filtered valid-state table
-    /// (for example, from <see cref="AccessiblePart"/>, <see cref="Trim"/>, or a prior accessible composition), that
-    /// operand is flattened in place to a single-component representation before combining component tables. When
-    /// <paramref name="removeNoAccessibleStates"/> is <c>true</c>, this method executes parallel reachability DFS
-    /// (controlled by <see cref="Multicore"/>) and invokes <see cref="GC.Collect()"/> twice to reclaim temporary
-    /// memory.
+    /// Filtered operands are flattened on copies. Reachability uses parallel DFS when <see cref="Multicore"/> is enabled.
     /// </para>
     /// <para>
     /// Complexity: O(sum_i (|Q_i| + |delta_i|) * |Sigma_union|) to merge component tables (plus flattening cost if
@@ -581,11 +594,9 @@ partial class DeterministicFiniteAutomaton
     {
         var G1G2 = Concatenation(this, G2);
 
-        if (!removeNoAccessibleStates) return G1G2;
+        if (!removeNoAccessibleStates || G1G2.IsEmpty()) return G1G2;
 
         G1G2.RemoveNoAccessibleStates();
-        GC.Collect();
-        GC.Collect();
 
         return G1G2;
     }
@@ -609,8 +620,7 @@ partial class DeterministicFiniteAutomaton
     /// <exception cref="InvalidOperationException">Thrown when <paramref name="list"/> is empty.</exception>
     /// <remarks>
     /// First composes the automata in <paramref name="list"/> left-to-right and then composes this automaton with
-    /// the result via <see cref="ParallelCompositionWith(DeterministicFiniteAutomaton, bool)"/>. Carries the same
-    /// in-place flattening side effect on operands with active valid-state filters.
+    /// the result via <see cref="ParallelCompositionWith(DeterministicFiniteAutomaton, bool)"/>.
     /// </remarks>
     public DFA ParallelCompositionWith(IEnumerable<DFA> list, bool removeNoAccessibleStates = true) =>
         ParallelCompositionWith(list.Aggregate((a, b) => a.ParallelCompositionWith(b, removeNoAccessibleStates)),
@@ -655,7 +665,7 @@ partial class DeterministicFiniteAutomaton
     /// interleave independently.
     /// </para>
     /// <para>
-    /// Algorithm: clones and flattens each input automaton to a single component (so inputs are never mutated and
+    /// Algorithm: flattens composite inputs on private copies (so inputs are never mutated and
     /// lazily composed inputs preserve their own parallel semantics), combines their tables, marks every event in
     /// the union alphabet as owned by every component, and runs a single-threaded depth-first search from the
     /// initial tuple to build the accessible product state space.
@@ -673,7 +683,6 @@ partial class DeterministicFiniteAutomaton
     /// </remarks>
     public static DFA Product(IEnumerable<DFA> list)
     {
-        if (!list.Any()) return null;
         return BuildTextbookProduct(list);
     }
 
@@ -732,10 +741,16 @@ partial class DeterministicFiniteAutomaton
     /// </summary>
     private static DFA BuildTextbookProduct(IEnumerable<DFA> automata)
     {
-        var flat = automata.Select(g =>
+        var operands = automata.ToArray();
+        if (operands.Length == 0) return null;
+        if (operands.Any(g => g.IsEmpty()))
+            return EmptyComposition(string.Join("||", operands.Select(g => g.Name)), operands.SelectMany(g => g.Events));
+        var flat = operands.Select(g =>
         {
+            if (g._validStates != null) return FlattenFiltered(g);
+            if (operands.Length > 1 && g._statesList.Count == 1) return g;
             var c = g.Clone();
-            if (c._statesList.Count > 1 || c._validStates != null) c.Simplify();
+            if (c._statesList.Count > 1) c.Simplify();
             return c;
         }).ToList();
 

@@ -15,7 +15,9 @@ namespace UltraDES
     [Serializable]
     internal sealed class AdjacencyMatrix
     {
-        // Keeps a reference to the selected implementation
+        // Only the backend is part of the legacy serialized graph. Publish complete immutable snapshots;
+        // construction can write disjoint rows in parallel before the first reader arrives.
+        [NonSerialized] private volatile CompactRows _compact;
         private readonly IAdjacencyMatrixImplementation _impl;
 
         /// <summary>
@@ -98,7 +100,7 @@ namespace UltraDES
         /// <param name="s">The zero-based origin state index.</param>
         /// <param name="e">The zero-based event index.</param>
         /// <returns>The destination state index, or <c>-1</c> if no transition is defined.</returns>
-        public int this[int s, int e] => _impl[s, e];
+        public int this[int s, int e] => Snapshot is { } rows ? rows.Lookup(s, e) : _impl[s, e];
 
         /// <summary>
         /// Attempts to look up the destination state for state <paramref name="s"/> and event <paramref name="e"/>.
@@ -131,7 +133,7 @@ namespace UltraDES
         /// <param name="s">The zero-based origin state index.</param>
         /// <param name="e">The zero-based event index.</param>
         /// <returns><c>true</c> if a transition is defined for <c>(s, e)</c>; otherwise, <c>false</c>.</returns>
-        public bool HasEvent(int s, int e) => _impl.HasEvent(s, e);
+        public bool HasEvent(int s, int e) => this[s, e] != -1;
 
         /// <summary>
         /// Adds multiple <c>(event, destination)</c> transitions originating from state <paramref name="origin"/>.
@@ -141,7 +143,11 @@ namespace UltraDES
         /// <exception cref="Exception">
         /// Thrown when an event is already mapped to a different destination state.
         /// </exception>
-        public void Add(int origin, (int, int)[] values) => _impl.Add(origin, values);
+        public void Add(int origin, (int, int)[] values)
+        {
+            _compact = null;
+            _impl.Add(origin, values);
+        }
 
         /// <summary>
         /// Adds a single transition from <paramref name="origin"/> on event <paramref name="e"/> to
@@ -153,14 +159,22 @@ namespace UltraDES
         /// <exception cref="Exception">
         /// Thrown when <c>(origin, e)</c> already maps to a different destination state.
         /// </exception>
-        public void Add(int origin, int e, int dest) => _impl.Add(origin, e, dest);
+        public void Add(int origin, int e, int dest)
+        {
+            _compact = null;
+            _impl.Add(origin, e, dest);
+        }
 
         /// <summary>
         /// Removes the transition on event <paramref name="e"/> from state <paramref name="origin"/>.
         /// </summary>
         /// <param name="origin">The zero-based origin state index.</param>
         /// <param name="e">The zero-based event index.</param>
-        public void Remove(int origin, int e) => _impl.Remove(origin, e);
+        public void Remove(int origin, int e)
+        {
+            _compact = null;
+            _impl.Remove(origin, e);
+        }
 
         /// <summary>
         /// Creates a deep copy of this adjacency matrix and its underlying backend.
@@ -169,7 +183,7 @@ namespace UltraDES
         public AdjacencyMatrix Clone()
         {
             var clonedImpl = _impl.Clone();
-            return new AdjacencyMatrix(clonedImpl);
+            return new AdjacencyMatrix(clonedImpl) { _compact = _compact };
         }
 
         /// <summary>
@@ -177,5 +191,130 @@ namespace UltraDES
         /// backend.
         /// </summary>
         public void TrimExcess() => _impl.TrimExcess();
+
+        private CompactRows Snapshot
+        {
+            get
+            {
+                var rows = _compact;
+                if (rows != null || _impl is not ISortedTransitionRows source) return rows;
+                lock (_impl)
+                    return _compact ??= new CompactRows(source, Length, _impl.EventsNum);
+            }
+        }
+
+        private static int PopCount(ulong bits)
+        {
+#if NET8_0_OR_GREATER
+            return System.Numerics.BitOperations.PopCount(bits);
+#else
+            unchecked
+            {
+                bits -= (bits >> 1) & 0x5555555555555555UL;
+                bits = (bits & 0x3333333333333333UL) + ((bits >> 2) & 0x3333333333333333UL);
+                bits = (bits + (bits >> 4)) & 0x0F0F0F0F0F0F0F0FUL;
+                return (int)((bits * 0x0101010101010101UL) >> 56);
+            }
+#endif
+        }
+
+        internal sealed class CompactRows
+        {
+            internal readonly int[] Offsets, Destinations, EventIds;
+            internal readonly ulong[] Masks;
+
+            internal CompactRows(ISortedTransitionRows source, int states, int events)
+            {
+                Offsets = new int[states + 1];
+                for (var s = 0; s < states; ++s)
+                    Offsets[s + 1] = checked(Offsets[s] + (source.Row(s)?.Count ?? 0));
+                Destinations = new int[Offsets[states]];
+                if (events <= 64) Masks = new ulong[states];
+                else EventIds = new int[Destinations.Length];
+
+                for (var s = 0; s < states; ++s)
+                {
+                    var row = source.Row(s);
+                    if (row == null) continue;
+                    var i = Offsets[s];
+                    foreach (var pair in row)
+                    {
+                        if (Masks != null) Masks[s] |= 1UL << pair.Key;
+                        else EventIds[i] = pair.Key;
+                        Destinations[i++] = pair.Value;
+                    }
+                }
+            }
+
+            internal int Lookup(int s, int e)
+            {
+                var start = Offsets[s];
+                if (Masks == null)
+                {
+                    var i = Array.BinarySearch(EventIds, start, Offsets[s + 1] - start, e);
+                    return i < 0 ? -1 : Destinations[i];
+                }
+                var mask = Masks[s];
+                var bit = 1UL << e;
+                if ((uint)e >= 64 || (mask & bit) == 0) return -1;
+                return Destinations[start + PopCount(mask & (bit - 1))];
+            }
+        }
+
+        internal TransitionEnumerator EnumerateTransitions(int state) => new(Snapshot, _impl, state);
+
+        internal struct TransitionEnumerator
+        {
+            private readonly CompactRows _rows;
+            private readonly IAdjacencyMatrixImplementation _backend;
+            private readonly int _state, _end;
+            private int _index;
+            private ulong _remaining;
+            public (int e, int s) Current { get; private set; }
+
+            internal TransitionEnumerator(CompactRows rows, IAdjacencyMatrixImplementation backend, int state)
+            {
+                _rows = rows;
+                _backend = backend;
+                _state = state;
+                _index = rows?.Offsets[state] ?? 0;
+                _end = rows?.Offsets[state + 1] ?? backend.EventsNum;
+                _remaining = rows?.Masks?[state] ?? 0;
+                Current = default;
+            }
+
+            public TransitionEnumerator GetEnumerator() => this;
+
+            public bool MoveNext()
+            {
+                if (_rows == null)
+                {
+                    // Disk and BDD backends retain their own storage policies.
+                    while (_index < _end)
+                    {
+                        var id = _index++;
+                        var target = _backend[_state, id];
+                        if (target < 0) continue;
+                        Current = (id, target);
+                        return true;
+                    }
+                    return false;
+                }
+                if (_index == _end) return false;
+                int e;
+                if (_rows.EventIds != null) e = _rows.EventIds[_index];
+                else
+                {
+#if NET8_0_OR_GREATER
+                    e = System.Numerics.BitOperations.TrailingZeroCount(_remaining);
+#else
+                    e = PopCount((~_remaining) & (_remaining - 1));
+#endif
+                    _remaining &= _remaining - 1;
+                }
+                Current = (e, _rows.Destinations[_index++]);
+                return true;
+            }
+        }
     }
 }

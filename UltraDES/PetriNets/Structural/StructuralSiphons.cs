@@ -45,7 +45,8 @@ namespace UltraDES.PetriNets.Structural
 
             foreach (var siphon in siphonBitsets)
             {
-                var maxTrap = ComputeMaxSiphon(siphon, m, trapPrePlace, trapPreTrans);
+                var maxTrap = Clone(siphon);
+                ReduceToMaxSiphon(maxTrap, m, trapPrePlace, trapPreTrans, null);
                 if (!Intersects(maxTrap, markedMask))
                     return false;
             }
@@ -130,105 +131,133 @@ namespace UltraDES.PetriNets.Structural
             List<ulong[]> found,
             int maxSiphons)
         {
-            // Step 1: Reduce avail to its maximal contained siphon.
-            var sMax = ComputeMaxSiphon(avail, m, prePlace, preTrans);
-            if (IsEmpty(sMax) || !IsSubset(req, sMax))
-                return;
+            // Each pending sibling restores the two shared bitsets to its parent's
+            // checkpoint, then excludes the place tried by the preceding sibling.
+            var changes = new Stack<(int Place, bool Required)>();
+            var pending = new Stack<(int Checkpoint, int Exclude, int Transition)>();
+            pending.Push((0, -1, -1));
+            while (pending.Count > 0)
+            {
+                var (checkpoint, exclude, transition) = pending.Pop();
+                while (changes.Count > checkpoint)
+                {
+                    var (place, required) = changes.Pop();
+                    if (required) ClearBit(req, place);
+                    else SetBit(avail, place);
+                }
+                if (exclude >= 0)
+                {
+                    ClearBit(avail, exclude);
+                    changes.Push((exclude, false));
+                }
 
-            // Step 2: Unit propagation — any unsatisfied input transition of req with a single candidate
+                // Resume a multi-way branch, or start a fresh search after excluding a pivot.
+                int first = exclude + 1;
+                while (true)
+                {
+                    int candidate;
+                    if (transition >= 0)
+                    {
+                        candidate = first;
+                        while (candidate < m && (!HasBit(avail, candidate) || !HasBit(preTrans[transition], candidate)))
+                            candidate++;
+                        if (candidate == m) break;
+                    }
+                    else
+                    {
+                        ReduceToMaxSiphon(avail, m, prePlace, preTrans, changes);
+                        if (IsEmpty(avail)) break;
+                        candidate = ChoosePivot(avail, m, prePlace);
+                    }
+                    pending.Push((changes.Count, candidate, transition));
+                    SetBit(req, candidate);
+                    changes.Push((candidate, true));
+
+                    if (transition >= 0 && first > 0)
+                        ReduceToMaxSiphon(avail, m, prePlace, preTrans, changes);
+                    if (!IsSubset(req, avail)) break;
+                    Propagate(req, avail, m, prePlace, preTrans, changes);
+                    if (found.Exists(previous => IsSubset(previous, req))) break;
+
+                    transition = ChooseTransition(req, avail, m, prePlace, preTrans);
+                    if (transition >= 0)
+                    {
+                        first = 0;
+                        continue;
+                    }
+
+                    for (int i = found.Count - 1; i >= 0; i--)
+                        if (IsSubset(req, found[i])) found.RemoveAt(i);
+                    found.Add(Clone(req));
+                    if (found.Count > maxSiphons)
+                        throw new InvalidOperationException($"Minimal siphon enumeration exceeded the limit of {maxSiphons} siphons.");
+                    break;
+                }
+            }
+        }
+
+        private static void Propagate(ulong[] req, ulong[] sMax, int m, int[][] prePlace, ulong[][] preTrans,
+            Stack<(int Place, bool Required)> changes)
+        {
+            // Any unsatisfied input transition of req with a single candidate
             // place in sMax forces that place into req.
-            var curReq = Clone(req);
             bool changed;
             do
             {
                 changed = false;
                 for (int p = 0; p < m; p++)
                 {
-                    if (!HasBit(curReq, p)) continue;
+                    if (!HasBit(req, p)) continue;
                     var ins = prePlace[p];
                     for (int k = 0; k < ins.Length; k++)
                     {
                         int t = ins[k];
                         var pt = preTrans[t];
-                        if (Intersects(pt, curReq)) continue;
+                        if (Intersects(pt, req)) continue;
 
                         int singlePlace = FindSingleIntersectionBit(pt, sMax);
                         if (singlePlace >= 0)
                         {
-                            SetBit(curReq, singlePlace);
+                            SetBit(req, singlePlace);
+                            changes.Push((singlePlace, true));
                             changed = true;
                         }
                     }
                 }
             } while (changed);
+        }
 
-            // Step 3: Prune if an already-discovered siphon is contained in curReq.
-            for (int i = 0; i < found.Count; i++)
+        private static int ChooseTransition(ulong[] req, ulong[] sMax, int m, int[][] prePlace, ulong[][] preTrans)
+        {
+            int bestTrans = -1;
+            int bestCount = int.MaxValue;
+
+            for (int p = 0; p < m; p++)
             {
-                if (IsSubset(found[i], curReq))
-                    return;
+                if (!HasBit(req, p)) continue;
+                var ins = prePlace[p];
+                for (int k = 0; k < ins.Length; k++)
+                {
+                    int t = ins[k];
+                    var pt = preTrans[t];
+                    if (Intersects(pt, req)) continue;
+
+                    int cnt = IntersectionPopCount(pt, sMax);
+                    if (cnt < bestCount)
+                    {
+                        bestCount = cnt;
+                        bestTrans = t;
+                        if (cnt <= 2) break;
+                    }
+                }
+                if (bestCount <= 2) break;
             }
 
-            // Step 4: If curReq is non-empty, either it is already a siphon or we branch on the
-            // unsatisfied transition with the fewest candidate input places in sMax.
-            if (!IsEmpty(curReq))
-            {
-                int bestTrans = -1;
-                int bestCount = int.MaxValue;
+            return bestTrans;
+        }
 
-                for (int p = 0; p < m; p++)
-                {
-                    if (!HasBit(curReq, p)) continue;
-                    var ins = prePlace[p];
-                    for (int k = 0; k < ins.Length; k++)
-                    {
-                        int t = ins[k];
-                        var pt = preTrans[t];
-                        if (Intersects(pt, curReq)) continue;
-
-                        int cnt = IntersectionPopCount(pt, sMax);
-                        if (cnt < bestCount)
-                        {
-                            bestCount = cnt;
-                            bestTrans = t;
-                            if (cnt <= 2) break;
-                        }
-                    }
-                    if (bestCount <= 2) break;
-                }
-
-                if (bestTrans < 0)
-                {
-                    // curReq is a non-empty siphon; filter out any previously recorded supersets.
-                    for (int i = found.Count - 1; i >= 0; i--)
-                    {
-                        if (IsSubset(curReq, found[i]))
-                            found.RemoveAt(i);
-                    }
-                    found.Add(curReq);
-                    if (found.Count > maxSiphons)
-                        throw new InvalidOperationException($"Minimal siphon enumeration exceeded the limit of {maxSiphons} siphons.");
-                    return;
-                }
-
-                // Partition into disjoint branches over candidates q_1, ..., q_k in (•bestTrans ∩ sMax).
-                var branchAvail = Clone(sMax);
-                var candMask = preTrans[bestTrans];
-                for (int q = 0; q < m; q++)
-                {
-                    if (!HasBit(candMask, q) || !HasBit(sMax, q)) continue;
-
-                    var nextReq = Clone(curReq);
-                    SetBit(nextReq, q);
-                    Search(branchAvail, nextReq, m, prePlace, preTrans, found, maxSiphons);
-                    ClearBit(branchAvail, q);
-                }
-
-                return;
-            }
-
-            // Step 5: curReq is empty — choose a place p in sMax (preferring fewest input transitions)
-            // and partition into siphons containing p vs siphons excluding p.
+        private static int ChoosePivot(ulong[] sMax, int m, int[][] prePlace)
+        {
             int pivotPlace = -1;
             int minInDegree = int.MaxValue;
             for (int p = 0; p < m; p++)
@@ -243,26 +272,12 @@ namespace UltraDES.PetriNets.Structural
                 }
             }
 
-            if (pivotPlace < 0) return;
-
-            // Branch 1: Include pivotPlace.
-            var withPivotReq = new ulong[sMax.Length];
-            SetBit(withPivotReq, pivotPlace);
-            Search(sMax, withPivotReq, m, prePlace, preTrans, found, maxSiphons);
-
-            // Branch 2: Exclude pivotPlace.
-            var withoutPivotAvail = Clone(sMax);
-            ClearBit(withoutPivotAvail, pivotPlace);
-            Search(withoutPivotAvail, curReq, m, prePlace, preTrans, found, maxSiphons);
+            return pivotPlace;
         }
 
-        private static ulong[] ComputeMaxSiphon(
-            ulong[] subset,
-            int m,
-            int[][] prePlace,
-            ulong[][] preTrans)
+        private static void ReduceToMaxSiphon(ulong[] s, int m, int[][] prePlace, ulong[][] preTrans,
+            Stack<(int Place, bool Required)>? changes)
         {
-            var s = Clone(subset);
             bool changed;
             do
             {
@@ -276,14 +291,13 @@ namespace UltraDES.PetriNets.Structural
                         if (!Intersects(preTrans[ins[k]], s))
                         {
                             ClearBit(s, p);
+                            changes?.Push((p, false));
                             changed = true;
                             break;
                         }
                     }
                 }
             } while (changed);
-
-            return s;
         }
 
         private static Place[] BitsetToPlaces(ulong[] bs, IReadOnlyList<Place> places)

@@ -15,9 +15,10 @@ namespace UltraDES
     /// to avoid bit-shifting overhead.
     /// </remarks>
     [Serializable]
-    internal sealed class AdjacencyMatrixBoolArrayImpl : IAdjacencyMatrixImplementation
+    internal sealed class AdjacencyMatrixBoolArrayImpl : IAdjacencyMatrixImplementation, ISortedTransitionRows
     {
         private readonly SortedList<int, int>[] _internal;
+        SortedList<int, int> ISortedTransitionRows.Row(int state) => _internal[state];
         private readonly bool[][] _events;  // For each state, a bool array with size EventsNum
 
         /// <inheritdoc/>
@@ -157,6 +158,7 @@ namespace UltraDES
         /// <param name="e">The zero-based event index.</param>
         public void Remove(int origin, int e)
         {
+            if (_events[origin] == null) return;
             _events[origin][e] = false;
             _internal[origin]?.Remove(e);
         }

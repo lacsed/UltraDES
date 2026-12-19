@@ -14,21 +14,20 @@ namespace UltraDES.PetriNets.Stochastic
     public enum GspnSolverMethod
     {
         /// <summary>
-        /// Use Gaussian elimination with partial pivoting for chains with at most
+        /// Use sparse elimination for chains with at most
         /// <see cref="GspnSolverOptions.DirectThreshold"/> states, and power iteration on the uniformized chain
         /// for larger ones.
         /// </summary>
         Auto = 0,
 
         /// <summary>
-        /// Always solve <c>π Q = 0</c>, <c>Σ π = 1</c> by Gaussian elimination with partial pivoting
-        /// (dense, <c>O(n³)</c> time).
+        /// Always solve <c>π Q = 0</c>, <c>Σ π = 1</c> by sparse elimination.
         /// </summary>
         Direct = 1,
 
         /// <summary>
         /// Always use power iteration on the uniformized embedded chain <c>P = I + Q / ν</c>
-        /// (sparse-friendly, <c>O(n²)</c> per iteration with the dense representation used here).
+        /// in <c>O(n + nnz(Q))</c> time per iteration.
         /// </summary>
         Iterative = 2
     }
@@ -38,8 +37,8 @@ namespace UltraDES.PetriNets.Stochastic
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The direct solver replaces one equation of the singular system <c>π Q = 0</c> by the normalization
-    /// <c>Σ π = 1</c> and solves the resulting nonsingular system by Gaussian elimination with partial pivoting.
+    /// The direct solver fixes a reference state's mass, solves the remaining balance equations by
+    /// sparse elimination and normalizes the result.
     /// The iterative solver performs power iteration on the uniformized chain <c>P = I + Q / ν</c> with
     /// <c>ν = 1.5 · max_i (−Q[i,i])</c>, which makes every diagonal entry of <c>P</c> at least <c>1/3</c> and hence
     /// guarantees aperiodicity and geometric convergence for irreducible chains.
@@ -69,7 +68,7 @@ namespace UltraDES.PetriNets.Stochastic
         public int DirectThreshold { get; set; } = 100;
 
         /// <summary>
-        /// Gets or sets the convergence tolerance (in the <c>L¹</c> norm) of the iterative solver. Defaults to
+        /// Gets or sets the tolerance for the <c>L¹</c> step and relative flow residuals. Defaults to
         /// <c>1e-12</c>. Must be finite and strictly positive.
         /// </summary>
         /// <exception cref="ArgumentOutOfRangeException">

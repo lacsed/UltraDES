@@ -67,7 +67,7 @@ namespace UltraDES
         /// preservation is encoded as a relevant event. Next, collapses strongly connected components of irrelevant
         /// (<c>G.Events \ relevant</c>) transitions into macro-states via
         /// <see cref="StronglyConnectedComponentsAutomaton"/>, yielding a condensed automaton <c>M</c> with no
-        /// irrelevant self-loops. A layer-by-layer breadth-first search then explores ordered state pairs
+        /// irrelevant self-loops. A layer-by-layer breadth-first search then explores unordered state pairs
         /// <c>(q1, q2)</c> starting from <c>(M.initial, M.initial)</c>:
         /// </para>
         /// <list type="bullet">
@@ -85,10 +85,8 @@ namespace UltraDES
         /// <para>
         /// <b>Complexity:</b> Let <c>|Q_M| &lt;= |Q|</c> and <c>|delta_M| &lt;= |delta| + |Q_m|</c> be the state and
         /// transition counts of the condensed automaton <c>M</c>, and <c>|Sigma|</c> be the alphabet size. The verifier
-        /// explores at most <c>|Q_M|^2 + 1</c> pairs and <c>O(|delta_M|^2)</c> transitions. Because each breadth-first
-        /// layer computes <c>Qt.Except(Q)</c> over all discovered pairs and scans per-state transitions linearly per
-        /// event, worst-case time complexity is <c>O(|Q_M|^4 + |Q_M| * |delta_M| * |Sigma| + |delta_M|^2 + |Q| * |delta|)</c>
-        /// and worst-case space complexity is <c>O(|Q_M|^2 + |delta_M|^2)</c>.
+        /// explores at most <c>|Q_M|^2 + 1</c> unordered pairs. Each pair is expanded once using indexed
+        /// outgoing transitions and the graph is stored in space linear in the explored pairs and edges.
         /// </para>
         /// <para>
         /// Reference: Feng and Wonham (2010) for the natural observer property of natural projections.
@@ -96,125 +94,14 @@ namespace UltraDES
         /// </remarks>
         public static bool ObserverPropertyVerify(this DeterministicFiniteAutomaton G, AbstractEvent[] relevantArray, out NondeterministicFiniteAutomaton Vg, bool returnOnDead = true)
         {
-            var tau = new Event("Tau", Controllability.Controllable);
-            var dead = new State("DEAD", Marking.Marked);
-            bool findDead = false;
-            var relevant = new HashSet<AbstractEvent>(relevantArray) {tau};
+            var tau = new MarkingEvent();
+            var relevant = new HashSet<AbstractEvent>(relevantArray) { tau };
             var irrelevant = new HashSet<AbstractEvent>(G.Events.Except(relevant));
-            var transitionsAux = G.Transitions.Union(G.MarkedStates.Select(q => (Transition) (q, tau, q))).ToList();
-
-            var M = StronglyConnectedComponentsAutomaton((transitionsAux, G.InitialState), irrelevant);
-
-            var transitions = M.transitions.GroupBy(t => t.Origin).ToDictionary(g => g.Key, g => g.ToArray());
-
-            var Q = new HashSet<(AbstractState, AbstractState)>();
-            var Qt = new HashSet<(AbstractState, AbstractState)>() {(M.initial, M.initial) };
-            var vgTransitions = new HashSet<Transition>();
-
-            //Vg = (VgTransitions, G.InitialState);
-
-            while (Qt.Except(Q).Any())
-            {
-                var Qtemp = new HashSet<(AbstractState, AbstractState)>();
-                foreach (var q in Qt.Except(Q))
-                {
-                    Q.Add(q);
-
-                    var (q1, q2) = q;
-
-                    var origin = q1 == q2
-                        ? q1
-                        : (new[] { q1, q2 }).OrderBy(qq => qq.ToString())
-                        .Aggregate((a, b) => a.MergeWith(b));
-
-                    var Enq1 = new HashSet<AbstractEvent>(transitions.TryGetValue(q1, out var transition)
-                        ? transition.Select(t => t.Trigger)
-                        : Array.Empty<AbstractEvent>()).Distinct(); 
-                    var Enq2 = new HashSet<AbstractEvent>(transitions.TryGetValue(q2, out var transition1)
-                        ? transition1.Select(t => t.Trigger)
-                        : Array.Empty<AbstractEvent>()).Distinct();
-
-                    foreach (var sigma in Enq1.Union(Enq2))
-                    {
-                        if (relevant.Contains(sigma))
-                        {
-                            if (Enq1.Contains(sigma) && Enq2.Contains(sigma))
-                            {
-                                var d1s = transitions[q1].Where(t => t.Trigger == sigma).Select(t => t.Destination);
-                                var d2s = transitions[q2].Where(t => t.Trigger == sigma).Select(t => t.Destination);
-
-                              
-
-                                foreach (var d2 in d2s)
-                                {
-                                    foreach (var d1 in d1s)
-                                    {
-                                        var destination = d1 == d2
-                                            ? d1
-                                            : (new[] { d1, d2 }).OrderBy(qq => qq.ToString())
-                                            .Aggregate((a, b) => a.MergeWith(b));
-                                        Qtemp.Add((d1, d2));
-                                        vgTransitions.Add((origin, sigma, destination));
-                                    }
-                                }
-                            }
-                            else if ((Enq1.Contains(sigma) && !Enq2.Intersect(irrelevant).Any()) ||
-                                     (Enq2.Contains(sigma) && !Enq1.Intersect(irrelevant).Any()))
-                            {
-                                Qtemp.Add((dead, dead));
-                                vgTransitions.Add((origin, sigma, dead));
-                            }
-                        }
-                        else
-                        {
-                            if (Enq1.Contains(sigma))
-                            {
-                                var d1s = transitions[q1].Where(t => t.Trigger == sigma).Select(t => t.Destination);
-                                foreach (var d1 in d1s)
-                                {
-                                    var destination = d1 == q2
-                                        ? d1
-                                        : (new[] { d1, q2 }).OrderBy(qq => qq.ToString())
-                                        .Aggregate((a, b) => a.MergeWith(b));
-
-                                    Qtemp.Add((d1, q2));
-                                    vgTransitions.Add((origin, sigma, destination));
-                                }
-                                
-                            }
-
-                            if (Enq2.Contains(sigma))
-                            { 
-                                var d2s = transitions[q2].Where(t => t.Trigger == sigma).Select(t => t.Destination);
-                                foreach (var d2 in d2s)
-                                {
-                                    var destination = q1 == d2
-                                        ? q1
-                                        : (new[] { q1, d2 }).OrderBy(qq => qq.ToString())
-                                        .Aggregate((a, b) => a.MergeWith(b));
-
-                                    Qtemp.Add((q1, d2));
-                                    vgTransitions.Add((origin, sigma, destination));
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Qt.UnionWith(Qtemp);
-                if (Qtemp.Contains((dead, dead)))
-                {
-                    if (returnOnDead)
-                    {
-                        Vg = new NondeterministicFiniteAutomaton(vgTransitions, G.InitialState, $"OBS({G})");
-                        return false;
-                    }
-                    else findDead = true;
-                }
-            }
-
-            Vg = new NondeterministicFiniteAutomaton(vgTransitions, G.InitialState, $"OBS({G})");
-            return !findDead;
+            var augmented = G.Transitions.Concat(G.MarkedStates.Select(q => new Transition(q, tau, q))).ToList();
+            var model = StronglyConnectedComponentsAutomaton((augmented, G.InitialState), irrelevant);
+            var violation = BuildVerifier(model, irrelevant, returnOnDead, descending: false, out var edges);
+            Vg = new NondeterministicFiniteAutomaton(edges, G.InitialState, $"OBS({G})");
+            return violation == null;
         }
 
         /// <summary>
@@ -249,9 +136,9 @@ namespace UltraDES
         /// synthetic controllable <c>"Tau"</c> self-loops, and repeats until the observer property holds:
         /// </para>
         /// <list type="number">
-        ///   <item><description>Computes the SCC condensation <c>M</c> over irrelevant transitions via <see cref="StronglyConnectedComponentsAutomaton"/> and builds the full pair-graph verifier.</description></item>
-        ///   <item><description>If the violation state <c>(DEAD, DEAD)</c> is unreachable, filters the verifier transitions to ordered pairs with <c>string.CompareOrdinal(q1, q2) &gt;= 0</c>, merges distinct components via <see cref="AbstractState.MergeWith(AbstractState, bool)"/>, and returns the resulting <see cref="NondeterministicFiniteAutomaton"/>.</description></item>
-        ///   <item><description>Otherwise, expands a backward frontier from transitions entering <c>(DEAD, DEAD)</c> along non-self-loop verifier transitions until a diagonal origin <c>(q1, q1)</c> is reached, selects the first constituent state of <c>q1</c> having an outgoing irrelevant transition, replaces that transition with a fresh relevant event <c>"{originalEvent}'_{k}"</c> preserving its <see cref="Controllability"/>, and iterates.</description></item>
+        ///   <item><description>Computes the SCC condensation <c>M</c> over irrelevant transitions via <see cref="StronglyConnectedComponentsAutomaton"/> and builds the pair-graph verifier.</description></item>
+        ///   <item><description>If no violation is reachable, returns the verifier with each pair independently ordered and merged.</description></item>
+        ///   <item><description>Otherwise, relabels an irrelevant transition at the last diagonal on a witness path with a fresh relevant event preserving controllability, and iterates.</description></item>
         /// </list>
         /// <para>
         /// Neither <paramref name="G"/> nor <paramref name="relevantArray"/> is mutated. Because each refinement step
@@ -261,9 +148,7 @@ namespace UltraDES
         /// </para>
         /// <para>
         /// <b>Complexity:</b> Each iteration runs SCC condensation and full verifier construction (polynomial in
-        /// <c>|Q|</c> and <c>|delta|</c>, as in <see cref="ObserverPropertyVerify"/>), followed by an undeduplicated
-        /// backward frontier expansion in the verifier graph (which can grow exponentially in the distance from a
-        /// diagonal state to <c>(DEAD, DEAD)</c> if many paths converge).
+        /// <c>|Q|</c> and <c>|delta|</c>, as in <see cref="ObserverPropertyVerify"/>). A witness is tracked during exploration.
         /// </para>
         /// <para>
         /// Reference: Feng and Wonham (2010) for enforcing the natural observer property by extending the projected
@@ -272,160 +157,140 @@ namespace UltraDES
         /// </remarks>
         public static NondeterministicFiniteAutomaton ObserverPropertySearch(this DeterministicFiniteAutomaton G, AbstractEvent[] relevantArray)
         {
-            var tau = new Event("Tau", Controllability.Controllable);
-            var dead = new State("DEAD", Marking.Marked);
-
+            var tau = new MarkingEvent();
             var relevant = new HashSet<AbstractEvent>(relevantArray) { tau };
             var irrelevant = new HashSet<AbstractEvent>(G.Events.Except(relevant));
-            var transitionsAux = G.Transitions.Select(t => (Transition)(t.Origin.Flatten, t.Trigger, t.Destination.Flatten))
-                                              .Union(G.MarkedStates.Select(q => (Transition)(q, tau, q))).ToList();
-
-
-            int renameIdx = 1;
-
+            var augmented = G.Transitions.Select(t => new Transition(t.Origin.Flatten, t.Trigger, t.Destination.Flatten))
+                .Concat(G.MarkedStates.Select(q => new Transition(q.Flatten, tau, q.Flatten))).ToList();
+            var renameIdx = 1;
             while (true)
             {
-                var M = StronglyConnectedComponentsAutomaton((transitionsAux, G.InitialState), irrelevant);
-                var hasDead = FindDead(M, relevant, irrelevant, dead, out HashSet<((AbstractState q1, AbstractState q2) o, AbstractEvent t, (AbstractState q1, AbstractState q2) d)> VgTransitions);
+                var model = StronglyConnectedComponentsAutomaton((augmented, G.InitialState), irrelevant);
+                var violation = BuildVerifier(model, irrelevant, returnOnDead: true, descending: true, out var edges);
+                if (violation == null)
+                    return new NondeterministicFiniteAutomaton(edges, model.initial, $"OBS({G})");
 
-                if (!hasDead)
+                // The witness diverged at this diagonal, either via an irrelevant edge or within a
+                // nontrivial silent SCC. In both cases at least one internal or outgoing edge can be refined.
+                var sources = new HashSet<AbstractState>(violation.S);
+                var index = augmented.FindIndex(t => sources.Contains(t.Origin) && irrelevant.Contains(t.Trigger));
+                if (index < 0)
+                    throw new InvalidOperationException("No irrelevant transition at the verifier divergence.");
+                var edge = augmented[index];
+                Event renamed;
+                do
                 {
-                    return new NondeterministicFiniteAutomaton(VgTransitions.Where(t =>
-                        string.CompareOrdinal(t.o.q1.ToString(), t.o.q2.ToString()) >= 0 &&
-                        string.CompareOrdinal(t.d.q1.ToString(), t.d.q2.ToString()) >= 0).Select(
-                        t =>
-                        {
-                            var origin = t.o.q1 == t.o.q2 ? t.o.q1 : t.o.q1.MergeWith(t.o.q2);
-                            var destination = t.d.q1 == t.d.q2 ? t.d.q1 : t.d.q1.MergeWith(t.d.q2);
-                            return new Transition(origin, t.t, destination);
-                        }), M.initial, $"OBS({G})");
-                }
-
-                var initial = (dead, dead);
-                var frontier =new List<((AbstractState q1, AbstractState q2) o, AbstractEvent t, (AbstractState q1, AbstractState q2) d)>();
-
-                frontier.AddRange(VgTransitions.Where(t => t.d == initial));
-
-                while (frontier.All(t => t.o.q1 != t.o.q2))
-                {
-                    var newFrontier = new List<((AbstractState q1, AbstractState q2) o, AbstractEvent t, (AbstractState q1, AbstractState q2) d)>();
-                    foreach (var t2 in frontier)
-                        newFrontier.AddRange(VgTransitions.Where(t => t.d == t2.o && t.d != t.o));
-
-                    frontier = newFrontier;
-                }
-
-                var (o, _, _) = frontier.First(t => t.o.q1 == t.o.q2);
-
-                foreach (var q in o.q1.S)
-                {
-                    
-                    var trans = transitionsAux.Where(t => t.Origin == q && !relevant.Contains(t.Trigger));
-                    if(!trans.Any()) continue;
-                    var removeTrans = trans.First();
-                    var originalEvent = removeTrans.Trigger;
-                    var renamedEvent = new Event($"{originalEvent}'_{renameIdx++}", originalEvent.Controllability);
-                    relevant.Add(renamedEvent);
-
-                    transitionsAux.Remove(removeTrans);
-                    transitionsAux.Add(new Transition(removeTrans.Origin, renamedEvent, removeTrans.Destination));
-                    break;
-                }
+                    renamed = new Event($"{edge.Trigger}'_{renameIdx++}", edge.Trigger.Controllability);
+                } while (irrelevant.Contains(renamed) || !relevant.Add(renamed));
+                augmented[index] = new Transition(edge.Origin, renamed, edge.Destination);
             }
         }
 
-        /// <summary>
-        /// Finds the dead.
-        /// </summary>
-        /// <param name="M">The m.</param>
-        /// <param name="relevant">The relevant.</param>
-        /// <param name="nonrelevant">The nonrelevant.</param>
-        /// <param name="dead">The dead.</param>
-        /// <param name="VgTransitions">The vg transitions.</param>
-        /// <returns><c>true</c> if XXXX, <c>false</c> otherwise.</returns>
-        private static bool FindDead((IEnumerable<Transition> transitions, AbstractState initial) M, HashSet<AbstractEvent> relevant, HashSet<AbstractEvent> nonrelevant, State dead, out HashSet<((AbstractState, AbstractState), AbstractEvent, (AbstractState, AbstractState))> VgTransitions)
+        // Derive directly from the abstract types: Event and State compare subclasses by alias.
+        [Serializable]
+        private sealed class MarkingEvent : AbstractEvent
         {
-            var transitions = M.transitions.GroupBy(t => t.Origin).ToDictionary(g => g.Key, g => g.ToArray());
-            var Q = new HashSet<(AbstractState, AbstractState)>();
-            var Qt = new HashSet<(AbstractState, AbstractState)>() {(M.initial, M.initial)};
-            VgTransitions = new HashSet<((AbstractState, AbstractState), AbstractEvent, (AbstractState, AbstractState))>();
+            public MarkingEvent() => Controllability = Controllability.Controllable;
+            public override string ToString() => "Tau";
+            public override bool Equals(object obj) => ReferenceEquals(this, obj);
+            public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);
+        }
 
+        [Serializable]
+        private sealed class ViolationState : AbstractState
+        {
+            public ViolationState() => Marking = Marking.Marked;
+            public override AbstractState ToMarked => this;
+            public override AbstractState ToUnmarked => new State(ToString());
+            public override AbstractState[] S => new AbstractState[] { this };
+            public override AbstractState Flatten => this;
+            public override AbstractCompoundState MergeWith(AbstractState s2, bool allMarked) =>
+                new CompoundState(S.Concat(s2.S).ToArray(), allMarked);
+            public override string ToString() => "DEAD";
+            public override bool Equals(object obj) => ReferenceEquals(this, obj);
+            public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);
+        }
 
-            bool find = false;
-            while (Qt.Except(Q).Any())
+        // Remember the last diagonal before each pair diverged. This supplies a finite refinement
+        // witness even if the verifier contains cycles, without a second backward graph search.
+        private static AbstractState BuildVerifier(
+            (IEnumerable<Transition> transitions, AbstractState initial) model,
+            HashSet<AbstractEvent> irrelevant, bool returnOnDead, bool descending, out HashSet<Transition> edges)
+        {
+            var outgoing = model.transitions.GroupBy(t => t.Origin).ToDictionary(g => g.Key,
+                g => g.ToLookup(t => t.Trigger, t => t.Destination));
+            var silentSources = new HashSet<AbstractState>(model.transitions
+                .Where(t => irrelevant.Contains(t.Trigger)).Select(t => t.Origin));
+            var dead = new ViolationState();
+            var pairs = new Dictionary<(AbstractState, AbstractState), AbstractState>();
+            var queue = new Queue<(AbstractState First, AbstractState Second, AbstractState Divergence)>();
+            var result = new HashSet<Transition>();
+            edges = result;
+            AbstractState violation = null;
+
+            AbstractState Intern(AbstractState first, AbstractState second, AbstractState divergence)
             {
-                var Qtemp = new HashSet<(AbstractState, AbstractState)>();
-                foreach (var q in Qt.Except(Q))
+                if (pairs.TryGetValue((first, second), out var state)) return state;
+                if (first == second)
                 {
-                    Q.Add(q);
+                    state = divergence = first;
+                }
+                else
+                {
+                    // Canonicalize each endpoint separately: a swap is a real self-loop of the merged pair.
+                    var order = string.CompareOrdinal(first.ToString(), second.ToString());
+                    if (order == 0) order = first.Marking.CompareTo(second.Marking);
+                    state = (descending ? order < 0 : order > 0) ? second.MergeWith(first) : first.MergeWith(second);
+                    pairs.Add((second, first), state);
+                }
+                pairs.Add((first, second), state);
+                queue.Enqueue((first, second, divergence));
+                return state;
+            }
 
-                    var (q1, q2) = q;
+            Intern(model.initial, model.initial, model.initial);
+            while (queue.Count != 0 && (!returnOnDead || violation == null))
+            {
+                for (var remaining = queue.Count; remaining > 0; remaining--)
+                {
+                    var (first, second, divergence) = queue.Dequeue();
+                    var origin = pairs[(first, second)];
+                    outgoing.TryGetValue(first, out var left);
+                    outgoing.TryGetValue(second, out var right);
 
-                    var Enq1 = new HashSet<AbstractEvent>(transitions.TryGetValue(q1, out var transition)
-                        ? transition.Select(t => t.Trigger)
-                        : Array.Empty<AbstractEvent>()).Distinct();
-                    var Enq2 = new HashSet<AbstractEvent>(transitions.TryGetValue(q2, out var transition1)
-                        ? transition1.Select(t => t.Trigger)
-                        : Array.Empty<AbstractEvent>()).Distinct();
-
-                    foreach (var sigma in Enq1.Union(Enq2))
+                    void Expand(ILookup<AbstractEvent, AbstractState> from, ILookup<AbstractEvent, AbstractState> other,
+                        AbstractState stationary, bool synchronize)
                     {
-                        if (relevant.Contains(sigma))
+                        if (from == null) return;
+                        foreach (var group in from)
                         {
-                            if (Enq1.Contains(sigma) && Enq2.Contains(sigma))
+                            var sigma = group.Key;
+                            if (irrelevant.Contains(sigma))
                             {
-                                var d1s = transitions[q1].Where(t => t.Trigger == sigma).Select(t => t.Destination);
-                                var d2s = transitions[q2].Where(t => t.Trigger == sigma).Select(t => t.Destination);
-
-
-                                foreach (var d2 in d2s)
-                                {
-                                    foreach (var d1 in d1s)
-                                    {
-                                        Qtemp.Add((d1, d2));
-                                        VgTransitions.Add(((q1, q2), sigma, (d1, d2)));
-                                    }
-                                }
+                                foreach (var d in group)
+                                    result.Add((origin, sigma, Intern(d, stationary, divergence)));
                             }
-                            else if ((Enq1.Contains(sigma) && !Enq2.Intersect(nonrelevant).Any()) ||
-                                     (Enq2.Contains(sigma) && !Enq1.Intersect(nonrelevant).Any()))
+                            else if (other != null && other.Contains(sigma))
                             {
-                                Qtemp.Add((dead, dead));
-                                VgTransitions.Add(((q1, q2), sigma, (dead, dead)));
+                                if (!synchronize) continue;
+                                foreach (var d1 in group)
+                                    foreach (var d2 in other[sigma])
+                                        result.Add((origin, sigma, Intern(d1, d2, divergence)));
                             }
-                        }
-                        else
-                        {
-                            if (Enq1.Contains(sigma))
+                            else if (!silentSources.Contains(stationary))
                             {
-                                var d1s = transitions[q1].Where(t => t.Trigger == sigma).Select(t => t.Destination);
-                                foreach (var d1 in d1s)
-                                {
-                                    Qtemp.Add((d1, q2));
-                                    VgTransitions.Add(((q1, q2), sigma, (d1, q2)));
-                                }
-                            }
-
-                            if (Enq2.Contains(sigma))
-                            {
-                                var d2s = transitions[q2].Where(t => t.Trigger == sigma).Select(t => t.Destination);
-                                foreach (var d2 in d2s)
-                                {
-                                    Qtemp.Add((q1, d2));
-                                    VgTransitions.Add(((q1, q2), sigma, (q1, d2)));
-                                }
+                                violation ??= divergence;
+                                result.Add((origin, sigma, dead));
                             }
                         }
                     }
+
+                    Expand(left, right, second, synchronize: true);
+                    if (first != second) Expand(right, left, first, synchronize: false);
                 }
-
-                Qt.UnionWith(Qtemp);
-                if (Qtemp.Contains((dead, dead))) find = true;
             }
-
-            return find;
+            return violation;
         }
-
 
         /// <summary>
         /// Condenses an automaton by collapsing every strongly connected component (SCC) induced by transitions
@@ -458,8 +323,7 @@ namespace UltraDES
         /// <para>
         /// <b>Algorithm:</b> Flattens all transition origins and destinations via <see cref="AbstractState.Flatten"/>,
         /// extracts transitions with triggers in <paramref name="nonrelevant"/>, and computes their SCCs using
-        /// <see cref="TarjanSCC"/>. Each SCC is merged into a compound macro-state via
-        /// <see cref="AbstractState.MergeWith(AbstractState, bool)"/>, while states not incident to any nonrelevant
+        /// <see cref="TarjanSCC"/>. Each SCC is merged into a compound macro-state in one pass, while states not incident to any nonrelevant
         /// transition remain singleton flattened states. Every transition is then remapped to its origin and
         /// destination macro-states, discarding transitions whose trigger is in <paramref name="nonrelevant"/> and
         /// whose origin and destination coincide. The input collections are not mutated.
@@ -467,9 +331,8 @@ namespace UltraDES
         /// <para>
         /// <b>Complexity:</b> Let <c>|Q|</c> be the number of distinct flattened states appearing in
         /// <c>G.transitions</c> and <c>|delta|</c> be the total number of transitions. Computing SCCs via
-        /// <see cref="TarjanSCC"/> takes <c>O(|Q| * |delta_nr| + |Q|)</c> time, and remapping each transition scans
-        /// macro-states linearly in <c>O(|Q|)</c>, giving <c>O(|Q| * (|delta| + |Q|))</c> worst-case time and
-        /// <c>O(|Q| + |delta|)</c> space.
+        /// <see cref="TarjanSCC"/> and indexing the macro-state of each member takes expected
+        /// <c>O(|Q| + |delta|)</c> time and space.
         /// </para>
         /// <para>
         /// Reference: Tarjan (1972) for strongly connected components decomposition.
@@ -478,23 +341,23 @@ namespace UltraDES
         public static (IEnumerable<Transition> transitions, AbstractState initial) StronglyConnectedComponentsAutomaton((List<Transition> transitions, AbstractState initial) G, HashSet<AbstractEvent> nonrelevant)
         {
             var trans = G.transitions.Select(t => (Transition) (t.Origin.Flatten, t.Trigger, t.Destination.Flatten)).ToList();
-            var states = trans.SelectMany(t => new[] { t.Origin, t.Destination }).Distinct().ToArray();
-            var partitions = TarjanSCC(trans.Where(t => nonrelevant.Contains(t.Trigger)).ToList());
-            var macroStates = partitions.Select(p => p.Aggregate((a, b) => a.MergeWith(b))).ToList();
-            macroStates.AddRange(states.Except(partitions.SelectMany(p => p)).Select(q => q.Flatten));
+            var macro = new Dictionary<AbstractState, AbstractState>();
+            foreach (var component in TarjanSCC(trans.Where(t => nonrelevant.Contains(t.Trigger))))
+            {
+                var state = component.Count == 1 ? component[0] : new CompoundState(component.ToArray());
+                foreach (var member in component) macro.Add(member, state);
+            }
 
-            var initial = macroStates.Single(q => q == G.initial.Flatten || (q is AbstractCompoundState state && state.S.Contains(G.initial.Flatten)));
-
-            var transitions = new List<Transition>();
+            var transitions = new List<Transition>(trans.Count);
             foreach (var t in trans)
             {
-                var origin = macroStates.Single(q => q == t.Origin || (q is AbstractCompoundState state && state.S.Contains(t.Origin)));
-                var destination = macroStates.Single(q => q == t.Destination || (q is AbstractCompoundState state && state.S.Contains(t.Destination)));
-                if (!nonrelevant.Contains(t.Trigger) || (origin != destination))
-                {
+                if (!macro.TryGetValue(t.Origin, out var origin)) macro.Add(t.Origin, origin = t.Origin);
+                if (!macro.TryGetValue(t.Destination, out var destination)) macro.Add(t.Destination, destination = t.Destination);
+                if (!nonrelevant.Contains(t.Trigger) || origin != destination)
                     transitions.Add((origin, t.Trigger, destination));
-                }
             }
+            if (!macro.TryGetValue(G.initial.Flatten, out var initial))
+                throw new InvalidOperationException("The initial state does not occur in the transition list.");
 
             return (transitions, initial);
         }
@@ -504,9 +367,7 @@ namespace UltraDES
         /// <paramref name="transitions"/> using Tarjan's depth-first search algorithm.
         /// </summary>
         /// <param name="transitions">
-        /// The sequence of directed transitions defining the graph. Must not be <c>null</c>. Note that this sequence is
-        /// enumerated once initially and once per distinct state, so callers should pass a materialized collection if
-        /// re-enumeration is costly.
+        /// The sequence of directed transitions defining the graph. Must not be <c>null</c>. The sequence is enumerated once.
         /// </param>
         /// <returns>
         /// A newly allocated <see cref="List{T}"/> of SCCs (each a <see cref="List{T}"/> of
@@ -519,18 +380,13 @@ namespace UltraDES
         /// </exception>
         /// <remarks>
         /// <para>
-        /// <b>Algorithm:</b> Performs recursive depth-first search across all distinct states referenced by
+        /// <b>Algorithm:</b> Performs iterative depth-first search across all distinct states referenced by
         /// <paramref name="transitions"/>, assigning each state a discovery index and maintaining its low-link value
         /// and an active DFS stack. Whenever a root state satisfies <c>index[v] == lowlink[v]</c>, all states down to
         /// <c>v</c> are popped from the stack to form one SCC.
         /// </para>
         /// <para>
-        /// <b>Complexity:</b> Unlike an adjacency-list implementation with an <c>O(1)</c> on-stack flag, this
-        /// implementation locates outgoing transitions of each vertex by scanning <paramref name="transitions"/>
-        /// linearly and tests stack membership via <see cref="Stack{T}.Contains(T)"/>. Consequently, worst-case time
-        /// complexity is <c>O(|V| * |E| + |V|)</c>, where <c>|V|</c> is the number of distinct incident states and
-        /// <c>|E|</c> is the number of transitions, and auxiliary space complexity is <c>O(|V|)</c> plus up to
-        /// <c>O(|V|)</c> recursion stack depth.
+        /// <b>Complexity:</b> Expected <c>O(|V| + |E|)</c> time and space using indexed adjacency lists.
         /// </para>
         /// <para>
         /// Reference: R. E. Tarjan, "Depth-First Search and Linear Graph Algorithms",
@@ -539,64 +395,8 @@ namespace UltraDES
         /// </remarks>
         public static List<List<AbstractState>> TarjanSCC(IEnumerable<Transition> transitions)
         {
-            var components = new List<List<AbstractState>>();
-            var stateIndex = new Dictionary<AbstractState, int>();
-            var stateLowlink = new Dictionary<AbstractState, int>();
-            var states = transitions.SelectMany(t => new[] { t.Origin, t.Destination }).Distinct().ToArray();
-            
-            var index = 0;
-            var S = new Stack<AbstractState>();
-
-            void StrongConnect(AbstractState v)
-            {
-                // Set the depth index for v to the smallest unused index
-                stateIndex.Add(v, index);
-                stateLowlink.Add(v, index);
-
-                index = index + 1;
-                S.Push(v);
-
-                // Consider successors of v
-                foreach (var w in transitions.Where(t => t.Origin == v).Select(t => t.Destination))
-                {
-                    if (!stateIndex.ContainsKey(w))
-                    {
-                        // Successor w has not yet been visited; recurse on it
-                        StrongConnect(w);
-                        stateLowlink[v] = (int) Math.Min(stateLowlink[v], stateLowlink[w]);
-                    }
-                    else if (S.Contains(w))
-                    {
-                        // Successor w is in stack S and hence in the current SCC
-                        // If w is not on stack, then (v, w) is a cross-edge in the DFS tree and must be ignored
-                        // Note: The next line may look odd - but is correct.
-                        // It says w.index not w.lowlink; that is deliberate and from the original paper
-                        stateLowlink[v] = (int)Math.Min(stateLowlink[v], stateIndex[w]);
-                    }
-                }
-
-                // If v is a root node, pop the stack and generate an SCC
-                if (stateIndex[v] != stateLowlink[v]) return;
-                {
-                    var component = new List<AbstractState>();
-                    AbstractState w;
-                    do
-                    {
-                        w = S.Pop();
-                        component.Add(w);
-                    } while (w != v);
-                    components.Add(component);
-                }
-
-            }
-
-            foreach (var s in states)
-            {
-                if (!stateIndex.ContainsKey(s)) StrongConnect(s);
-            }
-
-            return components;
+            return transitions.Select(t => (t.Origin, t.Destination))
+                .StronglyConnectedComponents((a, b) => a == b);
         }
-        
     }
 }

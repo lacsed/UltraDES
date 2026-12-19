@@ -160,7 +160,65 @@ namespace UltraDES.Optimization
                 rowIdx++;
             }
 
-            // Compute initial Phase II reduced costs and objective value.
+            return Optimize(tableau, basis, c, warmStart: false)!;
+        }
+
+        // Retain only column indices in the search heap. Reconstruct B^-1[A | b] for the child
+        // without artificial variables. A new bound inserts one slack among the existing columns.
+        internal static StructuralLpResult SolveMinWithBasis(
+            StructuralRational[,] a, StructuralRational[] b, StructuralRational[] c,
+            int[] parentBasis, int insertedSlack = -1)
+        {
+            int m = a.GetLength(0);
+            int n = a.GetLength(1);
+            int rows = parentBasis.Length + (insertedSlack >= 0 ? 1 : 0);
+            if (rows > m || rows > n || insertedSlack >= n || b.Length != m || c.Length != n)
+                return SolveMin(a, b, c);
+
+            var tableau = new StructuralRational[m, n + 1];
+            var basis = new int[rows];
+            for (int i = 0; i < m; i++)
+            {
+                for (int j = 0; j < n; j++) tableau[i, j] = a[i, j];
+                tableau[i, n] = b[i];
+            }
+
+            for (int i = 0; i < rows; i++)
+            {
+                int col = i == parentBasis.Length ? insertedSlack : parentBasis[i];
+                if (i < parentBasis.Length && insertedSlack >= 0 && col >= insertedSlack) col++;
+                if ((uint)col >= (uint)n) return SolveMin(a, b, c);
+                int pivot = i;
+                while (pivot < m && tableau[pivot, col].IsZero) pivot++;
+                if (pivot == m) return SolveMin(a, b, c);
+                if (pivot != i)
+                {
+                    for (int j = 0; j <= n; j++)
+                        (tableau[i, j], tableau[pivot, j]) = (tableau[pivot, j], tableau[i, j]);
+                }
+                Pivot(tableau, m, n, i, col);
+                basis[i] = col;
+            }
+
+            // Phase I may have dropped dependent equations. Check the RHS too, since it changed.
+            if (rows < m)
+            {
+                for (int i = rows; i < m; i++)
+                    for (int j = 0; j <= n; j++)
+                        if (!tableau[i, j].IsZero) return SolveMin(a, b, c);
+                var reduced = new StructuralRational[rows, n + 1];
+                Array.Copy(tableau, reduced, reduced.Length);
+                tableau = reduced;
+            }
+            return Optimize(tableau, basis, c, warmStart: true) ?? SolveMin(a, b, c);
+        }
+
+        private static StructuralLpResult? Optimize(StructuralRational[,] tableau, int[] basis,
+            StructuralRational[] c, bool warmStart)
+        {
+            int keptCount = basis.Length;
+            int n = c.Length;
+            int rhsCol = n;
             var rc = new StructuralRational[n];
             var obj = StructuralRational.Zero;
             for (int i = 0; i < keptCount; i++)
@@ -180,6 +238,40 @@ namespace UltraDES.Optimization
                         val -= cb * tableau[i, j];
                 }
                 rc[j] = val;
+            }
+
+            // A bound changes the RHS but preserves dual feasibility. Dual Bland's rule picks
+            // the least-index infeasible basic variable and breaks minimum-ratio ties by column.
+            if (warmStart)
+            {
+                for (int j = 0; j < n; j++)
+                    if (rc[j].Sign < 0) return null;
+
+                while (true)
+                {
+                    int leave = -1;
+                    for (int i = 0; i < keptCount; i++)
+                        if (tableau[i, n].Sign < 0 && (leave < 0 || basis[i] < basis[leave]))
+                            leave = i;
+                    if (leave < 0) break;
+
+                    int enter = -1;
+                    StructuralRational bestRatio = default;
+                    for (int j = 0; j < n; j++)
+                    {
+                        var coefficient = tableau[leave, j];
+                        if (coefficient.Sign >= 0) continue;
+                        var ratio = rc[j] / -coefficient;
+                        if (enter < 0 || ratio < bestRatio)
+                        {
+                            enter = j;
+                            bestRatio = ratio;
+                        }
+                    }
+                    if (enter < 0) return new StructuralLpResult(StructuralLpStatus.Infeasible);
+                    PivotWithObjective(tableau, rc, ref obj, keptCount, n, leave, enter);
+                    basis[leave] = enter;
+                }
             }
 
             // Phase II iterations (Bland's rule).

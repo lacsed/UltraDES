@@ -32,13 +32,9 @@ partial class PetriNet : IDeterministicTransitionRelation<Marking, Transition>
         if (t is null) throw new ArgumentNullException(nameof(t));
         if (!_transitions.Contains(t)) return false;
 
-        foreach (var p in Inputs(t))
-        {
-            var weight = Weight(p, t);
-            var tokens = m[p];
-            if (tokens.HasValue && tokens.Value < weight)
-                return false;
-        }
+        if (_inputs.TryGetValue(t, out var inputs))
+            foreach (var (node, weight) in inputs)
+                if (m[(Place)node] < weight) return false; // Omega is never insufficient.
 
         return true;
     }
@@ -69,7 +65,17 @@ partial class PetriNet : IDeterministicTransitionRelation<Marking, Transition>
             return false;
         }
 
-        next = Fire(m, t);
+        var tokens = m.CopyTokens();
+        if (_inputs.TryGetValue(t, out var inputs))
+            foreach (var (node, weight) in inputs)
+                tokens[(Place)node] -= weight;
+        if (_outputs.TryGetValue(t, out var outputs))
+            foreach (var (node, weight) in outputs)
+            {
+                var place = (Place)node;
+                tokens[place] = (tokens.TryGetValue(place, out var count) ? count : 0u) + weight;
+            }
+        next = new Marking(tokens);
         return true;
     }
 

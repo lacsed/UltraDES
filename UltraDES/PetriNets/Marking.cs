@@ -128,8 +128,13 @@ namespace UltraDES.PetriNets
         {
             if (other is null) return false;
             if (ReferenceEquals(this, other)) return true;
-            // Same token count (or ω) in every place; like the indexer, a place absent from a marking counts as 0.
-            return _dic.Keys.Concat(other._dic.Keys).Distinct().All(p => this[p] == other[p]);
+            foreach (var entry in _dic)
+                if (entry.Value != (other._dic.TryGetValue(entry.Key, out var value) ? value : 0u))
+                    return false;
+            foreach (var entry in other._dic)
+                if (entry.Value != 0u && !_dic.TryGetValue(entry.Key, out _))
+                    return false;
+            return true;
         }
 
         /// <summary>
@@ -185,7 +190,9 @@ namespace UltraDES.PetriNets
         /// is not explicitly present in this marking.
         /// </value>
         /// <exception cref="ArgumentNullException">Thrown when <paramref name="p"/> is <c>null</c>.</exception>
-        public uint? this[Place p] => _dic.ContainsKey(p) ? _dic[p] : 0u;
+        public uint? this[Place p] => _dic.TryGetValue(p, out var value) ? value : 0u;
+
+        internal Dictionary<Place, uint?> CopyTokens() => new Dictionary<Place, uint?>(_dic);
 
         /// <summary>
         /// Returns a new <see cref="Marking"/> identical to this instance except that place <paramref name="p"/> is

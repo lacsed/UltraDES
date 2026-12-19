@@ -8,7 +8,7 @@ using System.Runtime.Serialization.Formatters.Binary;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
-using Newtonsoft.Json.Linq;
+using Newtonsoft.Json;
 
 namespace UltraDES;
 
@@ -37,10 +37,8 @@ partial class DeterministicFiniteAutomaton
     /// <remarks>
     /// <para>
     /// Not cached; regenerated on every access without mutating this automaton. States in <see cref="States"/> and
-    /// events in <see cref="Events"/> are assigned sequential zero-based integer <c>Id</c> attributes, and
-    /// <c>&lt;InitialState Id="0" /&gt;</c> is always emitted (assuming the initial state is yielded first by
-    /// <see cref="States"/>; for an empty automaton, <c>&lt;InitialState Id="0" /&gt;</c> is still emitted even though
-    /// <c>&lt;States&gt;</c> is empty).
+    /// events in <see cref="Events"/> are assigned sequential zero-based integer <c>Id</c> attributes.
+    /// The <c>&lt;InitialState&gt;</c> element has no <c>Id</c> for an empty automaton.
     /// </para>
     /// <para>
     /// Worst-case time complexity is O(|Q| * |Sigma| * n * log |Sigma|) across n components (dominated by enumerating
@@ -140,10 +138,8 @@ partial class DeterministicFiniteAutomaton
     /// validated before returning.
     /// </para>
     /// <para>
-    /// For legacy payloads, time and space complexity are linear in the file size. For <c>ULDS</c> v1 files, stream
-    /// decoding is linear in the file size, followed by constructing the single-component automaton in
-    /// O(|delta| * (|Q| + |Sigma|)) worst-case time (parallelized according to <see cref="Multicore"/>) and
-    /// O(|Q| + |Sigma| + |delta|) space (or O(|Q| * |Sigma|) when <see cref="UseDiskStorage"/> is <c>true</c>).
+    /// Legacy decoding is linear in the file size. The <c>ULDS</c> v1 reader indexes states and events once
+    /// and retains declared events even when no transition uses them.
     /// </para>
     /// </remarks>
     public static DFA DeserializeAutomaton(string filepath)
@@ -202,7 +198,7 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Internal test hook to simulate runtimes where <c>BinaryFormatter</c> is disabled or unavailable.
+    /// Internal test hook to force the legacy writer fallback. Reads always use the allow-listed decoder.
     /// </summary>
     [ThreadStatic]
     internal static bool ForceLegacyBinaryFallback;
@@ -286,8 +282,7 @@ partial class DeterministicFiniteAutomaton
     }
 
     /// <summary>
-    /// Deserializes an automaton from a legacy <c>BinaryFormatter</c> (<c>[MS-NRBF]</c>) binary file, matching the
-    /// legacy behavior of UltraDES versions prior to <c>ULDS</c> v1.
+    /// Deserializes an automaton from a legacy <c>BinaryFormatter</c> (<c>[MS-NRBF]</c>) binary file.
     /// </summary>
     /// <param name="filepath">The path of the legacy binary file to read. Must not be <c>null</c>.</param>
     /// <returns>
@@ -308,25 +303,13 @@ partial class DeterministicFiniteAutomaton
     /// <exception cref="NotSupportedException">
     /// Thrown when <paramref name="filepath"/> is in an invalid path format.
     /// </exception>
-    /// <exception cref="SerializationException">
-    /// Thrown when <c>BinaryFormatter</c> is enabled and the file is not a valid <c>BinaryFormatter</c> stream or
-    /// deserialization fails.
-    /// </exception>
     /// <exception cref="InvalidDataException">
-    /// Thrown on runtimes without <c>BinaryFormatter</c> (via the safe <c>NrbfDecoder</c> fallback) when the payload is
-    /// malformed, references a type outside the allow-list, or fails structural validation.
-    /// </exception>
-    /// <exception cref="InvalidCastException">
-    /// Thrown when <c>BinaryFormatter</c> is enabled and the deserialized root object is not a
-    /// <see cref="DeterministicFiniteAutomaton"/>.
+    /// Thrown when the payload is malformed, references a type outside the allow-list, or fails structural validation.
     /// </exception>
     /// <remarks>
     /// <para>
-    /// Obsolete and unsafe on untrusted input when <c>BinaryFormatter</c> is enabled. Calls <c>BinaryFormatter</c>
-    /// first where available and enabled; when <c>BinaryFormatter</c> throws <see cref="NotSupportedException"/>
-    /// (including <see cref="PlatformNotSupportedException"/> on .NET 9+), automatically falls back to
-    /// <c>System.Formats.Nrbf.NrbfDecoder</c> via an allow-listed materializer (<c>LegacyBinaryReader</c>) on a
-    /// freshly opened stream.
+    /// Uses the same allow-listed NRBF reader as <see cref="DeserializeAutomaton(string)"/>, even when
+    /// <c>BinaryFormatter</c> is explicitly enabled by the caller.
     /// </para>
     /// <para>
     /// Prefer <see cref="DeserializeAutomaton(string)"/>, which reads both legacy files and <c>ULDS</c> v1 files
@@ -340,22 +323,8 @@ partial class DeterministicFiniteAutomaton
         if (filepath is null)
             throw new ArgumentNullException(nameof(filepath));
 
-        if (!ForceLegacyBinaryFallback)
-        {
-            using var stream = new FileStream(filepath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            try
-            {
-                IFormatter formatter = new BinaryFormatter();
-                return (DFA)formatter.Deserialize(stream);
-            }
-            catch (NotSupportedException)
-            {
-                // BinaryFormatter is disabled (.NET 8 default) or removed (.NET 9+): fall back to safe NRBF decoding.
-            }
-        }
-
-        using var fallbackStream = new FileStream(filepath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        return LegacyBinaryReader.ReadAutomaton(fallbackStream);
+        using var stream = new FileStream(filepath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return LegacyBinaryReader.ReadAutomaton(stream);
     }
 
     /// <summary>
@@ -493,11 +462,13 @@ partial class DeterministicFiniteAutomaton
             transitions.Add(new Transition(states[originIdx], events[eventIdx], states[destIdx]));
         }
 
-        if (stateCount == 0)
-            return new DFA(0) { Name = name, _eventsUnion = events, Size = 0 };
-
-        return new DFA(transitions, states[initialStateIndex], name);
+        return stateCount == 0
+            ? EmptyFromAlphabet(name, events)
+            : FromTransitionList(transitions, states[initialStateIndex], name, events);
     }
+
+    private static DFA EmptyFromAlphabet(string name, AbstractEvent[] alphabet) =>
+        new DFA(0) { Name = name, _eventsUnion = alphabet, Size = 0 };
 
     private static void WriteBinaryEvent(BinaryWriter writer, AbstractEvent ev)
     {
@@ -654,10 +625,8 @@ partial class DeterministicFiniteAutomaton
     /// transition-based constructor, non-initial states with no incident transitions are omitted from the state set.
     /// </para>
     /// <para>
-    /// Parsing runs in O(L + |Q| + |delta|) time and space (where L is the character length of the file), and
-    /// constructing the automaton takes O(|delta| * (|Q| + |Sigma|)) worst-case time (parallelized according to
-    /// <see cref="Multicore"/>) and O(|Q| + |Sigma| + |delta|) space (or O(|Q| * |Sigma|) when
-    /// <see cref="UseDiskStorage"/> is <c>true</c>).
+    /// Parsing and indexing use O(L + |Q| + |delta|) space, where L is the character length of the file,
+    /// excluding the resulting adjacency matrix.
     /// </para>
     /// </remarks>
     public static DFA FromAdsFile(string adsStr)
@@ -690,9 +659,7 @@ partial class DeterministicFiniteAutomaton
     /// states with no incident transitions are omitted by the transition-based constructor.
     /// </para>
     /// <para>
-    /// Worst-case time complexity is O(L + |Q| + |delta| * (|Q| + |Sigma|)) (where L is the length of
-    /// <paramref name="adsStr"/>), and space complexity is O(L + |Q| + |Sigma| + |delta|) (or O(L + |Q| * |Sigma|)
-    /// when <see cref="UseDiskStorage"/> is <c>true</c>).
+    /// Parsing and indexing use the same storage as <see cref="FromAdsFile(string)"/>.
     /// </para>
     /// </remarks>
     public static DFA FromAdsString(string adsStr)
@@ -824,7 +791,7 @@ partial class DeterministicFiniteAutomaton
             transitions.Add(new Transition(vStateSet[origin], evs[label], vStateSet[destination]));
         }
 
-        return new DFA(transitions, vStateSet[0], vName);
+        return FromTransitionList(transitions, vStateSet[0], vName, null);
     }
 
     /// <summary>
@@ -862,9 +829,8 @@ partial class DeterministicFiniteAutomaton
     /// transition-based constructor.
     /// </para>
     /// <para>
-    /// Single-pass parsing takes O(L + |Q| + |delta|) time and space (where L is the file length), and constructing
-    /// the automaton takes O(|delta| * (|Q| + |Sigma|)) worst-case time and O(|Q| + |Sigma| + |delta|) space (or
-    /// O(|Q| * |Sigma|) when <see cref="UseDiskStorage"/> is <c>true</c>).
+    /// Parsing buffers unresolved transitions until all state names are known, then builds the adjacency
+    /// matrix using state and event indices.
     /// </para>
     /// </remarks>
     public static DFA FromFsmFile(string fileName)
@@ -907,9 +873,7 @@ partial class DeterministicFiniteAutomaton
     /// are omitted by the transition-based constructor.
     /// </para>
     /// <para>
-    /// Worst-case time complexity is O(L + |Q| + |delta| * (|Q| + |Sigma|)) (where L is the length of
-    /// <paramref name="fsmStr"/>), and space complexity is O(|Q| + |Sigma| + |delta|) (or O(|Q| * |Sigma|) when
-    /// <see cref="UseDiskStorage"/> is <c>true</c>).
+    /// Parsing and indexing use O(|Q| + |Sigma| + |delta|) auxiliary space.
     /// </para>
     /// </remarks>
     public static DFA FromFsmString(string fsmStr, string name)
@@ -1005,7 +969,9 @@ partial class DeterministicFiniteAutomaton
             transitionsList.Add(new Transition(statesList[origin], ev, destinationState));
         }
 
-        return new DFA(transitionsList, initialState, automatonName);
+        return initialState == null
+            ? EmptyFromAlphabet(automatonName, Array.Empty<AbstractEvent>())
+            : FromTransitionList(transitionsList, initialState, automatonName, null);
     }
 
     /// <summary>
@@ -1057,10 +1023,8 @@ partial class DeterministicFiniteAutomaton
     /// with no incident edges are omitted by the transition-based constructor.
     /// </para>
     /// <para>
-    /// Worst-case time complexity across all components is
-    /// O(|Sigma| + sum_i (|Q_i| + |delta_i| * (|Q_i| + |Sigma_i|))), and space complexity is
-    /// O(|Sigma| + sum_i (|Q_i| + |delta_i|)) (or O(|Sigma| + sum_i |Q_i| * |Sigma_i|) when
-    /// <see cref="UseDiskStorage"/> is <c>true</c>).
+    /// The parser indexes event declarations once for the module and builds each component using only
+    /// its own edge labels.
     /// </para>
     /// </remarks>
     public static void FromWmodFile(string filename, out List<DFA> plants, out List<DFA> specs)
@@ -1099,9 +1063,7 @@ partial class DeterministicFiniteAutomaton
     /// transitions.
     /// </exception>
     /// <remarks>
-    /// Uses the same streaming Wmod parser and mapping rules as <see cref="FromWmodFile"/>. Worst-case time
-    /// complexity across all components is O(|Sigma| + sum_i (|Q_i| + |delta_i| * (|Q_i| + |Sigma_i|))), and space
-    /// complexity is O(|Sigma| + sum_i (|Q_i| + |delta_i|)).
+    /// Uses the same streaming Wmod parser and mapping rules as <see cref="FromWmodFile"/>.
     /// </remarks>
     public static void FromWmodString(string wmodStr, out List<DFA> plants, out List<DFA> specs)
     {
@@ -1119,7 +1081,6 @@ partial class DeterministicFiniteAutomaton
     {
         plants = new List<DFA>();
         specs = new List<DFA>();
-        var vEvents = new List<AbstractEvent>();
         var vEventsMap = new Dictionary<string, AbstractEvent>();
 
         if (!reader.ReadToFollowing("EventDeclList"))
@@ -1138,7 +1099,6 @@ partial class DeterministicFiniteAutomaton
                     ? UltraDES.Controllability.Controllable
                     : UltraDES.Controllability.Uncontrollable);
 
-            vEvents.Add(ev);
             vEventsMap.Add(vName, ev);
         }
 
@@ -1202,7 +1162,8 @@ partial class DeterministicFiniteAutomaton
                 }
             }
 
-            var G = new DFA(transitions, states[initial], DName);
+            // Event declarations are module-wide; only edge labels belong to this component.
+            var G = FromTransitionList(transitions, states[initial], DName, null);
             if (vKind == "PLANT")
                 plants.Add(G);
             else
@@ -1252,9 +1213,8 @@ partial class DeterministicFiniteAutomaton
     /// transitions are omitted by the transition-based constructor.
     /// </para>
     /// <para>
-    /// Worst-case time complexity is O(|Q| + |Sigma| + |delta| * (|Q| + |Sigma|)), and space complexity is
-    /// O(|Q| + |Sigma| + |delta|) (plus the XML DOM tree, or O(|Q| * |Sigma|) when <see cref="UseDiskStorage"/> is
-    /// <c>true</c>).
+    /// Declared events are retained even if unused. An empty automaton has an empty <c>&lt;InitialState&gt;</c>
+    /// element; the historical placeholder <c>Id="0"</c> is also accepted.
     /// </para>
     /// </remarks>
     public static DFA FromXMLFile(string filePath, bool stateName = true) =>
@@ -1283,10 +1243,7 @@ partial class DeterministicFiniteAutomaton
     /// </exception>
     /// <remarks>
     /// Parses <paramref name="xmlStr"/> via <see cref="XDocument.Parse(string)"/> using the same schema and
-    /// construction rules as <see cref="FromXMLFile(string, bool)"/>. Non-initial states with no incident transitions
-    /// are omitted by the transition-based constructor. Worst-case time complexity is
-    /// O(|Q| + |Sigma| + |delta| * (|Q| + |Sigma|)), and space complexity is O(|Q| + |Sigma| + |delta|) plus the XML
-    /// DOM tree.
+    /// construction rules as <see cref="FromXMLFile(string, bool)"/>.
     /// </remarks>
     public static DFA FromXMLString(string xmlStr, bool stateName = true) =>
         XMLtoAutomaton(stateName, XDocument.Parse(xmlStr));
@@ -1342,8 +1299,11 @@ partial class DeterministicFiniteAutomaton
         var initials = root.Elements("InitialState").ToArray();
         if (initials.Length != 1)
             throw new FormatException($"Invalid XML automaton: expected exactly one <InitialState> but found {initials.Length}.");
-        var initialId = Attr(initials[0], "Id");
-        if (!vStates.TryGetValue(initialId, out var vInitial))
+        // Older writers emitted Id="0" even when the state set was empty.
+        var initialId = initials[0].Attribute("Id")?.Value;
+        var empty = vStates.Count == 0 && (initialId == null || initialId == "0");
+        AbstractState vInitial = null;
+        if (!empty && (initialId == null || !vStates.TryGetValue(initialId, out vInitial)))
             throw new FormatException($"Invalid XML automaton: the initial state Id '{initialId}' does not exist.");
 
         var vTransitions = new List<Transition>();
@@ -1361,7 +1321,9 @@ partial class DeterministicFiniteAutomaton
             vTransitions.Add(new Transition(o, ev, d));
         }
 
-        return new DFA(vTransitions, vInitial, vName);
+        return vInitial == null
+            ? EmptyFromAlphabet(vName, vEvents.Values.ToArray())
+            : FromTransitionList(vTransitions, vInitial, vName, vEvents.Values);
     }
 
     /// <summary>
@@ -1875,9 +1837,8 @@ partial class DeterministicFiniteAutomaton
     /// <c>:accepting</c>) and edges. Does not mutate the input automata.
     /// </para>
     /// <para>
-    /// <b>Side effect:</b> Calls <see cref="GC.Collect()"/> after closing the output file. Both
-    /// <paramref name="plants"/> and <paramref name="specifications"/> are iterated twice (once to build the event
-    /// union and once to emit components).
+    /// Both <paramref name="plants"/> and <paramref name="specifications"/> are iterated twice (once to build the
+    /// event union and once to emit components).
     /// </para>
     /// <para>
     /// Worst-case time complexity across M total automata is
@@ -1896,8 +1857,6 @@ partial class DeterministicFiniteAutomaton
 
         using (var writer = XmlWriter.Create(filename, settings))
             AutomatonToWmod(plants, specifications, moduleName, writer);
-
-        GC.Collect();
     }
 
     /// <summary>
@@ -1927,8 +1886,7 @@ partial class DeterministicFiniteAutomaton
     /// </exception>
     /// <remarks>
     /// Uses the same Wmod XML structure as <see cref="ToWmodFile"/> without mutating the input automata.
-    /// <b>Side effect:</b> Invokes <see cref="GC.Collect()"/> before returning, and enumerates both
-    /// <paramref name="plants"/> and <paramref name="specifications"/> twice. Worst-case time complexity across M
+    /// Enumerates both <paramref name="plants"/> and <paramref name="specifications"/> twice. Worst-case time complexity across M
     /// total automata is O(M * |Sigma_total| + sum_i |Q_i| * |Sigma_i| * n_i * log |Sigma_i|), and space complexity is
     /// O(|Sigma_total| + sum_i (|Q_i| + |delta_i|)) for the output string.
     /// </remarks>
@@ -1945,7 +1903,6 @@ partial class DeterministicFiniteAutomaton
         using (var writer = XmlWriter.Create(xmlStr, settings))
             AutomatonToWmod(plants, specifications, moduleName, writer);
 
-        GC.Collect();
         return xmlStr.ToString();
     }
 
@@ -2067,13 +2024,11 @@ partial class DeterministicFiniteAutomaton
     /// <exception cref="IOException">Thrown when an I/O error occurs while creating or writing the file.</exception>
     /// <remarks>
     /// <para>
-    /// Writes a UTF-8, tab-indented, CRLF-delimited XML document using the same schema and
-    /// <c>&lt;InitialState Id="0" /&gt;</c> convention as <see cref="ToXML"/>, readable back via
+    /// Writes a UTF-8, tab-indented, CRLF-delimited XML document using the same schema as <see cref="ToXML"/>, readable back via
     /// <see cref="FromXMLFile(string, bool)"/>. Does not mutate this automaton.
     /// </para>
     /// <para>
-    /// <b>Side effect:</b> Invokes <see cref="GC.Collect()"/> twice after closing the output file. Worst-case time
-    /// complexity is O(|Q| * |Sigma| * n * log |Sigma|) across n components, and auxiliary space complexity is
+    /// Worst-case time complexity is O(|Q| * |Sigma| * n * log |Sigma|) across n components, and auxiliary space complexity is
     /// O(|Q| + |Sigma|) for the state and event ID dictionaries.
     /// </para>
     /// </remarks>
@@ -2088,9 +2043,6 @@ partial class DeterministicFiniteAutomaton
 
         using (var writer = XmlWriter.Create(filepath, settings))
             AutomatonToXML(writer);
-
-        GC.Collect();
-        GC.Collect();
     }
 
     /// <summary>
@@ -2117,7 +2069,9 @@ partial class DeterministicFiniteAutomaton
         writer.WriteEndElement(); // End States
 
         writer.WriteStartElement("InitialState");
-        writer.WriteAttributeString("Id", "0");
+        var initial = InitialState;
+        if (initial != null)
+            writer.WriteAttributeString("Id", stateDic[initial].ToString());
         writer.WriteEndElement();
 
         writer.WriteStartElement("Events");
@@ -2203,16 +2157,13 @@ partial class DeterministicFiniteAutomaton
     /// </exception>
     /// <exception cref="IOException">Thrown when an I/O error occurs while creating or writing the file.</exception>
     /// <remarks>
-    /// Formats the full JSON text in memory via
-    /// <see cref="ToJsonString(IEnumerable{DeterministicFiniteAutomaton})"/> and writes it as UTF-8 without BOM. Does
-    /// not mutate the input automata. Complexity matches
-    /// <see cref="ToJsonString(IEnumerable{DeterministicFiniteAutomaton})"/>.
+    /// Streams the same JSON as <see cref="ToJsonString(IEnumerable{DeterministicFiniteAutomaton})"/> directly
+    /// to the file as UTF-8 without BOM. Does not mutate the input automata.
     /// </remarks>
     public static void ToJsonFile(string filepath, IEnumerable<DFA> automata)
     {
-        var json = ToJsonString(automata);
         using var sw = new StreamWriter(filepath, false);
-        sw.Write(json);
+        WriteJsonAutomata(sw, automata);
     }
 
     /// <summary>
@@ -2252,75 +2203,91 @@ partial class DeterministicFiniteAutomaton
     /// </exception>
     /// <remarks>
     /// <para>
-    /// For each automaton, assigns sequential zero-based integer IDs to materialized <see cref="States"/> and
+    /// For each automaton, assigns sequential zero-based integer IDs to <see cref="States"/> and
     /// <see cref="Events"/>, records <c>marking</c> as <c>"marked"</c>/<c>"unmarked"</c> and <c>controllability</c> as
-    /// <c>"controllable"</c>/<c>"uncontrollable"</c>, stores <c>initial_state</c> as the state index (<c>-1</c> if the
+    /// <c>"controllable"</c>/<c>"uncontrollable"</c>, stores <c>initial_state</c> as the state index (<c>null</c> if the
     /// automaton is empty), and emits each transition by looking up its origin, trigger, and destination indices. Does
     /// not mutate the input automata.
     /// </para>
     /// <para>
-    /// Because each transition resolves its origin, trigger, and destination indices via linear
-    /// <see cref="Array.IndexOf{T}(T[], T)"/> scans, worst-case time complexity is
-    /// O(sum_i (|Q_i| * |Sigma_i| * n_i * log |Sigma_i| + |delta_i| * (|Q_i| + |Sigma_i|))), and space complexity is
-    /// O(sum_i (|Q_i| + |Sigma_i| + |delta_i|)) for the JSON DOM and output string.
+    /// Apart from enumeration and the output text, writing uses O(|Q| + |Sigma|) auxiliary space per automaton
+    /// and an expected constant number of dictionary lookups per transition.
     /// </para>
     /// </remarks>
     public static string ToJsonString(IEnumerable<DFA> automata)
     {
-        var elements = new JArray();
-        foreach (var G in automata)
+        using var output = new StringWriter();
+        WriteJsonAutomata(output, automata);
+        return output.ToString();
+    }
+
+    private static void WriteJsonAutomata(TextWriter output, IEnumerable<DFA> automata)
+    {
+        using var writer = new JsonTextWriter(output) { Formatting = Newtonsoft.Json.Formatting.Indented };
+        writer.WriteStartArray();
+        foreach (var automaton in automata)
         {
-            var states = G.States.ToArray();
-            var events = G.Events.ToArray();
-            var aut = new JObject
-            {
-                ["name"] = G.Name
-            };
+            writer.WriteStartObject();
+            writer.WritePropertyName("name");
+            writer.WriteValue(automaton.Name);
 
-            var jstates = new JArray();
-            for (var i = 0; i < states.Length; i++)
+            var stateIndex = new Dictionary<AbstractState, int>();
+            writer.WritePropertyName("states");
+            writer.WriteStartArray();
+            foreach (var state in automaton.States)
             {
-                var s = new JObject
-                {
-                    ["name"] = states[i].ToString(),
-                    ["marking"] = states[i].IsMarked ? "marked" : "unmarked",
-                    ["id"] = i
-                };
-                jstates.Add(s);
+                var id = stateIndex.Count;
+                stateIndex.Add(state, id);
+                writer.WriteStartObject();
+                writer.WritePropertyName("name");
+                writer.WriteValue(state.ToString());
+                writer.WritePropertyName("marking");
+                writer.WriteValue(state.IsMarked ? "marked" : "unmarked");
+                writer.WritePropertyName("id");
+                writer.WriteValue(id);
+                writer.WriteEndObject();
             }
-            aut["states"] = jstates;
-            aut["initial_state"] = Array.IndexOf(states, G.InitialState);
+            writer.WriteEndArray();
+            writer.WritePropertyName("initial_state");
+            var initial = automaton.InitialState;
+            if (initial == null) writer.WriteNull();
+            else writer.WriteValue(stateIndex[initial]);
 
-            var jevents = new JArray();
-            for (var i = 0; i < events.Length; i++)
+            var eventIndex = new Dictionary<AbstractEvent, int>();
+            writer.WritePropertyName("events");
+            writer.WriteStartArray();
+            foreach (var ev in automaton.Events)
             {
-                var ev = new JObject
-                {
-                    ["name"] = events[i].ToString(),
-                    ["controllability"] = events[i].IsControllable ? "controllable" : "uncontrollable",
-                    ["id"] = i
-                };
-                jevents.Add(ev);
+                var id = eventIndex.Count;
+                eventIndex.Add(ev, id);
+                writer.WriteStartObject();
+                writer.WritePropertyName("name");
+                writer.WriteValue(ev.ToString());
+                writer.WritePropertyName("controllability");
+                writer.WriteValue(ev.IsControllable ? "controllable" : "uncontrollable");
+                writer.WritePropertyName("id");
+                writer.WriteValue(id);
+                writer.WriteEndObject();
             }
-            aut["events"] = jevents;
+            writer.WriteEndArray();
 
-            var jtrans = new JArray();
-            foreach (var trans in G.Transitions)
+            writer.WritePropertyName("transitions");
+            writer.WriteStartArray();
+            foreach (var transition in automaton.Transitions)
             {
-                var t = new JObject
-                {
-                    ["origin"] = Array.IndexOf(states, trans.Origin),
-                    ["trigger"] = Array.IndexOf(events, trans.Trigger),
-                    ["destination"] = Array.IndexOf(states, trans.Destination)
-                };
-                jtrans.Add(t);
+                writer.WriteStartObject();
+                writer.WritePropertyName("origin");
+                writer.WriteValue(stateIndex[transition.Origin]);
+                writer.WritePropertyName("trigger");
+                writer.WriteValue(eventIndex[transition.Trigger]);
+                writer.WritePropertyName("destination");
+                writer.WriteValue(stateIndex[transition.Destination]);
+                writer.WriteEndObject();
             }
-            aut["transitions"] = jtrans;
-
-            elements.Add(aut);
+            writer.WriteEndArray();
+            writer.WriteEndObject();
         }
-
-        return elements.ToString();
+        writer.WriteEndArray();
     }
 
     /// <summary>
@@ -2351,67 +2318,187 @@ partial class DeterministicFiniteAutomaton
     /// <para>
     /// Parses and validates the entire JSON input immediately before returning. A state is marked if and only if its
     /// <c>marking</c> value is <c>"marked"</c>; an event is controllable if and only if its <c>controllability</c>
-    /// value is <c>"controllable"</c>. Duplicate state or event IDs within an automaton overwrite earlier entries;
-    /// non-initial states with no incident transitions are omitted by the transition-based constructor.
+    /// value is <c>"controllable"</c>. Duplicate state or event IDs within an automaton overwrite earlier entries.
+    /// Unused events are retained; non-initial states with no incident transitions are omitted. Empty automata
+    /// accept either <c>null</c> or the historical <c>-1</c> for <c>initial_state</c>.
     /// </para>
     /// <para>
-    /// Worst-case time complexity is O(L + sum_i |delta_i| * (|Q_i| + |Sigma_i|)) (where L is the length of
-    /// <paramref name="jsonStr"/>), and space complexity is O(L + sum_i (|Q_i| + |Sigma_i| + |delta_i|)).
+    /// The reader processes one automaton at a time, retaining its ID tables and transition references
+    /// until all properties are available. Property order does not matter.
     /// </para>
     /// </remarks>
     public static IEnumerable<DFA> FromJsonString(string jsonStr)
     {
-        // Eager: the whole text is parsed and validated here, not lazily during enumeration.
-        var elements = JArray.Parse(jsonStr);
-        var result = new List<DFA>(elements.Count);
-        foreach (var aut in elements)
-            result.Add(JsonToAutomaton(aut));
+        using var input = new StringReader(jsonStr);
+        return ReadJsonAutomata(input);
+    }
+
+    private static List<DFA> ReadJsonAutomata(TextReader input)
+    {
+        using var reader = new JsonTextReader(input) { DateParseHandling = DateParseHandling.None };
+        if (NextJsonToken(reader) != JsonToken.StartArray)
+            throw new JsonReaderException("Expected a JSON array of automata.");
+
+        var result = new List<DFA>();
+        while (ReadJsonObjectStart(reader))
+            result.Add(JsonToAutomaton(reader));
+
+        // Consume trailing comments and let JsonTextReader reject any additional content.
+        while (reader.Read()) { }
         return result;
     }
 
-    private static DFA JsonToAutomaton(JToken aut)
+    private static JsonToken NextJsonToken(JsonTextReader reader)
     {
-        static JToken Require(JToken token, string property) =>
-            (token as JObject)?[property]
-            ?? throw new FormatException($"Invalid JSON automaton: missing property '{property}'.");
+        while (reader.Read())
+            if (reader.TokenType != JsonToken.Comment) return reader.TokenType;
+        throw new JsonReaderException("Unexpected end of JSON input.");
+    }
 
-        static JArray RequireArray(JToken token, string property) =>
-            Require(token, property) as JArray
-            ?? throw new FormatException($"Invalid JSON automaton: property '{property}' must be an array.");
+    private static bool ReadJsonObjectStart(JsonTextReader reader) => NextJsonToken(reader) switch
+    {
+        JsonToken.StartObject => true,
+        JsonToken.EndArray => false,
+        _ => throw new FormatException("Invalid JSON automaton: expected an object in the array.")
+    };
 
-        static int Id(JToken token, string property) =>
-            int.TryParse(Require(token, property).ToString(), out var v)
-                ? v
-                : throw new FormatException($"Invalid JSON automaton: property '{property}' must be an integer.");
+    // Leave the reader on the property's value, or on EndObject when there are no more properties.
+    private static string ReadJsonProperty(JsonTextReader reader)
+    {
+        if (NextJsonToken(reader) == JsonToken.EndObject) return null;
+        if (reader.TokenType != JsonToken.PropertyName)
+            throw new JsonReaderException("Expected a JSON property name.");
+        var property = (string)reader.Value;
+        NextJsonToken(reader);
+        return property;
+    }
 
-        var states = new Dictionary<int, AbstractState>();
-        foreach (var s in RequireArray(aut, "states"))
-            states[Id(s, "id")] = new State(Require(s, "name").ToString(),
-                Require(s, "marking").ToString() == "marked" ? Marking.Marked : Marking.Unmarked);
+    private static FormatException MissingJsonProperty(string property) =>
+        new($"Invalid JSON automaton: missing property '{property}'.");
 
-        var events = new Dictionary<int, AbstractEvent>();
-        foreach (var ev in RequireArray(aut, "events"))
-            events[Id(ev, "id")] = new Event(Require(ev, "name").ToString(),
-                Require(ev, "controllability").ToString() == "controllable"
-                    ? UltraDES.Controllability.Controllable
-                    : UltraDES.Controllability.Uncontrollable);
+    private static int ReadJsonId(JsonTextReader reader, string property)
+    {
+        if (reader.Value is long number && number >= int.MinValue && number <= int.MaxValue)
+            return (int)number;
+        if (reader.Value is string text && int.TryParse(text, out var id)) return id;
+        throw new FormatException($"Invalid JSON automaton: property '{property}' must be an integer.");
+    }
 
-        AbstractState Lookup(int id) =>
-            states.TryGetValue(id, out var st) ? st : throw new FormatException($"Invalid JSON automaton: unknown state id {id}.");
+    private static string ReadJsonText(JsonTextReader reader)
+    {
+        if (reader.TokenType is JsonToken.StartObject or JsonToken.StartArray or JsonToken.StartConstructor)
+            throw new FormatException("Invalid JSON automaton: expected a scalar value.");
+        return reader.Value?.ToString() ?? string.Empty;
+    }
 
-        var initialState = Lookup(Id(aut, "initial_state"));
-        var name = Require(aut, "name").ToString();
-
-        var transitions = new List<Transition>();
-        foreach (var t in RequireArray(aut, "transitions"))
+    private static Dictionary<int, T> ReadJsonDeclarations<T>(JsonTextReader reader, string attribute,
+        Func<string, string, T> create)
+    {
+        var declarations = new Dictionary<int, T>();
+        while (ReadJsonObjectStart(reader))
         {
-            var trigger = Id(t, "trigger");
-            if (!events.TryGetValue(trigger, out var ev))
-                throw new FormatException($"Invalid JSON automaton: unknown event id {trigger}.");
-            transitions.Add(new Transition(Lookup(Id(t, "origin")), ev, Lookup(Id(t, "destination"))));
+            int? id = null;
+            string name = null, value = null;
+            while (ReadJsonProperty(reader) is string property)
+            {
+                if (property == "id") id = ReadJsonId(reader, property);
+                else if (property == "name") name = ReadJsonText(reader);
+                else if (property == attribute) value = ReadJsonText(reader);
+                else reader.Skip();
+            }
+            declarations[id ?? throw MissingJsonProperty("id")] = create(
+                name ?? throw MissingJsonProperty("name"), value ?? throw MissingJsonProperty(attribute));
+        }
+        return declarations;
+    }
+
+    private static List<(int Origin, int Trigger, int Destination)> ReadJsonTransitions(JsonTextReader reader)
+    {
+        var transitions = new List<(int, int, int)>();
+        while (ReadJsonObjectStart(reader))
+        {
+            int? origin = null, trigger = null, destination = null;
+            while (ReadJsonProperty(reader) is string property)
+            {
+                switch (property)
+                {
+                    case "origin": origin = ReadJsonId(reader, property); break;
+                    case "trigger": trigger = ReadJsonId(reader, property); break;
+                    case "destination": destination = ReadJsonId(reader, property); break;
+                    default: reader.Skip(); break;
+                }
+            }
+            transitions.Add((origin ?? throw MissingJsonProperty("origin"),
+                trigger ?? throw MissingJsonProperty("trigger"),
+                destination ?? throw MissingJsonProperty("destination")));
+        }
+        return transitions;
+    }
+
+    private static DFA JsonToAutomaton(JsonTextReader reader)
+    {
+        string name = null;
+        int? initialId = null;
+        var hasInitial = false;
+        Dictionary<int, AbstractState> states = null;
+        Dictionary<int, AbstractEvent> events = null;
+        List<(int Origin, int Trigger, int Destination)> pending = null;
+
+        while (ReadJsonProperty(reader) is string property)
+        {
+            if (property is ("states" or "events" or "transitions") && reader.TokenType != JsonToken.StartArray)
+                throw new FormatException($"Invalid JSON automaton: property '{property}' must be an array.");
+
+            switch (property)
+            {
+                case "name":
+                    name = ReadJsonText(reader);
+                    break;
+                case "initial_state":
+                    hasInitial = true;
+                    initialId = reader.TokenType == JsonToken.Null ? null : ReadJsonId(reader, property);
+                    break;
+                case "states":
+                    states = ReadJsonDeclarations<AbstractState>(reader, "marking", (label, marking) =>
+                        new State(label, marking == "marked" ? Marking.Marked : Marking.Unmarked));
+                    break;
+                case "events":
+                    events = ReadJsonDeclarations<AbstractEvent>(reader, "controllability", (label, controllability) =>
+                        new Event(label, controllability == "controllable"
+                            ? UltraDES.Controllability.Controllable
+                            : UltraDES.Controllability.Uncontrollable));
+                    break;
+                case "transitions":
+                    pending = ReadJsonTransitions(reader);
+                    break;
+                default:
+                    reader.Skip();
+                    break;
+            }
         }
 
-        return new DFA(transitions, initialState, name);
+        if (name == null) throw MissingJsonProperty("name");
+        if (states == null) throw MissingJsonProperty("states");
+        if (events == null) throw MissingJsonProperty("events");
+        if (!hasInitial) throw MissingJsonProperty("initial_state");
+        if (pending == null) throw MissingJsonProperty("transitions");
+
+        // Older writers used -1 for an empty automaton. It is still a valid ID in a non-empty one.
+        if (states.Count == 0 && pending.Count == 0 && (initialId == null || initialId == -1))
+            return EmptyFromAlphabet(name, events.Values.ToArray());
+
+        AbstractState Lookup(int id) => states.TryGetValue(id, out var state)
+            ? state : throw new FormatException($"Invalid JSON automaton: unknown state id {id}.");
+
+        var initial = Lookup(initialId ?? throw new FormatException("Invalid JSON automaton: expected an initial state ID."));
+        var transitions = new List<Transition>(pending.Count);
+        foreach (var (origin, trigger, destination) in pending)
+        {
+            if (!events.TryGetValue(trigger, out var ev))
+                throw new FormatException($"Invalid JSON automaton: unknown event id {trigger}.");
+            transitions.Add(new Transition(Lookup(origin), ev, Lookup(destination)));
+        }
+        return FromTransitionList(transitions, initial, name, events.Values);
     }
 
     /// <summary>
@@ -2445,13 +2532,12 @@ partial class DeterministicFiniteAutomaton
     /// Thrown when any parsed automaton defines nondeterministic transitions.
     /// </exception>
     /// <remarks>
-    /// Reads the entire file into memory and delegates to <see cref="FromJsonString(string)"/>. Worst-case time
-    /// complexity is O(L + sum_i |delta_i| * (|Q_i| + |Sigma_i|)) (where L is the file length), and space complexity
-    /// is O(L + sum_i (|Q_i| + |Sigma_i| + |delta_i|)).
+    /// Streams the file through the same eager parser as <see cref="FromJsonString(string)"/> without
+    /// retaining the full JSON text.
     /// </remarks>
     public static IEnumerable<DFA> FromJsonFile(string filepath)
     {
         using var sr = new StreamReader(filepath);
-        return FromJsonString(sr.ReadToEnd());
+        return ReadJsonAutomata(sr);
     }
 }

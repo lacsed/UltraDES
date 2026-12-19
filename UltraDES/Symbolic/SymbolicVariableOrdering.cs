@@ -1,5 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
+#if NET8_0_OR_GREATER
+using System.Runtime.InteropServices;
+#endif
 
 namespace UltraDES.Symbolic;
 
@@ -186,12 +189,22 @@ internal static class SymbolicVariableOrdering
     private static void BuildGraph(
         int n,
         int[][] eventAutomata,
-        out int[,] ndsm,
+        out Dictionary<int, int>[] ndsm,
         out int[][] neighbors,
         out int[] degrees,
         out List<int[]> components)
     {
-        ndsm = new int[n, n];
+        static void Increment(Dictionary<int, int> row, int vertex)
+        {
+#if NET8_0_OR_GREATER
+            CollectionsMarshal.GetValueRefOrAddDefault(row, vertex, out _)++;
+#else
+            row.TryGetValue(vertex, out var weight);
+            row[vertex] = weight + 1;
+#endif
+        }
+
+        ndsm = new Dictionary<int, int>[n];
         for (var e = 0; e < eventAutomata.Length; e++)
         {
             var auts = eventAutomata[e];
@@ -202,8 +215,9 @@ internal static class SymbolicVariableOrdering
                 for (var j = i + 1; j < len; j++)
                 {
                     var b = auts[j];
-                    ndsm[a, b]++;
-                    ndsm[b, a]++;
+                    if (a == b) continue;
+                    Increment(ndsm[a] ??= new Dictionary<int, int>(), b);
+                    Increment(ndsm[b] ??= new Dictionary<int, int>(), a);
                 }
             }
         }
@@ -212,15 +226,11 @@ internal static class SymbolicVariableOrdering
         degrees = new int[n];
         for (var i = 0; i < n; i++)
         {
-            var deg = 0;
-            for (var j = 0; j < n; j++)
-                if (j != i && ndsm[i, j] > 0) deg++;
-
-            degrees[i] = deg;
-            var adj = new int[deg];
-            var k = 0;
-            for (var j = 0; j < n; j++)
-                if (j != i && ndsm[i, j] > 0) adj[k++] = j;
+            var row = ndsm[i];
+            degrees[i] = row?.Count ?? 0;
+            var adj = degrees[i] == 0 ? Array.Empty<int>() : new int[degrees[i]];
+            row?.Keys.CopyTo(adj, 0);
+            Array.Sort(adj);
             neighbors[i] = adj;
         }
 
@@ -381,7 +391,7 @@ internal static class SymbolicVariableOrdering
     /// </summary>
     private static int[] ComputeWeightedCuthillMcKee(
         int n,
-        int[,] ndsm,
+        Dictionary<int, int>[] ndsm,
         int[][] neighbors,
         int[] degrees,
         List<int[]> components)
@@ -428,7 +438,7 @@ internal static class SymbolicVariableOrdering
                     unvisited.Sort((a, b) =>
                     {
                         // Descending edge weight to current node.
-                        var cmp = ndsm[current, b].CompareTo(ndsm[current, a]);
+                        var cmp = ndsm[current][b].CompareTo(ndsm[current][a]);
                         if (cmp != 0) return cmp;
                         // Ascending unweighted degree.
                         cmp = degrees[a].CompareTo(degrees[b]);
@@ -450,6 +460,63 @@ internal static class SymbolicVariableOrdering
         return order;
     }
 
+    // Indexed heap ordered by decreasing priority, then increasing vertex index.
+    // Priorities only increase, so every update (including insertion) sifts up.
+    private sealed class SloanQueue
+    {
+        private readonly int[] _priority;
+        private readonly int[] _heap;
+        private readonly int[] _position; // One-based; zero means absent.
+        private int _count;
+
+        public SloanQueue(int[] priority)
+        {
+            _priority = priority;
+            _heap = new int[priority.Length + 1];
+            _position = new int[priority.Length];
+        }
+
+        private bool Before(int a, int b) => _priority[a] > _priority[b] ||
+            (_priority[a] == _priority[b] && a < b);
+
+        private void Place(int index, int vertex)
+        {
+            _heap[index] = vertex;
+            _position[vertex] = index;
+        }
+
+        public void InsertOrRaise(int vertex)
+        {
+            var i = _position[vertex];
+            if (i == 0) i = ++_count;
+            while (i > 1 && Before(vertex, _heap[i / 2]))
+            {
+                Place(i, _heap[i / 2]);
+                i /= 2;
+            }
+            Place(i, vertex);
+        }
+
+        public int Pop()
+        {
+            var best = _heap[1];
+            _position[best] = 0;
+            var last = _heap[_count--];
+            if (_count == 0) return best;
+            var i = 1;
+            while (i <= _count / 2)
+            {
+                var child = i * 2;
+                if (child < _count && Before(_heap[child + 1], _heap[child])) child++;
+                if (!Before(_heap[child], last)) break;
+                Place(i, _heap[child]);
+                i = child;
+            }
+            Place(i, last);
+            return best;
+        }
+    }
+
     /// <summary>
     /// Standard Sloan (1989) profile/wavefront reduction ordering on the unweighted interaction graph,
     /// with weights <c>W1 = 1</c> and <c>W2 = 2</c>, applied per connected component.
@@ -466,7 +533,15 @@ internal static class SymbolicVariableOrdering
         var queueBuf = new int[n];
         var status = new byte[n];
         var priority = new int[n];
-        var candidates = new int[n];
+        var candidates = new SloanQueue(priority);
+
+        void Promote(int vertex)
+        {
+            if (status[vertex] == StatusPostactive) return;
+            priority[vertex] += SloanW2;
+            if (status[vertex] == StatusInactive) status[vertex] = StatusPreactive;
+            candidates.InsertOrRaise(vertex);
+        }
 
         for (var c = 0; c < components.Count; c++)
         {
@@ -489,45 +564,14 @@ internal static class SymbolicVariableOrdering
                 priority[v] = SloanW1 * distBuf[v] - SloanW2 * (degrees[v] + 1);
             }
 
-            var candCount = 0;
             status[start] = StatusPreactive;
-            candidates[candCount++] = start;
+            candidates.InsertOrRaise(start);
 
             for (var step = 0; step < comp.Length; step++)
             {
-                // Pick candidate with maximum priority (ties by smallest automaton index).
-                var bestIdx = 0;
-                var bestNode = candidates[0];
-                var bestPri = priority[bestNode];
-                for (var i = 1; i < candCount; i++)
-                {
-                    var node = candidates[i];
-                    var pri = priority[node];
-                    if (pri > bestPri || (pri == bestPri && node < bestNode))
-                    {
-                        bestPri = pri;
-                        bestNode = node;
-                        bestIdx = i;
-                    }
-                }
-
-                candidates[bestIdx] = candidates[--candCount];
-
+                var bestNode = candidates.Pop();
                 if (status[bestNode] == StatusPreactive)
-                {
-                    var adj = neighbors[bestNode];
-                    for (var i = 0; i < adj.Length; i++)
-                    {
-                        var j = adj[i];
-                        if (status[j] == StatusPostactive) continue;
-                        priority[j] += SloanW2;
-                        if (status[j] == StatusInactive)
-                        {
-                            status[j] = StatusPreactive;
-                            candidates[candCount++] = j;
-                        }
-                    }
-                }
+                    foreach (var j in neighbors[bestNode]) Promote(j);
 
                 status[bestNode] = StatusPostactive;
                 order[pos++] = bestNode;
@@ -539,20 +583,8 @@ internal static class SymbolicVariableOrdering
                     if (status[j] != StatusPreactive) continue;
 
                     status[j] = StatusActive;
-                    priority[j] += SloanW2;
-
-                    var adjJ = neighbors[j];
-                    for (var kIdx = 0; kIdx < adjJ.Length; kIdx++)
-                    {
-                        var k = adjJ[kIdx];
-                        if (status[k] == StatusPostactive) continue;
-                        priority[k] += SloanW2;
-                        if (status[k] == StatusInactive)
-                        {
-                            status[k] = StatusPreactive;
-                            candidates[candCount++] = k;
-                        }
-                    }
+                    Promote(j);
+                    foreach (var k in neighbors[j]) Promote(k);
                 }
             }
         }

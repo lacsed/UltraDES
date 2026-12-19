@@ -3,6 +3,12 @@ using System.Collections.Generic;
 
 namespace UltraDES
 {
+    // In-memory backends expose their sorted rows only to build a read-only snapshot.
+    internal interface ISortedTransitionRows
+    {
+        SortedList<int, int> Row(int state);
+    }
+
     /// <summary>
     /// Defines the internal storage contract for the deterministic transition function (adjacency matrix) of a
     /// finite-state automaton indexed by integer state and event IDs.

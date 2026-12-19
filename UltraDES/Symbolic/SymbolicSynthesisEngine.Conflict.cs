@@ -54,7 +54,7 @@ internal sealed partial class SymbolicSynthesisEngine
         _saturationUncontrollableEdgeOrder = Array.Empty<int>();
         _controllableGuards = Array.Empty<int>();
 
-        InitializeBddAndCubes(
+        InitializeBddAndSwaps(
             automatonCount,
             _bitCount,
             _events,
@@ -69,8 +69,6 @@ internal sealed partial class SymbolicSynthesisEngine
             out _firstVar,
             out _allCurrentVars,
             out _bdd,
-            out _curCube,
-            out _nextCube,
             out _swapRenamingId,
             out _transitions);
     }
@@ -129,7 +127,7 @@ internal sealed partial class SymbolicSynthesisEngine
         _saturationUncontrollableEdgeOrder = Array.Empty<int>();
         _controllableGuards = Array.Empty<int>();
 
-        InitializeSharedCubes(
+        InitializeSharedSwaps(
             sharedContext,
             unionBlocks,
             _bitCount,
@@ -143,8 +141,6 @@ internal sealed partial class SymbolicSynthesisEngine
             out _edgeOrder,
             out _saturationEdgeOrder,
             out _allCurrentVars,
-            out _curCube,
-            out _nextCube,
             out _swapRenamingId,
             out _transitions);
     }
@@ -412,8 +408,6 @@ internal sealed partial class SymbolicSynthesisEngine
             {
                 _bdd.DelRef(globalGuards[e]);
                 _bdd.DelRef(_transitions[e]);
-                _bdd.DelRef(_curCube[e]);
-                _bdd.DelRef(_nextCube[e]);
             }
         }
     }

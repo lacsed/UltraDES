@@ -10,10 +10,11 @@ namespace UltraDES
     /// membership tests.
     /// </summary>
     [Serializable]
-    internal sealed class AdjacencyMatrixBitMask : IAdjacencyMatrixImplementation
+    internal sealed class AdjacencyMatrixBitMask : IAdjacencyMatrixImplementation, ISortedTransitionRows
     {
         // Each state has a SortedList<event, destination>
         private readonly SortedList<int, int>[] _internal;
+        SortedList<int, int> ISortedTransitionRows.Row(int state) => _internal[state];
 
         // Each state has a 'ulong' with marked bits indicating which events exist
         private readonly ulong[] _eventMask;

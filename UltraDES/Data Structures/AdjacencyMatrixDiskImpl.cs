@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.MemoryMappedFiles;
-using System.Linq;
 
 namespace UltraDES
 {
@@ -13,10 +12,11 @@ namespace UltraDES
     /// <remarks>
     /// Stores transitions in a dense row-major <c>int[Length * EventsNum]</c> temporary file initialized to <c>-1</c>
     /// under <see cref="DeterministicFiniteAutomaton.DiskStorageTempPath"/>. Instances hold unmanaged file-mapping
-    /// resources and delete their temporary file upon <see cref="Dispose"/> (or finalization). Not thread-safe.
+    /// resources and delete their temporary file upon <see cref="Dispose"/> (or finalization). Cache and file access are synchronized.
     /// </remarks>
     internal sealed class AdjacencyMatrixDiskImpl : IAdjacencyMatrixImplementation, IDisposable
     {
+        private readonly object _gate = new();
         private readonly string _filePath;
         private readonly MemoryMappedFile _mmf;
         private readonly MemoryMappedViewAccessor _accessor;
@@ -92,7 +92,7 @@ namespace UltraDES
             _filePath = Path.Combine(tempPath, $"UltraDES_AdjMatrix_{Guid.NewGuid():N}.tmp");
 
             // Calculate file size: states * eventsNum * sizeof(int)
-            long fileSize = (long)states * eventsNum * sizeof(int);
+            long fileSize = Math.Max(sizeof(int), (long)states * eventsNum * sizeof(int));
 
             // Create file and initialize with -1 (no transition)
             using (var fs = new FileStream(_filePath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
@@ -100,26 +100,10 @@ namespace UltraDES
                 fs.SetLength(fileSize);
 
                 // Initialize in chunks of 64 KB to avoid memory explosion
-                const int chunkSize = 64 * 1024 / sizeof(int); // 16384 ints
-                int[] chunk = new int[chunkSize];
-                for (int i = 0; i < chunkSize; i++)
-                {
-                    chunk[i] = -1;
-                }
-
-                long position = 0;
-                while (position < fileSize)
-                {
-                    int bytesToWrite = (int)Math.Min(chunkSize * sizeof(int), fileSize - position);
-                    int intsToWrite = bytesToWrite / sizeof(int);
-
-                    for (int i = 0; i < intsToWrite; i++)
-                    {
-                        fs.Write(BitConverter.GetBytes(-1), 0, sizeof(int));
-                    }
-
-                    position += bytesToWrite;
-                }
+                var chunk = new byte[64 * 1024];
+                Array.Fill(chunk, byte.MaxValue);
+                for (long position = 0; position < fileSize; position += chunk.Length)
+                    fs.Write(chunk, 0, (int)Math.Min(chunk.Length, fileSize - position));
             }
 
             // Open memory-mapped file
@@ -139,8 +123,11 @@ namespace UltraDES
         {
             get
             {
-                var row = LoadRow(s);
-                return row[e];
+                lock (_gate)
+                {
+                    var row = LoadRow(s);
+                    return row[e];
+                }
             }
         }
 
@@ -157,18 +144,21 @@ namespace UltraDES
         {
             get
             {
-                var row = LoadRow(s);
-                var result = new List<(int, int)>();
-
-                for (int e = 0; e < EventsNum; e++)
+                lock (_gate)
                 {
-                    if (row[e] != -1)
-                    {
-                        result.Add((e, row[e]));
-                    }
-                }
+                    var row = LoadRow(s);
+                    var result = new List<(int, int)>();
 
-                return result;
+                    for (int e = 0; e < EventsNum; e++)
+                    {
+                        if (row[e] != -1)
+                        {
+                            result.Add((e, row[e]));
+                        }
+                    }
+
+                    return result;
+                }
             }
         }
 
@@ -180,8 +170,7 @@ namespace UltraDES
         /// <returns><c>true</c> if the transition entry is not <c>-1</c>; otherwise, <c>false</c>.</returns>
         public bool HasEvent(int s, int e)
         {
-            var row = LoadRow(s);
-            return row[e] != -1;
+            return this[s, e] != -1;
         }
 
         /// <summary>
@@ -196,18 +185,21 @@ namespace UltraDES
         /// </exception>
         public void Add(int origin, int e, int dest)
         {
-            var row = LoadRow(origin, markDirty: true);
+            lock (_gate)
+            {
+                var row = LoadRow(origin, markDirty: true);
 
-            if (row[e] != -1)
-            {
-                if (row[e] != dest)
+                if (row[e] != -1)
                 {
-                    throw new Exception("Automaton is not deterministic.");
+                    if (row[e] != dest)
+                    {
+                        throw new Exception("Automaton is not deterministic.");
+                    }
                 }
-            }
-            else
-            {
-                row[e] = dest;
+                else
+                {
+                    row[e] = dest;
+                }
             }
         }
 
@@ -235,8 +227,11 @@ namespace UltraDES
         /// <param name="e">The zero-based event index.</param>
         public void Remove(int origin, int e)
         {
-            var row = LoadRow(origin, markDirty: true);
-            row[e] = -1;
+            lock (_gate)
+            {
+                var row = LoadRow(origin, markDirty: true);
+                row[e] = -1;
+            }
         }
 
         /// <summary>
@@ -244,6 +239,7 @@ namespace UltraDES
         /// </summary>
         private int[] LoadRow(int stateIndex, bool markDirty = false)
         {
+            if (_disposed) throw new ObjectDisposedException(nameof(AdjacencyMatrixDiskImpl));
             // Check if already in cache
             if (_cacheMap.TryGetValue(stateIndex, out int slotIndex))
             {
@@ -259,7 +255,7 @@ namespace UltraDES
             int victimSlot = EvictSlot();
 
             // Load row from disk
-            int[] row = new int[EventsNum];
+            var row = _cache[victimSlot].Row ?? new int[EventsNum];
             long offset = (long)stateIndex * EventsNum * sizeof(int);
 
             for (int i = 0; i < EventsNum; i++)
@@ -366,36 +362,39 @@ namespace UltraDES
         /// </remarks>
         public IAdjacencyMatrixImplementation Clone()
         {
-            // Flush all dirty cache before cloning
-            FlushAll();
-
-            var clone = new AdjacencyMatrixDiskImpl(_length, EventsNum, false, _cacheCapacity);
-
-            // Copy file content in chunks
-            const int chunkSize = 64 * 1024 / sizeof(int); // 16384 ints
-            int[] buffer = new int[chunkSize];
-            long totalInts = (long)_length * EventsNum;
-            long position = 0;
-
-            while (position < totalInts)
+            lock (_gate)
             {
-                int intsToRead = (int)Math.Min(chunkSize, totalInts - position);
-                long byteOffset = position * sizeof(int);
+                // Flush all dirty cache before cloning
+                FlushAll();
 
-                for (int i = 0; i < intsToRead; i++)
+                var clone = new AdjacencyMatrixDiskImpl(_length, EventsNum, false, _cacheCapacity);
+
+                // Copy file content in chunks
+                const int chunkSize = 64 * 1024 / sizeof(int); // 16384 ints
+                int[] buffer = new int[chunkSize];
+                long totalInts = (long)_length * EventsNum;
+                long position = 0;
+
+                while (position < totalInts)
                 {
-                    buffer[i] = _accessor.ReadInt32(byteOffset + i * sizeof(int));
+                    int intsToRead = (int)Math.Min(chunkSize, totalInts - position);
+                    long byteOffset = position * sizeof(int);
+
+                    for (int i = 0; i < intsToRead; i++)
+                    {
+                        buffer[i] = _accessor.ReadInt32(byteOffset + i * sizeof(int));
+                    }
+
+                    for (int i = 0; i < intsToRead; i++)
+                    {
+                        clone._accessor.Write(byteOffset + i * sizeof(int), buffer[i]);
+                    }
+
+                    position += intsToRead;
                 }
 
-                for (int i = 0; i < intsToRead; i++)
-                {
-                    clone._accessor.Write(byteOffset + i * sizeof(int), buffer[i]);
-                }
-
-                position += intsToRead;
+                return clone;
             }
-
-            return clone;
         }
 
         /// <summary>
@@ -403,7 +402,7 @@ namespace UltraDES
         /// </summary>
         public void TrimExcess()
         {
-            FlushAll();
+            lock (_gate) FlushAll();
         }
 
         /// <summary>
@@ -415,25 +414,29 @@ namespace UltraDES
         /// </remarks>
         public void Dispose()
         {
-            if (_disposed) return;
-
-            FlushAll();
-            _accessor?.Dispose();
-            _mmf?.Dispose();
-
-            if (File.Exists(_filePath))
+            lock (_gate)
             {
-                try
-                {
-                    File.Delete(_filePath);
-                }
-                catch
-                {
-                    // Ignore deletion errors
-                }
-            }
+                if (_disposed) return;
 
-            _disposed = true;
+                FlushAll();
+                _accessor?.Dispose();
+                _mmf?.Dispose();
+
+                if (File.Exists(_filePath))
+                {
+                    try
+                    {
+                        File.Delete(_filePath);
+                    }
+                    catch
+                    {
+                        // Ignore deletion errors
+                    }
+                }
+
+                _disposed = true;
+                GC.SuppressFinalize(this);
+            }
         }
 
         /// <summary>

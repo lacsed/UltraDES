@@ -11,7 +11,7 @@ namespace UltraDES.MaxPlus;
 /// <see cref="InvalidOperationException"/> (must be at least <c>1</c>; default <c>10_000</c>).
 /// </param>
 /// <param name="Tolerance">
-/// Non-negative finite tolerance used in policy improvement comparisons (default
+/// Non-negative finite absolute tolerance used in policy improvement comparisons (default
 /// <see cref="MaxPlusTolerance.Default"/>).
 /// </param>
 /// <remarks>
@@ -175,7 +175,7 @@ public static partial class Spectral
         }
 
         var eta = new double[n];
-        var bias = new double[n];
+        var bias = new WalkWeight[n];
         var newPolicy = new int[n];
         var newPolicyWeight = new double[n];
 
@@ -212,21 +212,21 @@ public static partial class Spectral
 
                 // u is now on the unique cycle of this weakly connected component.
                 var curr = u;
-                var sum = 0.0;
+                var sum = default(WalkWeight);
                 var len = 0;
                 var refNode = curr;
                 do
                 {
-                    sum += policyWeight[curr];
+                    sum = sum.Add(policyWeight[curr]);
                     len++;
                     if (curr < refNode)
                         refNode = curr;
                     curr = policy[curr];
                 } while (curr != u);
 
-                var cycleMean = sum / len;
+                var cycleMean = sum.Value / len;
                 eta[refNode] = cycleMean;
-                bias[refNode] = 0.0;
+                bias[refNode] = default;
                 state[refNode] = 2;
 
                 // Reverse BFS from refNode visits every vertex in this component (both cycle and trees).
@@ -243,7 +243,7 @@ public static partial class Spectral
                             continue;
                         state[child] = 2;
                         eta[child] = cycleMean;
-                        bias[child] = policyWeight[child] - cycleMean + bias[x];
+                        bias[child] = bias[x].Add(policyWeight[child]).Add(-cycleMean);
                         queue[qTail++] = child;
                     }
                 }
@@ -265,24 +265,22 @@ public static partial class Spectral
                         maxEta = ej;
                 }
 
-                var etaTol = ScaledTolerance(tol, maxEta, eta[i]);
-                if (maxEta > eta[i] + etaTol)
+                if (maxEta - eta[i] > tol)
                 {
                     // Pass 2: among j achieving maxEta within tolerance, break ties by A[i, j] + v[j].
                     var bestJ = -1;
                     var bestWeight = 0.0;
-                    var bestTie = double.NegativeInfinity;
+                    var bestTie = WalkWeight.Missing;
 
                     for (var e = startIdx; e < endIdx; e++)
                     {
                         var j = rowCol[e];
                         var ej = eta[j];
-                        var tieTol = ScaledTolerance(tol, maxEta, ej);
-                        if (ej >= maxEta - tieTol)
+                        if (maxEta - ej <= tol)
                         {
                             var w = rowVal[e];
-                            var score = w + bias[j];
-                            if (bestJ == -1 || score > bestTie)
+                            var score = bias[j].Add(w);
+                            if (score.GreaterThan(bestTie))
                             {
                                 bestJ = j;
                                 bestWeight = w;
@@ -316,20 +314,19 @@ public static partial class Spectral
                 var startIdx = rowStart[i];
                 var endIdx = rowStart[i + 1];
                 var etaI = eta[i];
-                var bestJ = -1;
-                var bestWeight = 0.0;
-                var bestVal = double.NegativeInfinity;
+                var bestJ = policy[i];
+                var bestWeight = policyWeight[i];
+                var bestVal = bias[i];
 
                 for (var e = startIdx; e < endIdx; e++)
                 {
                     var j = rowCol[e];
                     var ej = eta[j];
-                    var eqTol = ScaledTolerance(tol, etaI, ej);
-                    if (ej >= etaI - eqTol)
+                    if (etaI - ej <= tol)
                     {
                         var w = rowVal[e];
-                        var val = w - etaI + bias[j];
-                        if (bestJ == -1 || val > bestVal)
+                        var val = bias[j].Add(w).Add(-etaI);
+                        if (val.GreaterThan(bestVal))
                         {
                             bestJ = j;
                             bestWeight = w;
@@ -338,8 +335,10 @@ public static partial class Spectral
                     }
                 }
 
-                var biasTol = ScaledTolerance(tol, bestVal, bias[i]);
-                if (bestJ != -1 && bestVal > bias[i] + biasTol)
+                // The bias offset is arbitrary and can dwarf a real cycle gain.
+                // Only allow for rounding the cycle mean over at most n arcs.
+                var roundoff = n * 2.220446049250313e-16 * Math.Abs(etaI);
+                if (bestJ != policy[i] && bestVal.Difference(bias[i]) > Math.Max(tol, roundoff))
                 {
                     newPolicy[i] = bestJ;
                     newPolicyWeight[i] = bestWeight;
@@ -360,15 +359,16 @@ public static partial class Spectral
             }
 
             // Converged: normalize -0.0 before transferring array ownership.
+            var values = new double[n];
             for (var i = 0; i < n; i++)
             {
                 if (eta[i] == 0.0) eta[i] = 0.0;
-                if (bias[i] == 0.0) bias[i] = 0.0;
+                values[i] = bias[i].Value == 0.0 ? 0.0 : bias[i].Value;
             }
 
             return new HowardResult(
                 new MaxPlusVector(eta, takeOwnership: true),
-                new MaxPlusVector(bias, takeOwnership: true),
+                new MaxPlusVector(values, takeOwnership: true),
                 policy,
                 iter);
         }
@@ -407,12 +407,4 @@ public static partial class Spectral
     /// </remarks>
     public static MaxPlusVector CycleTimeVector(MaxPlusMatrix matrix, HowardOptions? options = null)
         => Howard(matrix, options).CycleTime;
-
-    private static double ScaledTolerance(double tol, double a, double b)
-    {
-        if (tol == 0.0)
-            return 0.0;
-        var scale = Math.Max(1.0, Math.Max(Math.Abs(a), Math.Abs(b)));
-        return tol * scale;
-    }
 }

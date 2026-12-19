@@ -5,6 +5,9 @@ namespace UltraDES.MaxPlus;
 
 public sealed partial class MaxPlusMatrix
 {
+    // All three reductions use MaxPlus.Residuate, which checks each rounded bound
+    // before taking the minimum. Monotonicity then preserves every inequality.
+
     /// <summary>
     /// Computes the left residuation <c>A \ B</c>, where <c>A</c> is this <c>m × n</c> matrix and
     /// <c>B</c> is <paramref name="b"/> (<c>m × p</c>): the greatest <c>n × p</c> matrix <c>X</c>

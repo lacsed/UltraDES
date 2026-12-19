@@ -120,13 +120,24 @@ namespace UltraDES.Optimization
             return new StructuralRational(r, _den, normalized: true);
         }
 
-        /// <summary>Returns an upper bound on the bit length of numerator and denominator.</summary>
+        /// <summary>Returns the larger magnitude bit length, counting zero as one bit.</summary>
         public int MaxBitLength()
         {
             if (IsZero) return 1;
-            int nLen = BigInteger.Abs(_num).ToByteArray().Length * 8;
-            int dLen = _den.ToByteArray().Length * 8;
-            return nLen > dLen ? nLen : dLen;
+            return Math.Max(BitLength(BigInteger.Abs(_num)), BitLength(_den));
+        }
+
+        // Both arguments to this helper are positive. Do not count a two's-complement sign byte.
+        private static int BitLength(BigInteger value)
+        {
+#if NET8_0_OR_GREATER
+            return checked((int)value.GetBitLength());
+#else
+            var bytes = value.ToByteArray(isUnsigned: true);
+            var bits = (bytes.Length - 1) * 8;
+            for (var high = bytes[bytes.Length - 1]; high != 0; high >>= 1) bits++;
+            return bits;
+#endif
         }
 
         public static StructuralRational operator -(StructuralRational a)

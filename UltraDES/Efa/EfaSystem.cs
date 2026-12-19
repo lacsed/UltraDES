@@ -113,7 +113,7 @@ public sealed partial class EfaSystem
             void Add(EfaVariable v) { if (seen.Add(v)) result.Add(v); }
             void AddExpr(EfaExpression e) { foreach (var v in e.ReferencedVariables()) Add(v); }
             foreach (var v in _declaredVariables) Add(v);
-            foreach (var a in Automata)
+            foreach (var a in _plants.Concat(_specifications))
                 foreach (var t in a.Transitions)
                 {
                     AddExpr(t.Guard);
@@ -127,7 +127,7 @@ public sealed partial class EfaSystem
     }
 
     /// <summary>Gets the events of the system (the union of the alphabets), in order of first occurrence.</summary>
-    public IReadOnlyList<AbstractEvent> Events => Automata.SelectMany(a => a.Alphabet).Distinct().ToList();
+    public IReadOnlyList<AbstractEvent> Events => _plants.Concat(_specifications).SelectMany(a => a.Alphabet).Distinct().ToList();
 
     /// <summary>Gets the size of the full state space: the product of all location counts and variable domain sizes.</summary>
     public BigInteger StateSpaceSize =>
@@ -229,7 +229,11 @@ public sealed partial class EfaSystem
     /// </summary>
     /// <param name="variable">A variable of the system.</param>
     /// <returns>The role.</returns>
-    public EfaRole RoleOf(EfaVariable variable) => Compile().VariableRoles[Compile().VariableIndex(variable)];
+    public EfaRole RoleOf(EfaVariable variable)
+    {
+        var compiled = Compile();
+        return compiled.VariableRoles[compiled.VariableIndex(variable)];
+    }
 
     /// <summary>
     /// Checks the system: unique names, known locations, role rules and the shared-update rule described in the remarks
@@ -312,8 +316,8 @@ public sealed partial class EfaSystem
     /// variable per EFA variable, edges with guards and updates, invariants and initial/marked predicates.
     /// </summary>
     /// <returns>
-    /// A new elaborated <see cref="CifModel"/> usable with <see cref="CifSynthesis"/>, <see cref="CifExplicit"/>
-    /// (when no discrete variable is shared across multiple automata), and <see cref="FromCifModel"/>.
+    /// A new elaborated <see cref="CifModel"/> usable with <see cref="CifSynthesis"/>, <see cref="CifExplicit"/>,
+    /// and <see cref="FromCifModel"/>.
     /// </returns>
     /// <exception cref="ArgumentException">The system is not well formed (see <see cref="Validate"/>).</exception>
     /// <exception cref="NotSupportedException">
@@ -332,8 +336,8 @@ public sealed partial class EfaSystem
     /// </para>
     /// <para>
     /// Shared variables (assigned by several EFAs, Sköldstam, Åkesson and Fabian, CDC 2007,
-    /// doi:10.1109/CDC.2007.4434894) are supported by per-event ownership inside the model; such models work with
-    /// <see cref="CifSynthesis"/> and <see cref="FromCifModel"/>, but not with <see cref="CifExplicit"/>.
+    /// doi:10.1109/CDC.2007.4434894) are supported by per-event ownership inside the model. Simultaneous assignments
+    /// to a shared variable must agree on its next value.
     /// </para>
     /// </remarks>
     public CifModel ToCifModel() => Compile().Model;
@@ -836,10 +840,10 @@ internal sealed class EfaCompiledSystem
     public EfaCompiledSystem(EfaSystem system)
     {
         Owner = system;
-        Automata = system.Automata.ToArray();
+        Automata = system.Plants.Concat(system.Specifications).ToArray();
         AutomatonRoles = Automata.Select((a, i) => i < system.Plants.Count ? EfaRole.Plant : EfaRole.Specification).ToArray();
         Variables = system.Variables.ToArray();
-        Events = system.Events.ToArray();
+        Events = Automata.SelectMany(a => a.Alphabet).Distinct().ToArray();
 
         var names = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < Automata.Length; i++)
@@ -931,11 +935,17 @@ internal sealed class EfaCompiledSystem
 
         // Per-event ownership of variables (who assigns what on which event).
         var assigners = new Dictionary<(int Event, int Var), HashSet<int>>();
+        // -1 means unassigned; -2 means shared across automata.
+        var singleOwner = new int[Variables.Length];
+        Array.Fill(singleOwner, -1);
         for (var a = 0; a < Automata.Length; a++)
             foreach (var t in Automata[a].Transitions)
                 foreach (var u in t.Updates)
                 {
-                    var key = (EventIndex[t.Event], VariableIndex(u.Variable));
+                    var v = VariableIndex(u.Variable);
+                    if (singleOwner[v] == -1) singleOwner[v] = a;
+                    else if (singleOwner[v] != a) singleOwner[v] = -2;
+                    var key = (EventIndex[t.Event], v);
                     if (!assigners.TryGetValue(key, out var set)) assigners[key] = set = new HashSet<int>();
                     set.Add(a);
                 }
@@ -950,12 +960,9 @@ internal sealed class EfaCompiledSystem
                             $"but transition '{t}' of '{Automata[a].Name}' does not assign it; every such transition must assign it.");
         }
 
-        var singleOwner = new int[Variables.Length];
         for (var v = 0; v < Variables.Length; v++)
         {
-            var owners = assigners.Where(kv => kv.Key.Var == v).SelectMany(kv => kv.Value).Distinct().ToArray();
-            singleOwner[v] = owners.Length == 1 ? owners[0] : -1;
-            var ownerName = owners.Length == 1 ? Automata[owners[0]].Name : "";
+            var ownerName = singleOwner[v] >= 0 ? Automata[singleOwner[v]].Name : "";
             CifVariables[Automata.Length + v] = new CifVariable(Variables[v].Name, Automata.Length + v, false, Variables[v].IsBoolean,
                 Variables[v].Lower, Variables[v].Upper, null, ownerName,
                 VariableRoles[v] == EfaRole.Plant ? CifComponentKind.Plant : CifComponentKind.Requirement);
@@ -966,7 +973,7 @@ internal sealed class EfaCompiledSystem
         CifExpression ToCif(EfaExpression e) => e.ToCif(VarOf, LocOf);
 
         var cifEvents = Events.Select((ev, i) => new CifEvent(ev.ToString(), ev.IsControllable, i)).ToArray();
-        var cifAutomata = new List<CifAutomaton>();
+        var cifAutomata = new List<CifAutomaton>(Automata.Length);
         for (var a = 0; a < Automata.Length; a++)
         {
             var aut = Automata[a];
@@ -990,7 +997,7 @@ internal sealed class EfaCompiledSystem
                 };
                 Edges[a][e].Add(edge);
                 cifEdges.Add(new CifEdge(cifEvents[e], edge.Source, edge.Target, edge.Guard,
-                    t.Updates.Select(u => new CifUpdate(VarOf(u.Variable), ToCif(u.Value))).ToList()));
+                    edge.Updates.Select(u => new CifUpdate(CifVariables[u.Var], u.Value)).ToList()));
             }
 
             var owned = new Dictionary<int, IReadOnlyList<CifVariable>>();

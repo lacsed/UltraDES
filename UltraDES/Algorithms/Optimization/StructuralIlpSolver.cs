@@ -86,9 +86,10 @@ namespace UltraDES.Optimization
             int numCutSlacks = 0;
 
             // Step 2: Root LP relaxation + bounded Gomory cut rounds.
-            for (int round = 0; round <= MaxRootCutRounds; round++)
+            StructuralLpResult rootRes;
+            for (int round = 0; ; round++)
             {
-                var rootRes = SolveRelaxation(baseRows, baseRhs, n, numCutSlacks, lb: null, ub: null);
+                rootRes = SolveRelaxation(baseRows, baseRhs, n, numCutSlacks, lb: null, ub: null);
                 if (rootRes.Status == StructuralLpStatus.Infeasible)
                     return new StructuralIlpResult(StructuralIlpStatus.Infeasible);
 
@@ -99,28 +100,13 @@ namespace UltraDES.Optimization
                     return new StructuralIlpResult(StructuralIlpStatus.Feasible, intSol);
 
                 // Check Gomory cut immediate infeasibility and optionally add cuts at the root.
-                if (rootRes.FinalTableau is not null && rootRes.FinalBasis is not null)
-                {
-                    if (HasImmediateGomoryInfeasibility(rootRes.FinalTableau, rootRes.FinalBasis))
-                        return new StructuralIlpResult(StructuralIlpStatus.Infeasible);
+                if (rootRes.FinalTableau is null || rootRes.FinalBasis is null) break;
+                if (HasImmediateGomoryInfeasibility(rootRes.FinalTableau, rootRes.FinalBasis))
+                    return new StructuralIlpResult(StructuralIlpStatus.Infeasible);
 
-                    if (round < MaxRootCutRounds)
-                    {
-                        int added = TryAddRootGomoryCuts(
-                            rootRes.FinalTableau,
-                            rootRes.FinalBasis,
-                            baseRows,
-                            baseRhs,
-                            n,
-                            ref numCutSlacks);
-                        if (added == 0)
-                            break;
-                    }
-                }
-                else
-                {
+                if (round == MaxRootCutRounds || TryAddRootGomoryCuts(rootRes.FinalTableau,
+                    rootRes.FinalBasis, baseRows, baseRhs, n, ref numCutSlacks) == 0)
                     break;
-                }
             }
 
             // Step 3: Best-first branch-and-bound ordered by LP lower bound (min sum x_j).
@@ -142,7 +128,9 @@ namespace UltraDES.Optimization
                 var node = heap.Pop();
                 nodesVisited++;
 
-                var lpRes = SolveRelaxation(baseRows, baseRhs, n, numCutSlacks, node.LowerBounds, node.UpperBounds);
+                // The final cut round already solved the root. Keep the same node-limit accounting.
+                var lpRes = nodesVisited == 1 ? rootRes : SolveRelaxation(baseRows, baseRhs, n, numCutSlacks,
+                    node.LowerBounds, node.UpperBounds, node.ParentBasis, node.NewUpperBound);
                 if (lpRes.Status == StructuralLpStatus.Infeasible)
                     continue;
 
@@ -150,7 +138,7 @@ namespace UltraDES.Optimization
                     continue;
 
                 // Reconstruct full x values for original variables 0..n-1.
-                var xVal = new StructuralRational[n];
+                var branchValue = StructuralRational.Zero;
                 var totalObj = StructuralRational.Zero;
                 bool allInt = true;
                 int branchVar = -1;
@@ -159,7 +147,6 @@ namespace UltraDES.Optimization
                 for (int j = 0; j < n; j++)
                 {
                     var xj = new StructuralRational(node.LowerBounds[j]) + lpRes.Solution[j];
-                    xVal[j] = xj;
                     totalObj += xj;
 
                     if (!xj.IsInteger)
@@ -171,6 +158,7 @@ namespace UltraDES.Optimization
                         if (branchVar < 0 || score > bestScore)
                         {
                             branchVar = j;
+                            branchValue = xj;
                             bestScore = score;
                         }
                     }
@@ -180,38 +168,35 @@ namespace UltraDES.Optimization
                 {
                     var intSol = new BigInteger[n];
                     for (int j = 0; j < n; j++)
-                        intSol[j] = xVal[j].Numerator;
+                        intSol[j] = node.LowerBounds[j] + lpRes.Solution[j].Numerator;
                     return new StructuralIlpResult(StructuralIlpStatus.Feasible, intSol);
                 }
 
                 // Prune immediately if any fractional tableau row yields 0 >= f0 > 0.
-                if (lpRes.FinalTableau is not null && lpRes.FinalBasis is not null &&
+                if (nodesVisited != 1 && lpRes.FinalTableau is not null && lpRes.FinalBasis is not null &&
                     HasImmediateGomoryInfeasibility(lpRes.FinalTableau, lpRes.FinalBasis))
                 {
                     continue;
                 }
 
-                var floorVal = xVal[branchVar].Floor();
+                var floorVal = branchValue.Floor();
                 var ceilVal = floorVal + BigInteger.One;
 
-                // Left child: x[branchVar] <= floorVal
+                // Bounds and the optimal basis are immutable after enqueue. Copy only the side
+                // being tightened. A first upper bound adds a slack; tightening one only changes b.
                 if (floorVal >= node.LowerBounds[branchVar])
                 {
-                    var leftLb = (BigInteger[])node.LowerBounds.Clone();
                     var leftUb = (BigInteger?[])node.UpperBounds.Clone();
-                    leftUb[branchVar] = leftUb[branchVar].HasValue && leftUb[branchVar]!.Value < floorVal
-                        ? leftUb[branchVar]!.Value
-                        : floorVal;
-                    heap.Push(new BbNode(leftLb, leftUb, totalObj, seq++));
+                    int newUpper = leftUb[branchVar].HasValue ? -1 : branchVar;
+                    leftUb[branchVar] = floorVal;
+                    heap.Push(new BbNode(node.LowerBounds, leftUb, totalObj, seq++, lpRes.FinalBasis, newUpper));
                 }
 
-                // Right child: x[branchVar] >= ceilVal
                 if (!node.UpperBounds[branchVar].HasValue || ceilVal <= node.UpperBounds[branchVar]!.Value)
                 {
                     var rightLb = (BigInteger[])node.LowerBounds.Clone();
-                    var rightUb = (BigInteger?[])node.UpperBounds.Clone();
                     rightLb[branchVar] = ceilVal;
-                    heap.Push(new BbNode(rightLb, rightUb, totalObj, seq++));
+                    heap.Push(new BbNode(rightLb, node.UpperBounds, totalObj, seq++, lpRes.FinalBasis));
                 }
             }
 
@@ -371,7 +356,9 @@ namespace UltraDES.Optimization
             int n,
             int numCutSlacks,
             BigInteger[]? lb,
-            BigInteger?[]? ub)
+            BigInteger?[]? ub,
+            int[]? parentBasis = null,
+            int newUpperBound = -1)
         {
             int numBaseRows = baseRows.Count;
             int baseCols = n + numCutSlacks;
@@ -417,6 +404,7 @@ namespace UltraDES.Optimization
                 b[i] = new StructuralRational(rhsVal);
             }
 
+            int insertedSlack = -1;
             if (ub is not null && lb is not null && numUbRows > 0)
             {
                 int ubRowIdx = numBaseRows;
@@ -424,6 +412,7 @@ namespace UltraDES.Optimization
                 for (int j = 0; j < n; j++)
                 {
                     if (!ub[j].HasValue) continue;
+                    if (j == newUpperBound) insertedSlack = slackCol;
                     a[ubRowIdx, j] = StructuralRational.One;
                     a[ubRowIdx, slackCol] = StructuralRational.One;
                     b[ubRowIdx] = new StructuralRational(ub[j]!.Value - lb[j]);
@@ -432,7 +421,9 @@ namespace UltraDES.Optimization
                 }
             }
 
-            return StructuralSimplex.SolveMin(a, b, c);
+            return parentBasis == null
+                ? StructuralSimplex.SolveMin(a, b, c)
+                : StructuralSimplex.SolveMinWithBasis(a, b, c, parentBasis, insertedSlack);
         }
 
         private static bool TryExtractIntegerSolution(StructuralRational[] sol, int n, out BigInteger[] intSol)
@@ -521,7 +512,7 @@ namespace UltraDES.Optimization
                     var fj = tableau[rowIdx, j].FractionalPart();
                     if (fj.IsZero) continue;
                     lcm = Lcm(lcm, fj.Denominator);
-                    if (lcm.ToByteArray().Length * 8 > MaxCutBitLength)
+                    if (new StructuralRational(lcm).MaxBitLength() > MaxCutBitLength)
                         tooLarge = true;
                 }
 
@@ -563,13 +554,18 @@ namespace UltraDES.Optimization
             public BigInteger?[] UpperBounds { get; }
             public StructuralRational Bound { get; }
             public int Sequence { get; }
+            public int[]? ParentBasis { get; }
+            public int NewUpperBound { get; }
 
-            public BbNode(BigInteger[] lb, BigInteger?[] ub, StructuralRational bound, int sequence)
+            public BbNode(BigInteger[] lb, BigInteger?[] ub, StructuralRational bound, int sequence,
+                int[]? parentBasis = null, int newUpperBound = -1)
             {
                 LowerBounds = lb;
                 UpperBounds = ub;
                 Bound = bound;
                 Sequence = sequence;
+                ParentBasis = parentBasis;
+                NewUpperBound = newUpperBound;
             }
         }
 
