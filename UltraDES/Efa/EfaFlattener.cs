@@ -13,6 +13,26 @@ internal static class EfaFlattener
 {
     internal const string OutOfRangeStateName = "<out_of_range>";
 
+    // One participant per (automaton, event), private to a single flattening run.
+    private sealed class Participant
+    {
+        public readonly int Automaton;
+        public readonly Dictionary<int, List<EfaCompiledSystem.Edge>> BySource = new();
+        public readonly List<EfaCompiledSystem.Edge> Enabled = new();
+        public int Pick;
+
+        public Participant(EfaCompiledSystem c, int a, int e)
+        {
+            Automaton = a;
+            foreach (var edge in c.Edges[a][e])
+            {
+                if (!BySource.TryGetValue(edge.Source, out var edges))
+                    BySource[edge.Source] = edges = new List<EfaCompiledSystem.Edge>();
+                edges.Add(edge);
+            }
+        }
+    }
+
     public static DeterministicFiniteAutomaton Flatten(EfaCompiledSystem c, bool plantOnly, int maxStates)
     {
         var name = plantOnly ? "Plant" : "Specification";
@@ -25,7 +45,7 @@ internal static class EfaFlattener
             return Empty(name, alphabet);
 
         var states = new Dictionary<int[], State>(CifExplicit.IntArrayEqualityComparer.Instance);
-        var queue = new Queue<int[]>();
+        var queue = new Queue<(int[] Valuation, State State)>();
         State MakeState(int[] val)
         {
             var marked = IsMarked(c, val, plantOnly);
@@ -34,35 +54,27 @@ internal static class EfaFlattener
 
         var initState = MakeState(init);
         states[init] = initState;
-        queue.Enqueue(init);
+        queue.Enqueue((init, initState));
         State sink = null;
         var transitions = new List<Transition>();
-        var participants = eventSet.ToDictionary(e => e, e => included.Where(a => c.InAlphabet[a][e]).ToArray());
+        var participants = new Participant[c.Events.Length][];
+        foreach (var e in eventSet)
+            participants[e] = included.Where(a => c.InAlphabet[a][e]).Select(a => new Participant(c, a, e)).ToArray();
+        var candidate = new int[c.SlotCount];
+        var next = new int[c.SlotCount];
+        var assigned = new bool[c.SlotCount];
 
         while (queue.Count > 0)
         {
-            var cur = queue.Dequeue();
-            var curState = states[cur];
+            var (cur, curState) = queue.Dequeue();
             foreach (var e in eventSet)
             {
                 if (!Holds(c.PlantConditions[e], cur)) continue;
                 if (!plantOnly && !Holds(c.SpecConditions[e], cur)) continue;
 
-                var successors = new List<int[]>();
-                var outOfRange = false;
-                Expand(c, participants[e], e, cur, plantOnly, successors, ref outOfRange);
-
-                int[] next = null;
+                var (found, outOfRange) = Expand(c, participants[e], e, cur, curState, plantOnly, candidate, next, assigned);
                 State nextState = null;
-                foreach (var s in successors)
-                {
-                    if (next != null && !CifExplicit.IntArrayEqualityComparer.Instance.Equals(next, s))
-                        throw new InvalidOperationException(
-                            $"The EFA composition is nondeterministic: event '{c.Events[e]}' has several successors from state '{curState}'.");
-                    next = s;
-                }
-
-                if (next != null)
+                if (found)
                 {
                     if (outOfRange)
                         throw new InvalidOperationException(
@@ -71,9 +83,10 @@ internal static class EfaFlattener
                     {
                         if (states.Count >= maxStates)
                             throw new InvalidOperationException($"Flattening exceeded maxStates ({maxStates}).");
-                        nextState = MakeState(next);
-                        states[next] = nextState;
-                        queue.Enqueue(next);
+                        var snapshot = (int[])next.Clone();
+                        nextState = MakeState(snapshot);
+                        states[snapshot] = nextState;
+                        queue.Enqueue((snapshot, nextState));
                     }
                 }
                 else if (outOfRange && plantOnly)
@@ -89,59 +102,69 @@ internal static class EfaFlattener
         return DeterministicFiniteAutomaton.FromTransitionList(transitions, initState, name, alphabet);
     }
 
-    private static void Expand(EfaCompiledSystem c, int[] participants, int e, int[] cur, bool plantOnly,
-        List<int[]> successors, ref bool outOfRange)
+    private static (bool Found, bool OutOfRange) Expand(EfaCompiledSystem c, Participant[] participants,
+        int e, int[] cur, State curState, bool plantOnly, int[] candidate, int[] next, bool[] assigned)
     {
         // Enabled transitions of every participant; any participant without one blocks the event.
-        var choices = new List<EfaCompiledSystem.Edge>[participants.Length];
-        for (var i = 0; i < participants.Length; i++)
+        foreach (var p in participants)
         {
-            var a = participants[i];
-            List<EfaCompiledSystem.Edge> enabled = null;
-            foreach (var edge in c.Edges[a][e])
-            {
-                if (edge.Source != cur[a] || edge.Guard.Evaluate(cur) == 0) continue;
-                (enabled ??= new List<EfaCompiledSystem.Edge>()).Add(edge);
-            }
-            if (enabled == null) return;
-            choices[i] = enabled;
+            if (!p.BySource.TryGetValue(cur[p.Automaton], out var edges)) return (false, false);
+            p.Enabled.Clear();
+            p.Pick = 0;
+            foreach (var edge in edges)
+                if (edge.Guard.Evaluate(cur) != 0) p.Enabled.Add(edge);
+            if (p.Enabled.Count == 0) return (false, false);
         }
 
-        var pick = new int[participants.Length];
+        var found = false;
+        var outOfRange = false;
         while (true)
         {
-            var next = (int[])cur.Clone();
-            var assigned = new Dictionary<int, int>();
+            // Preserve the first valid successor for comparison with later combinations.
+            var target = found ? candidate : next;
+            Array.Copy(cur, target, cur.Length);
+            Array.Clear(assigned, 0, assigned.Length);
             var consistent = true;
             var violated = false;
             for (var i = 0; i < participants.Length && consistent; i++)
             {
-                var edge = choices[i][pick[i]];
-                next[participants[i]] = edge.Target;
+                var p = participants[i];
+                var edge = p.Enabled[p.Pick];
+                target[p.Automaton] = edge.Target;
                 foreach (var (slot, expr) in edge.Updates)
                 {
                     int value;
                     try { value = expr.Evaluate(cur); }
                     catch (CifEvaluationException) { violated = true; continue; }
-                    if (assigned.TryGetValue(slot, out var other) && other != value) { consistent = false; break; }
-                    assigned[slot] = value;
+                    if (assigned[slot] && target[slot] != value) { consistent = false; break; }
+                    assigned[slot] = true;
+                    target[slot] = value;
                     var variable = c.Variables[slot - c.AutomatonCount];
                     if (value < variable.Lower || value > variable.Upper) violated = true;
-                    else next[slot] = value;
                 }
             }
 
             if (consistent)
             {
                 if (violated) outOfRange = true;
-                else if (Holds(c.PlantInvariants, next) && (plantOnly || Holds(c.SpecInvariants, next)))
-                    successors.Add(next);
+                else if (Holds(c.PlantInvariants, target) && (plantOnly || Holds(c.SpecInvariants, target)))
+                {
+                    if (found && !CifExplicit.IntArrayEqualityComparer.Instance.Equals(next, target))
+                        throw new InvalidOperationException(
+                            $"The EFA composition is nondeterministic: event '{c.Events[e]}' has several successors from state '{curState}'.");
+                    found = true;
+                }
             }
 
+            // Advance the Cartesian product of enabled edges, first participant fastest.
             var pos = 0;
-            while (pos < pick.Length && pick[pos] == choices[pos].Count - 1) { pick[pos] = 0; pos++; }
-            if (pos == pick.Length) break;
-            pick[pos]++;
+            for (; pos < participants.Length; pos++)
+            {
+                var p = participants[pos];
+                if (++p.Pick < p.Enabled.Count) break;
+                p.Pick = 0;
+            }
+            if (pos == participants.Length) return (found, outOfRange);
         }
     }
 

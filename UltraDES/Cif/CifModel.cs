@@ -104,7 +104,8 @@ public sealed class CifVariable
     /// <summary>
     /// Gets the number of distinct values in this variable's domain, equal to <c>Upper - Lower + 1</c>.
     /// </summary>
-    public int DomainSize => Upper - Lower + 1;
+    /// <exception cref="OverflowException">The domain contains more than <see cref="int.MaxValue"/> values.</exception>
+    public int DomainSize => checked((int)((long)Upper - Lower + 1L));
 
     /// <summary>
     /// Gets the ordered symbolic names of the variable's values (location names for location variables, or enumeration
