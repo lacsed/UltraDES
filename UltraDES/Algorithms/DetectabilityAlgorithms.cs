@@ -126,7 +126,7 @@ namespace UltraDES.Detectability
         /// </para>
         /// <para>
         /// <b>Algorithm:</b> (1) Precomputes the unobservable reach <c>UR(x)</c> for every state <c>x</c>
-        /// by breadth-first search over unobservable transitions and forms <c>UR(X0)</c>. (2) Computes the
+        /// by condensing silent SCCs and forms <c>UR(X0)</c>. (2) Computes the
         /// observably live states of <c>G</c> (states that can reach a cycle containing at least one
         /// observable transition) using iterative Tarjan strongly connected components on the full transition
         /// graph of <c>G</c> followed by reverse BFS; if no state in <c>UR(X0)</c> is observably live,
@@ -308,8 +308,8 @@ namespace UltraDES.Detectability
         /// <c>false</c>.
         /// </para>
         /// <para>
-        /// <b>Algorithm:</b> (1) Precomputes <c>UR(x)</c> for every state <c>x</c> by BFS over unobservable
-        /// transitions. (2) Performs a breadth-first subset construction from <c>UR(X0)</c> over observable
+        /// <b>Algorithm:</b> (1) Precomputes <c>UR(x)</c> for every state <c>x</c> by condensing silent
+        /// SCCs. (2) Performs a breadth-first subset construction from <c>UR(X0)</c> over observable
         /// events to build the reachable observer graph <c>O</c> with deduplicated unlabelled adjacency and
         /// singleton flags. (3) Runs iterative Tarjan strongly connected components on the subgraph of
         /// <c>O</c> induced by singleton estimates and returns <c>true</c> if and only if some singleton
@@ -427,8 +427,8 @@ namespace UltraDES.Detectability
         /// detectability holds vacuously (<c>true</c>).
         /// </para>
         /// <para>
-        /// <b>Algorithm:</b> (1) Precomputes <c>UR(x)</c> for every state <c>x</c> by BFS over unobservable
-        /// transitions. (2) Performs a breadth-first subset construction from <c>UR(X0)</c> over observable
+        /// <b>Algorithm:</b> (1) Precomputes <c>UR(x)</c> for every state <c>x</c> by condensing silent
+        /// SCCs. (2) Performs a breadth-first subset construction from <c>UR(X0)</c> over observable
         /// events to build the reachable observer graph <c>O</c>. (3) Runs iterative Tarjan strongly
         /// connected components on the subgraph of <c>O</c> induced by non-singleton estimates
         /// (<c>|U| &gt;= 2</c>) and returns <c>false</c> if and only if some non-singleton estimate lies on
@@ -550,8 +550,8 @@ namespace UltraDES.Detectability
         /// detectability is <c>false</c>.
         /// </para>
         /// <para>
-        /// <b>Algorithm:</b> (1) Precomputes <c>UR(x)</c> for every state <c>x</c> by BFS over unobservable
-        /// transitions. (2) Performs a breadth-first subset construction from <c>UR(X0)</c> over observable
+        /// <b>Algorithm:</b> (1) Precomputes <c>UR(x)</c> for every state <c>x</c> by condensing silent
+        /// SCCs. (2) Performs a breadth-first subset construction from <c>UR(X0)</c> over observable
         /// events to build the reachable observer graph <c>O</c>. (3) Runs iterative Tarjan strongly
         /// connected components on the full observer graph <c>O</c> and returns <c>true</c> if and only if
         /// some singleton estimate lies on a cycle of <c>O</c> (an SCC of size at least 2 or a self-loop).
@@ -672,8 +672,8 @@ namespace UltraDES.Detectability
         /// <see cref="DeterministicFiniteAutomaton.States"/> as <paramref name="initialStates"/>.
         /// </para>
         /// <para>
-        /// <b>Algorithm and representation:</b> Precomputes <c>UR(x)</c> for every state <c>x</c> via BFS
-        /// over unobservable transitions, then explores reachable detector states by BFS from <c>UR(X0)</c>
+        /// <b>Algorithm and representation:</b> Precomputes <c>UR(x)</c> for every state <c>x</c> via silent
+        /// SCC condensation, then explores reachable detector states by BFS from <c>UR(X0)</c>
         /// processing active observable events in deterministic ordinal order (breaking ties by
         /// <see cref="AbstractEvent.Controllability"/>). Every detector state is a newly created unmarked
         /// <see cref="State"/> named by sorting its member states ordinally by
@@ -798,6 +798,9 @@ namespace UltraDES.Detectability
                 if (other is null || _hashCode != other._hashCode || Items.Length != other.Items.Length)
                     return false;
 
+#if NET8_0_OR_GREATER
+                return Items.AsSpan().SequenceEqual(other.Items);
+#else
                 for (var i = 0; i < Items.Length; i++)
                 {
                     if (Items[i] != other.Items[i])
@@ -805,6 +808,7 @@ namespace UltraDES.Detectability
                 }
 
                 return true;
+#endif
             }
 
             public override bool Equals(object obj) => Equals(obj as IntArrayKey);
@@ -948,45 +952,7 @@ namespace UltraDES.Detectability
                 }
             }
 
-            // Precompute UR(x) = reflexive-transitive closure of {x} under unobservable transitions.
-            var ur = new int[states.Length][];
-            var visited = new bool[states.Length];
-            var queue = new Queue<int>();
-            var reached = new List<int>();
-
-            for (var i = 0; i < states.Length; i++)
-            {
-                reached.Clear();
-                visited[i] = true;
-                queue.Enqueue(i);
-
-                while (queue.Count > 0)
-                {
-                    var curr = queue.Dequeue();
-                    reached.Add(curr);
-
-                    var nexts = unobsAdj[curr];
-                    if (nexts == null)
-                        continue;
-
-                    for (var k = 0; k < nexts.Count; k++)
-                    {
-                        var nxt = nexts[k];
-                        if (!visited[nxt])
-                        {
-                            visited[nxt] = true;
-                            queue.Enqueue(nxt);
-                        }
-                    }
-                }
-
-                for (var k = 0; k < reached.Count; k++)
-                    visited[reached[k]] = false;
-
-                reached.Sort();
-                ur[i] = reached.ToArray();
-            }
-
+            var ur = Graph.SilentClosures(unobsAdj);
             return new AutomatonModel(states, stateToIndex, observableEvents, obsAdj, unobsAdj, ur);
         }
 
@@ -1177,8 +1143,14 @@ namespace UltraDES.Detectability
             bool buildAdjacency,
             bool recordTransitions)
         {
-            var initialKey = new IntArrayKey(initialEstimate);
-            var keyToId = new Dictionary<IntArrayKey, int> { [initialKey] = 0 };
+            // Only the initial estimate can contain more than two states. Encode a singleton
+            // with second = -1. Mix the high word bijectively to avoid ulong's XOR hash clustering.
+            static ulong Pack(int first, int second) =>
+                ((ulong)unchecked((uint)first * 2654435761U) << 32) | unchecked((uint)second);
+
+            var keyToId = new Dictionary<ulong, int>();
+            if (initialEstimate.Length <= 2)
+                keyToId.Add(Pack(initialEstimate[0], initialEstimate.Length == 1 ? -1 : initialEstimate[1]), 0);
             var detStates = new List<int[]> { initialEstimate };
             var adjList = buildAdjacency ? new List<List<int>> { null } : null;
             var transitions = recordTransitions ? new List<(int Origin, int EventIdx, int Dest)>() : null;
@@ -1192,15 +1164,19 @@ namespace UltraDES.Detectability
             var nextList = new List<int>();
             var addedNeighbors = buildAdjacency ? new HashSet<int>() : null;
 
-            int GetOrAddDetectorState(int[] subset)
+            int GetOrAddDetectorState(int first, int second)
             {
-                var key = new IntArrayKey(subset);
-                if (keyToId.TryGetValue(key, out var id))
-                    return id;
-
+                var key = Pack(first, second);
+#if NET8_0_OR_GREATER
+                ref var id = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(keyToId, key, out var exists);
+                if (exists) return id;
+                id = detStates.Count;
+#else
+                if (keyToId.TryGetValue(key, out var id)) return id;
                 id = detStates.Count;
                 keyToId.Add(key, id);
-                detStates.Add(subset);
+#endif
+                detStates.Add(second < 0 ? new[] { first } : new[] { first, second });
                 if (buildAdjacency)
                     adjList.Add(null);
                 queue.Enqueue(id);
@@ -1279,7 +1255,7 @@ namespace UltraDES.Detectability
 
                     if (nextList.Count <= 2)
                     {
-                        var v = GetOrAddDetectorState(nextList.ToArray());
+                        var v = GetOrAddDetectorState(nextList[0], nextList.Count == 1 ? -1 : nextList[1]);
                         if (recordTransitions)
                             transitions.Add((u, evIdx, v));
                         if (buildAdjacency && addedNeighbors.Add(v))
@@ -1297,7 +1273,7 @@ namespace UltraDES.Detectability
                             var x = nextList[i];
                             for (var j = i + 1; j < count; j++)
                             {
-                                var v = GetOrAddDetectorState(new[] { x, nextList[j] });
+                                var v = GetOrAddDetectorState(x, nextList[j]);
                                 if (recordTransitions)
                                     transitions.Add((u, evIdx, v));
                                 if (buildAdjacency && addedNeighbors.Add(v))

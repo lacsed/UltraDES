@@ -1176,16 +1176,20 @@ namespace UltraDES.Bisimulation
         /// equivalence would exceed <paramref name="budget"/> transitions. The estimate counts the eps moves
         /// (sum of |tau*(x)|) plus, for every state x, the weak observable moves sum over y in tau*(x) and every
         /// observable transition (y, e, z) of |tau*(z)|; this is an upper bound of the deduplicated saturation and
-        /// grows quadratically when tau-closures are large.
+        /// grows quadratically when tau-closures are large. This first pass has no marking information;
+        /// the partition entry point completes the check with the actual marking before saturation.
         /// </summary>
         internal static bool ObservationEquivalenceSaturationExceeds(
             int stateCount,
             IReadOnlyList<(int Origin, int EventIdx, int Dest)> transitions,
-            long budget)
-        {
-            if (stateCount <= 1)
-                return false;
+            long budget) => SaturationExceedsWithMarking(stateCount, transitions, budget, null);
 
+        internal static bool SaturationExceedsWithMarking(
+            int stateCount,
+            IReadOnlyList<(int Origin, int EventIdx, int Dest)> transitions,
+            long budget,
+            bool[] isMarked)
+        {
             var tau = new List<int>[stateCount];
             var obsDests = new List<int>[stateCount];
             for (var i = 0; i < transitions.Count; i++)
@@ -1216,12 +1220,13 @@ namespace UltraDES.Bisimulation
                 while (stack.Count > 0)
                 {
                     var y = stack.Pop();
-                    total += weight(y);
-                    if (total > budget)
+                    var increment = weight(y);
+                    if (increment > budget - total)
                     {
                         stack.Clear();
                         return true;
                     }
+                    total += increment;
 
                     var next = tau[y];
                     if (next == null)
@@ -1258,10 +1263,23 @@ namespace UltraDES.Bisimulation
                     weakOut[y] += closureSize[dests[k]];
             }
 
+            // A marked y contributes tau*(y) via its omega loop. The union of these closures
+            // is contained in tau*(x), so cap the upper bound to avoid cubic estimates on cycles.
+            long omega = 0;
+            long Weight(int y)
+            {
+                if (isMarked != null && isMarked[y]) omega += closureSize[y];
+                return weakOut[y];
+            }
+
+            Func<int, long> weakWeight = Weight;
             for (var x = 0; x < stateCount; x++)
             {
-                if (Walk(x, y => weakOut[y]))
-                    return true;
+                omega = 0;
+                if (Walk(x, weakWeight)) return true;
+                var markingMoves = Math.Min(omega, closureSize[x]);
+                if (markingMoves > budget - total) return true;
+                total += markingMoves;
             }
 
             return false;
@@ -1382,7 +1400,8 @@ namespace UltraDES.Bisimulation
         }
 
         /// <summary>
-        /// Computes the coarsest observation equivalence (weak bisimulation) partition on an integer
+        /// Computes the compositional observation equivalence partition (or the finer strong partition
+        /// if including marking exceeds the saturation budget) on an integer
         /// labelled transition system with marking encoded as an <c>omega</c> self-loop on marked states.
         /// Visible events must be dense indices in <c>[0, visibleEventCount)</c>; silent (<c>tau</c>)
         /// transitions use <c>EventIdx &lt; 0</c>.
@@ -1398,6 +1417,13 @@ namespace UltraDES.Bisimulation
 
             if (stateCount == 1)
                 return (new[] { 0 }, 1);
+
+            // Only the compositional partition path uses the budget. Skip the second pass if
+            // even the complete labelled graph (including epsilon and omega) fits.
+            if ((long)stateCount * stateCount > ObservationEquivalenceSaturationBudget / (visibleEventCount + 2L)
+                && Array.IndexOf(isMarked, true) >= 0
+                && SaturationExceedsWithMarking(stateCount, transitions, ObservationEquivalenceSaturationBudget, isMarked))
+                return ComputeStrongBisimulationPartitionCore(stateCount, visibleEventCount, isMarked, transitions);
 
             var unobsAdj = new List<int>[stateCount];
             var obsAdj = new List<(int ObsEventIdx, int Dest)>[stateCount];

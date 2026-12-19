@@ -176,14 +176,14 @@ namespace UltraDES.Opacity
             public AbstractState[] States { get; }
             public Dictionary<AbstractState, int> StateToIndex { get; }
             public AbstractEvent[] ObservableEvents { get; }
-            public Dictionary<int, int>[] ObsTransitions { get; }
+            public List<(int Event, int Dest)>[] ObsTransitions { get; }
             public int[][] UnobservableReach { get; }
 
             public AutomatonModel(
                 AbstractState[] states,
                 Dictionary<AbstractState, int> stateToIndex,
                 AbstractEvent[] observableEvents,
-                Dictionary<int, int>[] obsTransitions,
+                List<(int Event, int Dest)>[] obsTransitions,
                 int[][] unobservableReach)
             {
                 States = states;
@@ -191,6 +191,39 @@ namespace UltraDES.Opacity
                 ObservableEvents = observableEvents;
                 ObsTransitions = obsTransitions;
                 UnobservableReach = unobservableReach;
+            }
+        }
+
+        // Keep the originating mapping index so pairs and windows retain their history. Reuse
+        // buckets across BFS steps; sorting active IDs preserves the estimator's event order.
+        private sealed class ActiveMoves
+        {
+            private readonly AutomatonModel _model;
+            public readonly List<int> Events = new List<int>();
+            public readonly List<(int Index, int Dest)>[] Targets;
+
+            public ActiveMoves(AutomatonModel model)
+            {
+                _model = model;
+                Targets = new List<(int, int)>[model.ObservableEvents.Length];
+            }
+
+            public void Clear()
+            {
+                foreach (var e in Events) Targets[e].Clear();
+                Events.Clear();
+            }
+
+            public void Add(int index, int state)
+            {
+                var outgoing = _model.ObsTransitions[state];
+                if (outgoing == null) return;
+                foreach (var (e, dest) in outgoing)
+                {
+                    var bucket = Targets[e] ??= new List<(int, int)>();
+                    if (bucket.Count == 0) Events.Add(e);
+                    bucket.Add((index, dest));
+                }
             }
         }
 
@@ -216,12 +249,16 @@ namespace UltraDES.Opacity
                 if (ReferenceEquals(this, other)) return true;
                 if (other is null || _hashCode != other._hashCode || Items.Length != other.Items.Length)
                     return false;
+#if NET8_0_OR_GREATER
+                return Items.AsSpan().SequenceEqual(other.Items);
+#else
                 for (var i = 0; i < Items.Length; i++)
                 {
                     if (Items[i] != other.Items[i])
                         return false;
                 }
                 return true;
+#endif
             }
 
             public override bool Equals(object obj) => Equals(obj as IntArrayKey);
@@ -250,12 +287,16 @@ namespace UltraDES.Opacity
                 if (ReferenceEquals(this, other)) return true;
                 if (other is null || _hashCode != other._hashCode || Items.Length != other.Items.Length)
                     return false;
+#if NET8_0_OR_GREATER
+                return Items.AsSpan().SequenceEqual(other.Items);
+#else
                 for (var i = 0; i < Items.Length; i++)
                 {
                     if (Items[i] != other.Items[i])
                         return false;
                 }
                 return true;
+#endif
             }
 
             public override bool Equals(object obj) => Equals(obj as LongArrayKey);
@@ -295,12 +336,16 @@ namespace UltraDES.Opacity
                 if (ReferenceEquals(this, other)) return true;
                 if (other is null || _hashCode != other._hashCode || _items.Length != other._items.Length)
                     return false;
+#if NET8_0_OR_GREATER
+                return _items.AsSpan().SequenceEqual(other._items);
+#else
                 for (var i = 0; i < _items.Length; i++)
                 {
                     if (_items[i] != other._items[i])
                         return false;
                 }
                 return true;
+#endif
             }
 
             public int CompareTo(IntSequence other)
@@ -385,10 +430,7 @@ namespace UltraDES.Opacity
             for (var i = 0; i < observableEvents.Length; i++)
                 obsEventToIndex[observableEvents[i]] = i;
 
-            var obsTransitions = new Dictionary<int, int>[observableEvents.Length];
-            for (var i = 0; i < observableEvents.Length; i++)
-                obsTransitions[i] = new Dictionary<int, int>();
-
+            var obsTransitions = new List<(int Event, int Dest)>[states.Length];
             var unobsAdj = new List<int>[states.Length];
 
             foreach (var t in automaton.Transitions)
@@ -404,47 +446,11 @@ namespace UltraDES.Opacity
                 }
                 else if (obsEventToIndex.TryGetValue(t.Trigger, out var evIdx))
                 {
-                    obsTransitions[evIdx][originIdx] = destIdx;
+                    (obsTransitions[originIdx] ??= new List<(int, int)>()).Add((evIdx, destIdx));
                 }
             }
 
-            // Compute UR(x) = reflexive-transitive closure under unobservable events for every state x.
-            var ur = new int[states.Length][];
-            var visited = new bool[states.Length];
-            var queue = new Queue<int>();
-            var reached = new List<int>();
-
-            for (var i = 0; i < states.Length; i++)
-            {
-                reached.Clear();
-                visited[i] = true;
-                queue.Enqueue(i);
-
-                while (queue.Count > 0)
-                {
-                    var curr = queue.Dequeue();
-                    reached.Add(curr);
-
-                    var nexts = unobsAdj[curr];
-                    if (nexts == null) continue;
-
-                    foreach (var nxt in nexts)
-                    {
-                        if (!visited[nxt])
-                        {
-                            visited[nxt] = true;
-                            queue.Enqueue(nxt);
-                        }
-                    }
-                }
-
-                foreach (var idx in reached)
-                    visited[idx] = false;
-
-                reached.Sort();
-                ur[i] = reached.ToArray();
-            }
-
+            var ur = Graph.SilentClosures(unobsAdj);
             return new AutomatonModel(states, stateToIndex, observableEvents, obsTransitions, ur);
         }
 
@@ -595,6 +601,7 @@ namespace UltraDES.Opacity
 
             var queue = new Queue<LongArrayKey>();
             queue.Enqueue(initialKey);
+            var moves = new ActiveMoves(model);
 
             var nextPairsSet = new HashSet<long>();
 
@@ -604,29 +611,21 @@ namespace UltraDES.Opacity
                 var currentMapping = currentKey.Items;
                 var currentState = stateByKey[currentKey];
 
-                for (var evIdx = 0; evIdx < model.ObservableEvents.Length; evIdx++)
+                moves.Clear();
+                for (var i = 0; i < currentMapping.Length; i++)
+                    moves.Add(i, UnpackSecond(currentMapping[i]));
+                moves.Events.Sort();
+                foreach (var evIdx in moves.Events)
                 {
                     var obsEvent = model.ObservableEvents[evIdx];
-                    var obsTrans = model.ObsTransitions[evIdx];
-                    if (obsTrans.Count == 0)
-                        continue;
-
                     nextPairsSet.Clear();
-                    for (var i = 0; i < currentMapping.Length; i++)
+                    foreach (var (index, dest) in moves.Targets[evIdx])
                     {
-                        var pair = currentMapping[i];
-                        var x0 = UnpackFirst(pair);
-                        var x = UnpackSecond(pair);
-                        if (!obsTrans.TryGetValue(x, out var nextX))
-                            continue;
-
-                        var reach = model.UnobservableReach[nextX];
-                        for (var r = 0; r < reach.Length; r++)
-                            nextPairsSet.Add(PackPair(x0, reach[r]));
+                        var x0 = UnpackFirst(currentMapping[index]);
+                        if (nextPairsSet.Contains(PackPair(x0, dest))) continue;
+                        foreach (var y in model.UnobservableReach[dest])
+                            nextPairsSet.Add(PackPair(x0, y));
                     }
-
-                    if (nextPairsSet.Count == 0)
-                        continue;
 
                     var nextPairs = nextPairsSet.ToArray();
                     Array.Sort(nextPairs);
@@ -665,6 +664,7 @@ namespace UltraDES.Opacity
 
             foreach (var x0 in initialStateIndices)
             {
+                if (inNext[x0]) continue;
                 var reach = model.UnobservableReach[x0];
                 for (var r = 0; r < reach.Length; r++)
                 {
@@ -696,6 +696,7 @@ namespace UltraDES.Opacity
 
             var queue = new Queue<IntArrayKey>();
             queue.Enqueue(initialKey);
+            var moves = new ActiveMoves(model);
 
             while (queue.Count > 0)
             {
@@ -703,34 +704,24 @@ namespace UltraDES.Opacity
                 var currentMapping = currentKey.Items;
                 var currentState = stateByKey[currentKey];
 
-                for (var evIdx = 0; evIdx < model.ObservableEvents.Length; evIdx++)
+                moves.Clear();
+                for (var i = 0; i < currentMapping.Length; i++)
+                    moves.Add(i, currentMapping[i]);
+                moves.Events.Sort();
+                foreach (var evIdx in moves.Events)
                 {
                     var obsEvent = model.ObservableEvents[evIdx];
-                    var obsTrans = model.ObsTransitions[evIdx];
-                    if (obsTrans.Count == 0)
-                        continue;
-
                     nextList.Clear();
-                    for (var i = 0; i < currentMapping.Length; i++)
+                    foreach (var (_, dest) in moves.Targets[evIdx])
                     {
-                        var x = currentMapping[i];
-                        if (!obsTrans.TryGetValue(x, out var nextX))
-                            continue;
-
-                        var reach = model.UnobservableReach[nextX];
-                        for (var r = 0; r < reach.Length; r++)
+                        if (inNext[dest]) continue;
+                        foreach (var y in model.UnobservableReach[dest])
                         {
-                            var y = reach[r];
-                            if (!inNext[y])
-                            {
-                                inNext[y] = true;
-                                nextList.Add(y);
-                            }
+                            if (inNext[y]) continue;
+                            inNext[y] = true;
+                            nextList.Add(y);
                         }
                     }
-
-                    if (nextList.Count == 0)
-                        continue;
 
                     foreach (var y in nextList)
                         inNext[y] = false;
@@ -771,6 +762,7 @@ namespace UltraDES.Opacity
             var initialReachSet = new HashSet<int>();
             foreach (var x0 in initialStateIndices)
             {
+                if (initialReachSet.Contains(x0)) continue;
                 var reach = model.UnobservableReach[x0];
                 for (var r = 0; r < reach.Length; r++)
                     initialReachSet.Add(reach[r]);
@@ -802,6 +794,7 @@ namespace UltraDES.Opacity
 
             var queue = new Queue<KStepEstimateKey>();
             queue.Enqueue(initialKey);
+            var moves = new ActiveMoves(model);
 
             var nextWindowsSet = new HashSet<IntSequence>();
 
@@ -811,34 +804,22 @@ namespace UltraDES.Opacity
                 var currentMapping = currentKey.Windows;
                 var currentState = stateByKey[currentKey];
 
-                for (var evIdx = 0; evIdx < model.ObservableEvents.Length; evIdx++)
+                moves.Clear();
+                for (var i = 0; i < currentMapping.Length; i++)
+                    // Silent moves before the observation do not change the recorded window.
+                    foreach (var before in model.UnobservableReach[currentMapping[i][k]])
+                        moves.Add(i, before);
+                moves.Events.Sort();
+                foreach (var evIdx in moves.Events)
                 {
                     var obsEvent = model.ObservableEvents[evIdx];
-                    var obsTrans = model.ObsTransitions[evIdx];
-                    if (obsTrans.Count == 0)
-                        continue;
-
                     nextWindowsSet.Clear();
-                    for (var i = 0; i < currentMapping.Length; i++)
+                    foreach (var (index, dest) in moves.Targets[evIdx])
                     {
-                        var window = currentMapping[i];
-                        var lastState = window[windowLen - 1];
-                        // The system may still move unobservably from wk (within the same observation interval)
-                        // before sigma: wk stays the state recorded for this interval.
-                        var before = model.UnobservableReach[lastState];
-                        for (var b = 0; b < before.Length; b++)
-                        {
-                            if (!obsTrans.TryGetValue(before[b], out var nextX))
-                                continue;
-
-                            var reach = model.UnobservableReach[nextX];
-                            for (var r = 0; r < reach.Length; r++)
-                                nextWindowsSet.Add(window.ShiftAndAppend(reach[r]));
-                        }
+                        var window = currentMapping[index];
+                        foreach (var y in model.UnobservableReach[dest])
+                            nextWindowsSet.Add(window.ShiftAndAppend(y));
                     }
-
-                    if (nextWindowsSet.Count == 0)
-                        continue;
 
                     var nextWindows = nextWindowsSet.ToArray();
                     Array.Sort(nextWindows);
@@ -963,7 +944,7 @@ namespace UltraDES.Opacity
         /// <para>
         /// <b>Algorithm:</b> Indexes all states and observable events of <paramref name="automaton"/> and precomputes
         /// the unobservable reach <c>UR(x)</c> (reflexive-transitive closure under <paramref name="unobservableEvents"/>)
-        /// for every state via BFS. Next, constructs the initial-state pair-mapping estimator via BFS over observable
+        /// once per silent SCC. Next, constructs the initial-state pair-mapping estimator via BFS over observable
         /// events starting from <c>M_0 = { (x_0, x) : x_0 in X0, x in UR(x_0) }</c> with transitions
         /// <c>Next(M, sigma) = { (x_0, y) : (x_0, x) in M, y in UR(delta(x, sigma)) }</c> (omitted when empty). Each
         /// distinct pair-estimate is assigned a unique <see cref="State"/> labeled by its sorted <c>(x_0, x)</c> pairs

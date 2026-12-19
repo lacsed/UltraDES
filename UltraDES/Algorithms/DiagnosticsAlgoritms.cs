@@ -78,7 +78,7 @@ namespace UltraDES.Diagnosability
         /// <remarks>
         /// <para>
         /// <b>Algorithm:</b> Performs breadth-first subset construction over observable events: the initial observer
-        /// state is the unobservable reach <c>UR(q_0)</c> (computed by depth-first search along transitions in
+        /// state is the unobservable reach <c>UR(q_0)</c> (computed by breadth-first search along transitions in
         /// <paramref name="nonObservableEvents"/>), and from any estimate <c>X</c> the transition on observable event
         /// <c>e</c> leads to <c>UR({ delta(x, e) : x in X })</c> whenever that target set is nonempty.
         /// </para>
@@ -112,74 +112,81 @@ namespace UltraDES.Diagnosability
                 ? new HashSet<AbstractEvent>(nonObservableEvents)
                 : new HashSet<AbstractEvent>();
 
-            var successors = new Dictionary<AbstractState, List<(AbstractEvent e, AbstractState d)>>();
+            var states = automaton.States.Distinct().OrderBy(s => s.ToString()).ThenBy(s => s.Marking).ToArray();
+            var ids = new Dictionary<AbstractState, int>(states.Length);
+            for (var i = 0; i < states.Length; i++) ids.Add(states[i], i);
+            var observable = automaton.Events.Where(e => !unobs.Contains(e)).ToArray();
+            var eventIds = new Dictionary<AbstractEvent, int>(observable.Length);
+            for (var i = 0; i < observable.Length; i++) eventIds.Add(observable[i], i);
+
+            var silent = new List<int>[states.Length];
+            var visible = new List<(int Event, int Dest)>[states.Length];
             foreach (var t in automaton.Transitions)
             {
-                if (!successors.TryGetValue(t.Origin, out var list))
-                    successors[t.Origin] = list = new List<(AbstractEvent, AbstractState)>();
-                list.Add((t.Trigger, t.Destination));
+                var origin = ids[t.Origin];
+                var dest = ids[t.Destination];
+                if (unobs.Contains(t.Trigger))
+                    (silent[origin] ??= new List<int>()).Add(dest);
+                else
+                    (visible[origin] ??= new List<(int, int)>()).Add((eventIds[t.Trigger], dest));
             }
 
-            var marked = new HashSet<AbstractState>(automaton.MarkedStates);
-            var observable = automaton.Events.Where(e => !unobs.Contains(e)).ToArray();
-
-            HashSet<AbstractState> UnobservableReach(IEnumerable<AbstractState> seeds)
+            var known = new Dictionary<int[], CompoundState>(IntArrayComparator.GetInstance());
+            var queue = new Queue<(int[] Members, CompoundState State)>();
+            var reached = new List<int>();
+            var seen = new bool[states.Length];
+            void Include(int id)
             {
-                var reach = new HashSet<AbstractState>(seeds);
-                var stack = new Stack<AbstractState>(reach);
-                while (stack.Count > 0)
+                if (seen[id]) return;
+                seen[id] = true;
+                reached.Add(id);
+            }
+
+            CompoundState InternClosure()
+            {
+                for (var i = 0; i < reached.Count; i++)
                 {
-                    var x = stack.Pop();
-                    if (!successors.TryGetValue(x, out var outs)) continue;
-                    foreach (var (e, d) in outs)
-                        if (unobs.Contains(e) && reach.Add(d))
-                            stack.Push(d);
+                    var next = silent[reached[i]];
+                    if (next != null)
+                        foreach (var id in next) Include(id);
                 }
+                var members = reached.ToArray();
+                foreach (var id in reached) seen[id] = false;
+                reached.Clear();
+                Array.Sort(members);
+                if (known.TryGetValue(members, out var existing)) return existing;
 
-                return reach;
+                var state = new CompoundState(Array.ConvertAll(members, id => states[id]), allMarked: false);
+                known.Add(members, state);
+                queue.Enqueue((members, state));
+                return state;
             }
 
-            AbstractState AsObserverState(HashSet<AbstractState> estimate)
-            {
-                var ordered = estimate.OrderBy(st => st.ToString()).ToArray();
-                return new CompoundState(ordered, ordered.Any(marked.Contains) ? Marking.Marked : Marking.Unmarked);
-            }
-
-            var initialEstimate = UnobservableReach(new[] { automaton.InitialState });
-            var initialState = AsObserverState(initialEstimate);
-
-            var known = new Dictionary<AbstractState, HashSet<AbstractState>> { { initialState, initialEstimate } };
-            var queue = new Queue<AbstractState>();
-            queue.Enqueue(initialState);
+            Include(ids[automaton.InitialState]);
+            var initialState = InternClosure();
             var transitionsList = new List<Transition>();
-
+            var active = new List<int>();
+            var targets = new List<int>[observable.Length];
             while (queue.Count > 0)
             {
-                var current = queue.Dequeue();
-                var estimate = known[current];
-
-                foreach (var e in observable)
+                var (estimate, current) = queue.Dequeue();
+                active.Clear();
+                foreach (var x in estimate)
                 {
-                    var targets = new List<AbstractState>();
-                    foreach (var x in estimate)
+                    if (visible[x] == null) continue;
+                    foreach (var (e, dest) in visible[x])
                     {
-                        if (!successors.TryGetValue(x, out var outs)) continue;
-                        foreach (var (ev, d) in outs)
-                            if (ev.Equals(e))
-                                targets.Add(d);
+                        var bucket = targets[e] ??= new List<int>();
+                        if (bucket.Count == 0) active.Add(e);
+                        bucket.Add(dest);
                     }
-
-                    if (targets.Count == 0) continue;
-
-                    var nextEstimate = UnobservableReach(targets);
-                    var next = AsObserverState(nextEstimate);
-                    if (!known.ContainsKey(next))
-                    {
-                        known.Add(next, nextEstimate);
-                        queue.Enqueue(next);
-                    }
-
-                    transitionsList.Add(new Transition(current, e, next));
+                }
+                active.Sort();
+                foreach (var e in active)
+                {
+                    foreach (var dest in targets[e]) Include(dest);
+                    targets[e].Clear();
+                    transitionsList.Add(new Transition(current, observable[e], InternClosure()));
                 }
             }
 
