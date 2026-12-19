@@ -133,6 +133,11 @@ namespace UltraDES.PetriNets.Stochastic
         public double[,] Generator => _generator.ToDense();
 
         /// <summary>
+        /// Gets the internal sparse generator without copying, for use by the transient solver.
+        /// </summary>
+        internal GspnSparseMatrix SparseGenerator => _generator;
+
+        /// <summary>
         /// Returns the generator entry <c>Q[i,j]</c>: the transition rate from state <paramref name="i"/> to
         /// state <paramref name="j"/> when <c>i ≠ j</c>, or the negative total exit rate when <c>i == j</c>.
         /// </summary>

@@ -194,7 +194,7 @@ public static class GspnTransientSolver
             Array.Copy(initialDistribution, initial, n);
         }
 
-        return Uniformize(ctmc.GeneratorUnsafe, initial, observations, options);
+        return Uniformize(ctmc.SparseGenerator, initial, observations, options);
     }
 
     /// <summary>Computes the expected state reward at the observation time.</summary>
@@ -280,12 +280,8 @@ public static class GspnTransientSolver
                 throw new InvalidOperationException($"Transition '{transition}' must be configured as timed or immediate.");
 
         var reduction = GspnVanishingElimination.Reduce(gspn, gspn.Net.ReachabilityGraph(m0));
-        var initial = new double[reduction.Tangible.Length];
-        if (reduction.InitialTangibleIndex >= 0)
-            initial[reduction.InitialTangibleIndex] = 1.0;
-        else
-            for (int i = 0; i < initial.Length; i++)
-                initial[i] = reduction.Absorption[reduction.InitialVanishingIndex, i];
+        // The reduction already resolves a vanishing initial marking through its immediate cascade.
+        var initial = (double[])reduction.Initial.Clone();
 
         var solutions = Uniformize(reduction.Generator, initial, observations, options);
         var rates = solutions.Select(_ => gspn.Net.Transitions.ToDictionary(t => t, t => 0.0)).ToArray();
@@ -299,28 +295,25 @@ public static class GspnTransientSolver
         int m = reduction.Vanishing.Length;
         if (m == 0) return;
 
-        // Solve (I - P_VV)^T f = inflow once with one right-hand side per observation.
-        // This system concerns only vanishing markings, not the uniformized CTMC.
-        var system = new double[m, m];
-        var inflow = new double[m, solutions.Length];
-        for (int v = 0; v < m; v++)
+        // Route the inflow through the sparse vanishing cascade, one observation at a time,
+        // as in the steady-state throughput computation. This system concerns only vanishing
+        // markings, not the uniformized CTMC.
+        for (int s = 0; s < solutions.Length; s++)
         {
-            for (int u = 0; u < m; u++)
-                system[v, u] = (v == u ? 1.0 : 0.0) - reduction.VanishingJump[u, v];
+            var probabilities = solutions[s].StateProbabilities;
             for (int i = 0; i < reduction.Tangible.Length; i++)
             {
-                double rate = reduction.TimedToVanishing[i, v];
-                if (rate == 0) continue;
-                for (int s = 0; s < solutions.Length; s++)
-                    inflow[v, s] += solutions[s].StateProbabilities[i] * rate;
+                if (probabilities[i] == 0) continue;
+                foreach (var (v, rate) in reduction.TimedToVanishing.Row(i))
+                    reduction.Flow.AddInflow(v, probabilities[i] * rate);
             }
-        }
 
-        var visits = GspnLinearAlgebra.SolveMultiple(system, inflow);
-        for (int v = 0; v < m; v++)
-            foreach (var (transition, probability) in reduction.Switching[v])
-                for (int s = 0; s < solutions.Length; s++)
-                    rates[s][transition] += visits[v, s] * probability;
+            var visits = new double[m];
+            reduction.Flow.Drain(new Dictionary<int, double>(), visits);
+            for (int v = 0; v < m; v++)
+                foreach (var (transition, probability) in reduction.Switching[v])
+                    rates[s][transition] += visits[v] * probability;
+        }
     }
 
     private static double[] Validate(IEnumerable<double> times, GspnTransientOptions options)
@@ -340,27 +333,39 @@ public static class GspnTransientSolver
         return observations;
     }
 
-    private static (int Target, double Probability)[][] SparseRows(double[,] generator, double rate)
+    private static (int Target, double Probability)[][] SparseRows(GspnSparseMatrix generator, double rate)
     {
-        int n = generator.GetLength(0);
+        // Builds the embedded chain P = I + Q/q directly from the CSR generator, in O(nnz).
+        int n = generator.Count;
         var rows = new (int Target, double Probability)[n][];
         var row = new List<(int, double)>();
         for (int i = 0; i < n; i++)
         {
             row.Clear();
-            for (int j = 0; j < n; j++)
+            bool hasDiagonal = false;
+            foreach (var (j, entry) in generator.Row(i))
             {
-                double entry = generator[i, j];
-                if (entry == 0 && i != j) continue;
-                double probability = (i == j ? 1.0 : 0.0) + entry / rate;
+                double probability;
+                if (j == i)
+                {
+                    hasDiagonal = true;
+                    probability = 1.0 + entry / rate;
+                }
+                else
+                {
+                    if (entry == 0) continue;
+                    probability = entry / rate;
+                }
                 if (probability > 0) row.Add((j, probability));
             }
+            if (!hasDiagonal) row.Add((i, 1.0));
+            row.Sort((a, b) => a.Item1.CompareTo(b.Item1));
             rows[i] = row.ToArray();
         }
         return rows;
     }
 
-    private static CtmcTransientResult[] Uniformize(double[,] generator, double[] initial, double[] times,
+    private static CtmcTransientResult[] Uniformize(GspnSparseMatrix generator, double[] initial, double[] times,
         GspnTransientOptions options)
     {
         int n = initial.Length;

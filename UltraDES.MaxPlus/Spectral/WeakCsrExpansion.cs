@@ -191,7 +191,7 @@ public static partial class Spectral
             double tolerance = MaxPlusTolerance.Default)
             => Decompose(matrix, tolerance, out _);
 
-        private static CyclicClassDecomposition Decompose(MaxPlusMatrix matrix, double tolerance, out double[] plus)
+        private static CyclicClassDecomposition Decompose(MaxPlusMatrix matrix, double tolerance, out WalkWeight[] plus)
         {
             MaxPlusTolerance.Validate(tolerance);
             var lambda = KarpEigenvalue(matrix);
@@ -301,13 +301,13 @@ public static partial class Spectral
             return new WeakCsrResult(matrix, decomposition, c, s, r, residues, transient);
         }
 
-        private static int? FindTransient(MaxPlusMatrix normalized, double[] plus, MaxPlusMatrix[] residues,
+        private static int? FindTransient(MaxPlusMatrix normalized, WalkWeight[] plus, MaxPlusMatrix[] residues,
             int maxTransient, double tolerance)
         {
             // A finite plus diagonal witnesses a cycle. If no return via a critical node is
             // possible, walks around that cycle give entries missing from CSR at every length.
             for (var i = 0; i < normalized.Rows; i++)
-                if (!double.IsNegativeInfinity(plus[i * normalized.Rows + i]) && residues[0][i, i].IsEpsilon)
+                if (!double.IsNegativeInfinity(plus[i * normalized.Rows + i].Value) && residues[0][i, i].IsEpsilon)
                     return null;
 
             var sigma = residues.Length;

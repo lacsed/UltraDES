@@ -244,7 +244,7 @@ public static class SymbolicTdesSynthesis
     }
 }
 
-// Share the DFA encoder, local cubes, preimages and reachability strategies with untimed synthesis.
+// Share the DFA encoder, swap renamings, preimages and reachability strategies with untimed synthesis.
 internal sealed partial class SymbolicSynthesisEngine
 {
     internal static SymbolicTdesSupervisor SynthesizeTimed(DFA[] plants, DFA[] specs, SymbolicSynthesisOptions options,
@@ -262,7 +262,9 @@ internal sealed partial class SymbolicSynthesisEngine
             if (_plantInvolved[e].Length != 0) plant[e] = BuildComponentGroupTransition(_plantInvolved[e], e);
             spec[e] = BuildComponentGroupTransition(_specInvolved[e], e);
             _transitions[e] = _bdd.AddRef(_bdd.And(plant[e], spec[e]));
-            enabled[e] = _bdd.AddRef(_bdd.Exists(plant[e], _nextCube[e]));
+            // RenameRelProd(plant, True) is the preimage of the whole state space, i.e. the
+            // plant-enabled predicate Exists(plant, next cube), computed with the fused kernel.
+            enabled[e] = _bdd.AddRef(_bdd.RenameRelProd(plant[e], BddManager.True, _swapRenamingId[e]));
         }
 
         var valid = _anyEmptyAutomaton ? BddManager.False : BuildValidPredicate();
@@ -313,8 +315,6 @@ internal sealed partial class SymbolicSynthesisEngine
         _bdd.DelRef(marked);
         for (var e = 0; e < _events.Length; e++)
         {
-            _bdd.DelRef(_curCube[e]);
-            _bdd.DelRef(_nextCube[e]);
             _bdd.DelRef(_transitions[e]);
         }
         _bdd.CollectGarbage();

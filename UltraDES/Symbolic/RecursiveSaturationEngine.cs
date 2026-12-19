@@ -324,8 +324,6 @@ internal sealed partial class SymbolicSynthesisEngine
         var initial = model._anyEmptyAutomaton ? BddManager.False : model.BuildInitialPredicate();
         for (var e = 0; e < model._events.Length; e++)
         {
-            model._bdd.DelRef(model._curCube[e]);
-            model._bdd.DelRef(model._nextCube[e]);
             if (!model._anyEmptyAutomaton)
                 model._transitions[e] = model.BuildComponentGroupTransition(model._plantInvolved[e], e);
         }

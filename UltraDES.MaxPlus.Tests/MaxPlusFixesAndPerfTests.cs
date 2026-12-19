@@ -225,11 +225,14 @@ public class MaxPlusFixesAndPerfTests
                 Assert.Equal(expectedMax, max[i, j]);
                 Assert.Equal(expectedMin, min[i, j]);
             }
+#if !MAXPLUS_NETSTANDARD2_1
             Assert.Equal(max, (SemiringMatrix.FromMaxPlus(maxA) * SemiringMatrix.FromMaxPlus(maxB)).ToMaxPlus());
             Assert.Equal(min, (SemiringMatrix.FromMinPlus(minA) * SemiringMatrix.FromMinPlus(minB)).ToMinPlus());
+#endif
         }
     }
 
+#if !MAXPLUS_NETSTANDARD2_1
     [Theory]
     [InlineData(1.234567891234567, "")]
     [InlineData(Eps, "G")]
@@ -271,4 +274,5 @@ public class MaxPlusFixesAndPerfTests
         }
         Assert.Equal(baseline, GC.GetAllocatedBytesForCurrentThread() - before);
     }
+#endif
 }
