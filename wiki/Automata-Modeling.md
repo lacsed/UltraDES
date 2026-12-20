@@ -4,7 +4,7 @@ An automaton records what can happen next and which states represent completion.
 
 ## Quick Example
 
-A test bench accepts a start command only when idle. Completion is a sensor event, not another command. Run this as a .NET 8 console program with the [core package](Getting-Started.md).
+A test bench accepts a start command only when idle. Completion is a sensor event, not another command. Run this as a .NET 8 console program with the [core package](Getting-Started).
 
 ```csharp
 using System;
@@ -154,7 +154,7 @@ The NFA retains the supplied transition sequence. Materialize it first if it is 
 
 ### Require recurring progress with a Büchi automaton
 
-**Source build:** [use project references](Getting-Started.md) for this example. The released 3.1.2 package does not contain `BuchiAutomaton`.
+**Source build:** [use project references](Getting-Started) for this example. The released 3.1.2 package does not contain `BuchiAutomaton`.
 
 For an infinite event stream, “a heartbeat occurs infinitely often” is different from “a heartbeat occurred once.” A Büchi run must visit the explicit accepting set infinitely often. A **lasso** describes an infinite input with a finite prefix and a nonempty cycle that repeats forever.
 
@@ -243,11 +243,11 @@ Compositions can track a vector of local state IDs instead of allocating a named
 - J. R. Büchi (1962). “On a Decision Method in Restricted Second Order Arithmetic.” *Logic, Methodology and Philosophy of Science*, Stanford University Press.
 - R. E. Tarjan (1972). “Depth-First Search and Linear Graph Algorithms.” *SIAM Journal on Computing*, 1(2), 146–160.
 
-See [References](References.md) for further reading.
+See [References](References) for further reading.
 
 ## See Also
 
-- [Getting Started](Getting-Started.md)
-- [Automata Operations and Equivalences](Automata-Operations-and-Equivalences.md)
-- [Common Interfaces, Pipe Operators and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions.md)
-- [Regular Expressions and Automata Learning](Regular-Expressions-and-Automata-Learning.md)
+- [Getting Started](Getting-Started)
+- [Automata Operations and Equivalences](Automata-Operations-and-Equivalences)
+- [Common Interfaces, Pipe Operators and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions)
+- [Regular Expressions and Automata Learning](Regular-Expressions-and-Automata-Learning)

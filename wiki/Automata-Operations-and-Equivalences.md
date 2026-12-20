@@ -29,7 +29,7 @@ This is a language transformation, not a controller. The jam is uncontrollable. 
 
 ## Core Concepts & Usage Guide
 
-Examples labeled **source build** use additions after the NuGet 3.1.2 release. Follow the [project reference instructions](Getting-Started.md) for those examples. Each program runs independently.
+Examples labeled **source build** use additions after the NuGet 3.1.2 release. Follow the [project reference instructions](Getting-Started) for those examples. Each program runs independently.
 
 ### Clean up a DFA
 
@@ -357,12 +357,12 @@ NFA inclusion instead tracks one run on the left and a set of possible states on
 - M. De Wulf, L. Doyen, T. A. Henzinger and J.-F. Raskin (2006). “Antichains: A New Algorithm for Checking Universality of Finite Automata.” *CAV*, Springer.
 - C. G. Cassandras and S. Lafortune (2008). *Introduction to Discrete Event Systems*, 2nd ed. Springer.
 
-See [References](References.md) for further reading.
+See [References](References) for further reading.
 
 ## See Also
 
-- [Automata Modeling](Automata-Modeling.md)
-- [Supervisory Control](Supervisory-Control.md)
-- [Observer, Diagnosability and Detectability](Observer-Diagnosability-and-Detectability.md)
-- [Regular Expressions and Automata Learning](Regular-Expressions-and-Automata-Learning.md)
-- [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis.md)
+- [Automata Modeling](Automata-Modeling)
+- [Supervisory Control](Supervisory-Control)
+- [Observer, Diagnosability and Detectability](Observer-Diagnosability-and-Detectability)
+- [Regular Expressions and Automata Learning](Regular-Expressions-and-Automata-Learning)
+- [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis)

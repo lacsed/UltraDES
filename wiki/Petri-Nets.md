@@ -306,12 +306,12 @@ Before any observation, `FaultPossible` allows a silent failure. After the alarm
 - J. Ezpeleta, J. M. Colom and J. Martínez (1995). “A Petri net based deadlock prevention policy for flexible manufacturing systems.” *IEEE Transactions on Robotics and Automation* 11(2), 173–184.
 - M. P. Cabasino, A. Giua and C. Seatzu (2010). “Fault detection for discrete event systems using Petri nets with unobservable transitions.” *Automatica* 46(9), 1531–1539.
 
-See [References](References.md) for further reading.
+See [References](References) for further reading.
 
 ## See Also
 
-- [Timed and Stochastic Petri Nets](Timed-and-Stochastic-Petri-Nets.md)
-- [Supervisory Control](Supervisory-Control.md)
-- [Observer, Diagnosability and Detectability](Observer-Diagnosability-and-Detectability.md)
-- [Common Interfaces, Pipe Operators and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions.md)
-- [Input, Output and Visualization](Input-Output-and-Visualization.md)
+- [Timed and Stochastic Petri Nets](Timed-and-Stochastic-Petri-Nets)
+- [Supervisory Control](Supervisory-Control)
+- [Observer, Diagnosability and Detectability](Observer-Diagnosability-and-Detectability)
+- [Common Interfaces, Pipe Operators and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions)
+- [Input, Output and Visualization](Input-Output-and-Visualization)

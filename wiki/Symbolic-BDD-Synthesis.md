@@ -198,11 +198,11 @@ The separate recursive engine closes lower BDD levels first and caches repeated 
 - S. B. Thuijsman, D. Hendriks and M. A. Reniers (2024). “Reducing the computational effort of symbolic supervisor synthesis.” *Discrete Event Dynamic Systems* 34, 689–732.
 - G. Ciardo, R. Marmorstein and R. Siminiceanu (2006). “The Saturation Algorithm for Symbolic State-Space Exploration.” *International Journal on Software Tools for Technology Transfer* 8, 4–25.
 
-See [References](References.md) for further reading.
+See [References](References) for further reading.
 
 ## See Also
 
-- [Supervisory Control](Supervisory-Control.md)
-- [Extended Finite Automata and Timed DES](Extended-Finite-Automata-and-Timed-DES.md)
-- [CIF Models](CIF-Models.md)
-- [Automata Operations and Equivalences](Automata-Operations-and-Equivalences.md)
+- [Supervisory Control](Supervisory-Control)
+- [Extended Finite Automata and Timed DES](Extended-Finite-Automata-and-Timed-DES)
+- [CIF Models](CIF-Models)
+- [Automata Operations and Equivalences](Automata-Operations-and-Equivalences)

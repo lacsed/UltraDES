@@ -268,11 +268,11 @@ For a place from transition $i$ to $j$ with $m$ initial tokens, holding time $h$
 - M. Ajmone Marsan, G. Balbo, G. Conte, S. Donatelli and G. Franceschinis (1995). *Modelling with Generalized Stochastic Petri Nets*. Wiley.
 - A. Jensen (1953). “Markoff chains as an aid in the study of Markoff processes.” *Skandinavisk Aktuarietidskrift* 36, 87–91.
 
-See [References](References.md) for further reading.
+See [References](References) for further reading.
 
 ## See Also
 
-- [Petri Nets](Petri-Nets.md)
-- [Max-Plus Algebra](Max-Plus-Algebra.md)
-- [Extended Finite Automata and Timed DES](Extended-Finite-Automata-and-Timed-DES.md)
-- [Common Interfaces, Pipe Operators and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions.md)
+- [Petri Nets](Petri-Nets)
+- [Max-Plus Algebra](Max-Plus-Algebra)
+- [Extended Finite Automata and Timed DES](Extended-Finite-Automata-and-Timed-DES)
+- [Common Interfaces, Pipe Operators and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions)

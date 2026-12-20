@@ -4,7 +4,7 @@ Use this bibliography to trace an UltraDES or UltraDES.MaxPlus technique back to
 
 ## Supervisory control
 
-[Getting Started](Getting-Started.md) · [Automata Modeling](Automata-Modeling.md) · [Supervisory Control](Supervisory-Control.md)
+[Getting Started](Getting-Started) · [Automata Modeling](Automata-Modeling) · [Supervisory Control](Supervisory-Control)
 
 For a first course, start with Cassandras and Lafortune. For the question of how much legal behavior a supervisor can preserve, read the two 1987 papers together.
 
@@ -17,7 +17,7 @@ For a first course, start with Cassandras and Lafortune. For the question of how
 
 ## Modular and compositional control
 
-[Supervisory Control](Supervisory-Control.md) · [Automata Operations and Equivalences](Automata-Operations-and-Equivalences.md)
+[Supervisory Control](Supervisory-Control) · [Automata Operations and Equivalences](Automata-Operations-and-Equivalences)
 
 ### Local synthesis and supervisor reduction
 
@@ -35,7 +35,7 @@ For a first course, start with Cassandras and Lafortune. For the question of how
 
 ## Partial observation and decentralization
 
-[Supervisory Control](Supervisory-Control.md) · [Observers, Diagnosability, and Detectability](Observer-Diagnosability-and-Detectability.md)
+[Supervisory Control](Supervisory-Control) · [Observers, Diagnosability, and Detectability](Observer-Diagnosability-and-Detectability)
 
 ### Observers, normality, and relative observability
 
@@ -54,7 +54,7 @@ For a first course, start with Cassandras and Lafortune. For the question of how
 
 ## Opacity
 
-[Opacity Analysis and Enforcement](Opacity-Analysis-and-Enforcement.md) · [Observers, Diagnosability, and Detectability](Observer-Diagnosability-and-Detectability.md)
+[Opacity Analysis and Enforcement](Opacity-Analysis-and-Enforcement) · [Observers, Diagnosability, and Detectability](Observer-Diagnosability-and-Detectability)
 
 ### What an observer can infer
 
@@ -73,7 +73,7 @@ For a first course, start with Cassandras and Lafortune. For the question of how
 
 ## Diagnosability and detectability
 
-[Observers, Diagnosability, and Detectability](Observer-Diagnosability-and-Detectability.md) · [Petri Nets](Petri-Nets.md)
+[Observers, Diagnosability, and Detectability](Observer-Diagnosability-and-Detectability) · [Petri Nets](Petri-Nets)
 
 ### Fault diagnosis, verification, and prediction
 
@@ -91,7 +91,7 @@ For a first course, start with Cassandras and Lafortune. For the question of how
 
 ## Automata theory, bisimulation, learning, and derivatives
 
-[Automata Modeling](Automata-Modeling.md) · [Automata Operations and Equivalences](Automata-Operations-and-Equivalences.md) · [Regular Expressions and Automata Learning](Regular-Expressions-and-Automata-Learning.md) · [Common Interfaces, Pipe Operators, and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions.md)
+[Automata Modeling](Automata-Modeling) · [Automata Operations and Equivalences](Automata-Operations-and-Equivalences) · [Regular Expressions and Automata Learning](Regular-Expressions-and-Automata-Learning) · [Common Interfaces, Pipe Operators, and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions)
 
 ### Finite automata, minimization, and synchronization
 
@@ -140,7 +140,7 @@ For a first course, start with Cassandras and Lafortune. For the question of how
 
 ## Symbolic BDD synthesis
 
-[Symbolic BDD Synthesis](Symbolic-BDD-Synthesis.md) · [Supervisory Control](Supervisory-Control.md) · [CIF Models](CIF-Models.md)
+[Symbolic BDD Synthesis](Symbolic-BDD-Synthesis) · [Supervisory Control](Supervisory-Control) · [CIF Models](CIF-Models)
 
 ### Decision diagrams, saturation, and variable ordering
 
@@ -161,7 +161,7 @@ For a first course, start with Cassandras and Lafortune. For the question of how
 
 ## Extended finite automata, CIF, and timed DES
 
-[Extended Finite Automata and Timed DES](Extended-Finite-Automata-and-Timed-DES.md) · [CIF Models](CIF-Models.md) · [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis.md)
+[Extended Finite Automata and Timed DES](Extended-Finite-Automata-and-Timed-DES) · [CIF Models](CIF-Models) · [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis)
 
 - M. Sköldstam, K. Åkesson and M. Fabian, [“Modeling of discrete event systems using finite automata with variables”](https://doi.org/10.1109/CDC.2007.4434894), 46th IEEE Conference on Decision and Control (CDC 2007), 3387–3392, 2007.
 - S. Miremadi, K. Åkesson and B. Lennartson, [“Extraction and representation of a supervisor using guards in extended finite automata”](https://doi.org/10.1109/WODES.2008.4605944), 9th International Workshop on Discrete Event Systems (WODES 2008), 193–199, 2008.
@@ -170,11 +170,11 @@ For a first course, start with Cassandras and Lafortune. For the question of how
 - D. A. van Beek, W. J. Fokkink, D. Hendriks, A. T. Hofkamp, J. Markovski, J. M. van de Mortel-Fronczak and M. A. Reniers, [“CIF 3: Model-Based Engineering of Supervisory Controllers”](https://doi.org/10.1007/978-3-642-54862-8_48), TACAS 2014, LNCS 8413, 575–580.
 - W. J. Fokkink, M. A. Goorden, D. Hendriks, D. A. van Beek, A. T. Hofkamp, F. F. H. Reijnen, P. Etman, L. Moormann, J. M. van de Mortel-Fronczak, M. A. Reniers, J. E. Rooda, B. van der Sanden, R. Schiffelers, S. B. Thuijsman, J. Verbakel and H. Vogel, [“Eclipse ESCET: The Eclipse Supervisory Control Engineering Toolkit”](https://doi.org/10.1007/978-3-031-30820-8_6), TACAS 2023 (Lecture Notes in Computer Science), 44–52.
 
-For language definitions and tooling, see the [Eclipse ESCET CIF documentation](https://eclipse.dev/escet/cif/). The [CIF guide](CIF-Models.md) describes the subset supported by UltraDES.
+For language definitions and tooling, see the [Eclipse ESCET CIF documentation](https://eclipse.dev/escet/cif/). The [CIF guide](CIF-Models) describes the subset supported by UltraDES.
 
 ## Petri nets: structural and behavioral analysis
 
-[Petri Nets](Petri-Nets.md) · [Common Interfaces, Pipe Operators, and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions.md)
+[Petri Nets](Petri-Nets) · [Common Interfaces, Pipe Operators, and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions)
 
 ### Models, invariants, siphons, and traps
 
@@ -207,7 +207,7 @@ For language definitions and tooling, see the [Eclipse ESCET CIF documentation](
 
 ## Petri net supervision and diagnosis
 
-[Petri Nets](Petri-Nets.md) · [Supervisory Control](Supervisory-Control.md) · [Observers, Diagnosability, and Detectability](Observer-Diagnosability-and-Detectability.md)
+[Petri Nets](Petri-Nets) · [Supervisory Control](Supervisory-Control) · [Observers, Diagnosability, and Detectability](Observer-Diagnosability-and-Detectability)
 
 ### Monitor places, admissibility, and deadlock prevention
 
@@ -226,7 +226,7 @@ For language definitions and tooling, see the [Eclipse ESCET CIF documentation](
 
 ## Time and stochastic Petri nets (GSPNs)
 
-[Timed and Stochastic Petri Nets](Timed-and-Stochastic-Petri-Nets.md) · [Petri Nets](Petri-Nets.md)
+[Timed and Stochastic Petri Nets](Timed-and-Stochastic-Petri-Nets) · [Petri Nets](Petri-Nets)
 
 ### Firing intervals and state classes
 
@@ -250,7 +250,7 @@ For language definitions and tooling, see the [Eclipse ESCET CIF documentation](
 
 ## Max-plus algebra and timed event graphs
 
-[Max-Plus Algebra](Max-Plus-Algebra.md) · [Timed and Stochastic Petri Nets](Timed-and-Stochastic-Petri-Nets.md)
+[Max-Plus Algebra](Max-Plus-Algebra) · [Timed and Stochastic Petri Nets](Timed-and-Stochastic-Petri-Nets)
 
 ### Tropical algebra, residuation, and linear systems
 
@@ -287,4 +287,4 @@ For language definitions and tooling, see the [Eclipse ESCET CIF documentation](
 
 ## See Also
 
-[Home](Home.md) · [Getting Started](Getting-Started.md) · [Common Interfaces, Pipe Operators, and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions.md) · [Input, Output, and Visualization](Input-Output-and-Visualization.md)
+[Home](Home) · [Getting Started](Getting-Started) · [Common Interfaces, Pipe Operators, and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions) · [Input, Output, and Visualization](Input-Output-and-Visualization)

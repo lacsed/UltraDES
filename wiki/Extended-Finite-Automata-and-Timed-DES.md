@@ -191,12 +191,12 @@ Controllability determines whether an activity can be prohibited. Forcibility in
 - M. Sköldstam, K. Åkesson and M. Fabian (2007). “Modeling of Discrete Event Systems Using Finite Automata with Variables.” *46th IEEE Conference on Decision and Control*, 3387–3392.
 - B. A. Brandin and W. M. Wonham (1994). “Supervisory Control of Timed Discrete-Event Systems.” *IEEE Transactions on Automatic Control* 39(2), 329–342.
 
-See [References](References.md) for further reading.
+See [References](References) for further reading.
 
 ## See Also
 
-- [Automata Modeling](Automata-Modeling.md)
-- [Supervisory Control](Supervisory-Control.md)
-- [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis.md)
-- [CIF Models](CIF-Models.md)
-- [Common Interfaces, Pipe Operators and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions.md)
+- [Automata Modeling](Automata-Modeling)
+- [Supervisory Control](Supervisory-Control)
+- [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis)
+- [CIF Models](CIF-Models)
+- [Common Interfaces, Pipe Operators and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions)

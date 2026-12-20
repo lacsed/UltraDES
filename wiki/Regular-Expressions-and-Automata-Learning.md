@@ -6,7 +6,7 @@ Use a regular expression when you can describe the event sequences that count as
 
 UltraDES expressions operate on events, not text patterns.
 
-Each example is a separate .NET 8 console program. Sections labeled **source build** use APIs present in this checkout but absent from the 3.1.2 NuGet package. Both report the same version. Follow the project-reference instructions in [Getting Started](Getting-Started.md) for those examples.
+Each example is a separate .NET 8 console program. Sections labeled **source build** use APIs present in this checkout but absent from the 3.1.2 NuGet package. Both report the same version. Follow the project-reference instructions in [Getting Started](Getting-Started) for those examples.
 
 ## Quick Example
 
@@ -164,11 +164,11 @@ To replace `DfaTeacher` with a simulator or device, implement two contracts:
 - D. Angluin (1987). “Learning Regular Sets from Queries and Counterexamples.” *Information and Computation*.
 - M. Isberner, F. Howar and B. Steffen (2014). “The TTT Algorithm: A Redundancy-Free Approach to Active Automata Learning.” *Runtime Verification*.
 
-See [References](References.md) for further reading.
+See [References](References) for further reading.
 
 ## See Also
 
-- [Automata Modeling](Automata-Modeling.md)
-- [Automata Operations and Equivalences](Automata-Operations-and-Equivalences.md)
-- [Common Interfaces, Pipe Operators and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions.md)
-- [Supervisory Control](Supervisory-Control.md)
+- [Automata Modeling](Automata-Modeling)
+- [Automata Operations and Equivalences](Automata-Operations-and-Equivalences)
+- [Common Interfaces, Pipe Operators and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions)
+- [Supervisory Control](Supervisory-Control)
