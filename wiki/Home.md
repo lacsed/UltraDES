@@ -27,7 +27,7 @@ The program prints **3**: idle with a permit, busy with the permit spent, and id
 
 ## If you want to… start here
 
-- **Design a classical Ramadge–Wonham supervisor.** [Model a plant](Automata-Modeling) → [compose its components](Automata-Operations-and-Equivalences) → [synthesize a nonblocking controller](Supervisory-Control).
+- **Design a classical Ramadge–Wonham supervisor.** [Model a plant](Automata-Modeling) → [compose its components](Automata-Operations-and-Equivalences) → [synthesize a nonblocking controller](Supervisory-Control) or [structure it hierarchically](Hierarchical-Supervisory-Control).
 - **Study security, diagnosis, or partial observation.** [Estimate possible states and detect faults](Observer-Diagnosability-and-Detectability) → [check whether an observer can infer a secret](Opacity-Analysis-and-Enforcement) → [control with limited observations](Supervisory-Control).
 - **Scale up or add data and time.** [Model variables and clocks](Extended-Finite-Automata-and-Timed-DES) or [import a CIF model](CIF-Models) → [explore symbolic synthesis with binary decision diagrams](Symbolic-BDD-Synthesis).
 - **Model concurrency and uncertainty.** [Track resources with places and tokens](Petri-Nets) → [add firing intervals or analyze a generalized stochastic Petri net (GSPN)](Timed-and-Stochastic-Petri-Nets).
@@ -42,6 +42,7 @@ The program prints **3**: idle with a permit, busy with the permit spent, and id
 | [Automata Operations and Equivalences](Automata-Operations-and-Equivalences) | Compose, minimize, and compare automata. |
 | [Regular Expressions and Automata Learning](Regular-Expressions-and-Automata-Learning) | Construct automata from expressions or learn them from queries. |
 | [Supervisory Control](Supervisory-Control) | Synthesize monolithic, modular, and compositional supervisors. |
+| [Hierarchical Supervisory Control](Hierarchical-Supervisory-Control) | Build classic OCC/LCC, interface-based (HISC), and replicable multi-level hierarchies. |
 | [Observers, Diagnosability, and Detectability](Observer-Diagnosability-and-Detectability) | Distinguish fault detection from state estimation. |
 | [Opacity Analysis and Enforcement](Opacity-Analysis-and-Enforcement) | Test and enforce secrecy under partial observation. |
 | [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis) | Represent large sets of states without listing every state. |

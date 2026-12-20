@@ -33,6 +33,25 @@ For a first course, start with Cassandras and Lafortune. For the question of how
 - P. N. Pena, J. E. R. Cury and S. Lafortune, [“Verification of Nonconflict of Supervisors Using Abstractions”](https://doi.org/10.1109/TAC.2009.2031730), IEEE Transactions on Automatic Control 54(12), 2803–2815, 2009.
 - S. Mohajerani, R. Malik and M. Fabian, [“A Framework for Compositional Synthesis of Modular Nonblocking Supervisors”](https://doi.org/10.1109/TAC.2013.2283109), IEEE Transactions on Automatic Control 59(1), 150–162, 2014.
 
+## Hierarchical supervisory control
+
+[Hierarchical Supervisory Control](Hierarchical-Supervisory-Control) · [Supervisory Control](Supervisory-Control) · [Observers, Diagnosability, and Detectability](Observer-Diagnosability-and-Detectability)
+
+Zhong and Wonham introduced vocalization and Output Control Consistency (OCC); Wong and Wonham formalized reporter maps and observer-based hierarchical control; Schmidt and Breindl introduced Local Control Consistency (LCC) for maximally permissive hierarchies; Leduc et al. and Hill et al. developed single- and multi-level Hierarchical Interface-Based Supervisory Control (HISC); Rohloff and Lafortune and Moormann et al. established symmetry and isomorphism-preserving synthesis for replicated modules.
+
+- H. Zhong and W. M. Wonham, [“On the Consistency of Hierarchical Supervision in Discrete-Event Systems”](https://doi.org/10.1109/9.58555), *IEEE Transactions on Automatic Control*, 35(10), 1125–1134, 1990.
+- K. C. Wong and W. M. Wonham, [“Hierarchical Control of Discrete-Event Systems”](https://doi.org/10.1007/BF01797154), *Discrete Event Dynamic Systems*, 6(3), 241–273, 1996.
+- K. C. Wong and W. M. Wonham, [“Modular Control and Coordination of Discrete-Event Systems”](https://doi.org/10.1023/A:1008256013863), *Discrete Event Dynamic Systems*, 8(3), 247–297, 1998.
+- R. J. Leduc, B. A. Brandin, M. Lawford, and W. M. Wonham, [“Hierarchical Interface-Based Supervisory Control — Part I: Serial Case”](https://doi.org/10.1109/TAC.2005.854616), *IEEE Transactions on Automatic Control*, 50(9), 1322–1335, 2005.
+- R. J. Leduc, M. Lawford, and W. M. Wonham, [“Hierarchical Interface-Based Supervisory Control — Part II: Parallel Case”](https://doi.org/10.1109/TAC.2005.854617), *IEEE Transactions on Automatic Control*, 50(9), 1336–1348, 2005.
+- K. Rohloff and S. Lafortune, [“Symmetry Reductions for a Class of Discrete-Event Systems”](https://doi.org/10.1109/CDC.2004.1428603), *Proceedings of the 43rd IEEE Conference on Decision and Control (CDC)*, pp. 3488–3493, 2004.
+- K. Rohloff and S. Lafortune, [“The Verification and Control of Interacting Similar Discrete-Event Systems”](https://doi.org/10.1137/040610209), *SIAM Journal on Control and Optimization*, 45(2), 634–667, 2006.
+- K. Schmidt, T. Moor, and S. Perk, [“Nonblocking Hierarchical Control of Decentralized Discrete Event Systems”](https://doi.org/10.1109/TAC.2008.929393), *IEEE Transactions on Automatic Control*, 53(10), 2252–2265, 2008.
+- K. Schmidt and C. Breindl, “On Maximal Permissiveness of Hierarchical and Modular Supervisory Control Approaches for Discrete Event Systems”, *Proceedings of the 9th International Workshop on Discrete Event Systems (WODES)*, pp. 462–467, 2008.
+- K. Schmidt and C. Breindl, [“Maximally Permissive Hierarchical Control of Decentralized Discrete Event Systems”](https://doi.org/10.1109/TAC.2010.2067250), *IEEE Transactions on Automatic Control*, 56(4), 723–737, 2011.
+- R. C. Hill, J. E. R. Cury, M. H. de Queiroz, D. M. Tilbury, and S. Lafortune, [“Multi-level hierarchical interface-based supervisory control”](https://doi.org/10.1016/j.automatica.2010.04.002), *Automatica*, 46(7), 1152–1164, 2010.
+- L. Moormann, J. M. van de Mortel-Fronczak, W. J. Fokkink, P. Maessen, and J. E. Rooda, [“Supervisory control synthesis for large-scale systems with isomorphisms”](https://doi.org/10.1016/j.conengprac.2021.104902), *Control Engineering Practice*, 115, 104902, 2021.
+
 ## Partial observation and decentralization
 
 [Supervisory Control](Supervisory-Control) · [Observers, Diagnosability, and Detectability](Observer-Diagnosability-and-Detectability)

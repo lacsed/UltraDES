@@ -262,6 +262,7 @@ See [References](References) for further reading.
 
 ## See Also
 
+- [Hierarchical Supervisory Control](Hierarchical-Supervisory-Control)
 - [Automata Modeling](Automata-Modeling)
 - [Automata Operations and Equivalences](Automata-Operations-and-Equivalences)
 - [Observer, Diagnosability and Detectability](Observer-Diagnosability-and-Detectability)
