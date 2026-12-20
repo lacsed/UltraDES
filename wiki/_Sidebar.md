@@ -1,19 +1,40 @@
-## UltraDES
+### Getting Started
 
 - [Home](Home.md)
-- [Installation](Installation-and-first-steps.md)
-- [Automata modeling](Automata-modeling.md)
-- [Automata operations](Automata-operations.md)
-- [Supervisory control](Supervisory-control.md)
-- [Symbolic (BDD) synthesis](Symbolic-synthesis.md)
-- [CIF models](CIF-models.md)
-- [Extended finite automata and timed DES](EFA-and-timed-DES.md)
-- [Input, output, and visualization](Input-output-and-visualization.md)
-- [Regular expressions](Regular-expressions.md)
-- [Observer, diagnosability, and opacity](Observer-diagnosability-and-opacity.md)
-- [Petri nets](Petri-nets.md)
-- [Pipe operators and common interfaces](Pipe-operators-and-common-interfaces.md)
-- [Model conversions](Model-conversions.md)
-- [Max-plus algebra](Max-Plus-algebra.md)
-- [Graph algorithms](Graph-algorithms.md)
+- [Installation & First Example](Getting-Started.md)
+
+### Automata & Formal Languages
+
+- [Automata Modeling](Automata-Modeling.md)
+- [Operations & Equivalences](Automata-Operations-and-Equivalences.md)
+- [Regular Expressions & Learning](Regular-Expressions-and-Automata-Learning.md)
+
+### Supervisory Control
+
+- [Supervisor Synthesis](Supervisory-Control.md)
+
+### Observation, Diagnosis & Security
+
+- [Observers, Diagnosis & Detectability](Observer-Diagnosability-and-Detectability.md)
+- [Opacity Analysis & Enforcement](Opacity-Analysis-and-Enforcement.md)
+
+### Extended, Timed & Symbolic Models
+
+- [Extended Automata & Timed DES](Extended-Finite-Automata-and-Timed-DES.md)
+- [CIF Models](CIF-Models.md)
+- [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis.md)
+
+### Petri Nets & Stochastic Models
+
+- [Petri Nets](Petri-Nets.md)
+- [Timed and Stochastic Petri Nets](Timed-and-Stochastic-Petri-Nets.md)
+
+### Max-Plus Algebra
+
+- [Max-Plus Algebra & Event Graphs](Max-Plus-Algebra.md)
+
+### Interoperability & Reference
+
+- [Interfaces, Pipes & Conversions](Common-Interfaces-Pipe-Operators-and-Conversions.md)
+- [Input, Output, and Visualization](Input-Output-and-Visualization.md)
 - [References](References.md)
