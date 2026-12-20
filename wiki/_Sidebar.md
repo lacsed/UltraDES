@@ -12,6 +12,7 @@
 ### Supervisory Control
 
 - [Supervisor Synthesis](Supervisory-Control)
+- [Hierarchical Supervisory Control](Hierarchical-Supervisory-Control)
 
 ### Observation, Diagnosis & Security
 
