@@ -205,7 +205,7 @@ public readonly record struct MinPlus : IComparable<MinPlus>, IFormattable
     public static implicit operator MinPlus(double value) => new(value);
 
     /// <summary>Extracts the carrier value of a min-plus scalar.</summary>
-    /// <param name="value">The scalar.</param>
+    /// <param name="value">The min-plus scalar whose carrier value is extracted.</param>
     /// <returns><see cref="Value"/>.</returns>
     /// <remarks>See Heidergott, Olsder and van der Woude (2006), Section 1.1.</remarks>
     public static explicit operator double(MinPlus value) => value.Value;

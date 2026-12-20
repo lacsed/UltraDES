@@ -58,12 +58,12 @@ public sealed class DiscreteClock
     public EfaUpdate AdvanceSaturating() => Variable.Assign(EfaExpression.Min(Variable + 1, Max));
 
     /// <summary>Gets the predicate <c>c &gt;= ticks</c> (a lower time bound has elapsed).</summary>
-    /// <param name="ticks">The lower bound.</param>
+    /// <param name="ticks">The lower time bound, in ticks, that the clock must have reached.</param>
     /// <returns>The predicate.</returns>
     public EfaExpression AtLeast(int ticks) => Variable >= ticks;
 
     /// <summary>Gets the predicate <c>c &lt;= ticks</c> (an upper time bound has not passed).</summary>
-    /// <param name="ticks">The upper bound.</param>
+    /// <param name="ticks">The upper time bound, in ticks, that the clock must not have exceeded.</param>
     /// <returns>The predicate.</returns>
     public EfaExpression AtMost(int ticks) => Variable <= ticks;
 
@@ -72,9 +72,9 @@ public sealed class DiscreteClock
     /// that in those locations at most <see cref="Max"/> ticks can pass (Brandin and Wonham, IEEE TAC 1994,
     /// doi:10.1109/9.272327: a pending deadline preempts <c>tick</c>).
     /// </summary>
-    /// <param name="automaton">The automaton.</param>
-    /// <param name="tick">The tick event.</param>
-    /// <param name="locations">The locations where the clock runs.</param>
+    /// <param name="automaton">The extended finite automaton that receives the <c>tick</c> self-loops.</param>
+    /// <param name="tick">The <c>tick</c> event used as the label of the self-loops.</param>
+    /// <param name="locations">The locations of <paramref name="automaton"/> to which a <c>tick</c> self-loop is added.</param>
     /// <returns>The automaton, for chaining.</returns>
     public ExtendedFiniteAutomaton AddTickSelfLoops(ExtendedFiniteAutomaton automaton, AbstractEvent tick, params string[] locations)
     {
@@ -88,9 +88,9 @@ public sealed class DiscreteClock
     /// Adds a <c>tick</c> self-loop with the saturating update <c>c := min(c + 1, Max)</c> and no guard to each given
     /// location (time can always pass; the clock remembers up to <see cref="Max"/> ticks).
     /// </summary>
-    /// <param name="automaton">The automaton.</param>
-    /// <param name="tick">The tick event.</param>
-    /// <param name="locations">The locations where the clock runs.</param>
+    /// <param name="automaton">The extended finite automaton that receives the <c>tick</c> self-loops.</param>
+    /// <param name="tick">The <c>tick</c> event used as the label of the self-loops.</param>
+    /// <param name="locations">The locations of <paramref name="automaton"/> to which a <c>tick</c> self-loop is added.</param>
     /// <returns>The automaton, for chaining.</returns>
     public ExtendedFiniteAutomaton AddSaturatingTickSelfLoops(ExtendedFiniteAutomaton automaton, AbstractEvent tick, params string[] locations)
     {

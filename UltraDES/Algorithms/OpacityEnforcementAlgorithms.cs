@@ -38,7 +38,7 @@ public static class OpacityEnforcementAlgorithms
     /// <param name="secretStates">Initial states to conceal.</param>
     /// <param name="unobservableEvents">Events erased by the shared projection.</param>
     /// <param name="supervisor">The restricted plant, or null on failure.</param>
-    /// <returns>True exactly when the plant has a public initial state.</returns>
+    /// <returns>True if and only if the plant's initial state is not secret, in which case no restriction is needed.</returns>
     /// <remarks>The singleton initial estimate of Saboori and Hadjicostis (2013) already
     /// discloses a secret start at epsilon. Use the explicit overload for uncertain starts.</remarks>
     /// <exception cref="ArgumentNullException">An input is null.</exception>
@@ -170,7 +170,7 @@ partial class DeterministicFiniteAutomaton
     /// <param name="secretStates">Initial states to conceal.</param>
     /// <param name="unobservableEvents">Events erased by the shared projection.</param>
     /// <param name="supervisor">The restricted plant, or null on failure.</param>
-    /// <returns>True exactly when the plant has a public initial state.</returns>
+    /// <returns>True if and only if the plant's initial state is not secret, in which case no restriction is needed.</returns>
     /// <remarks>The singleton initial estimate of Saboori and Hadjicostis (2013) already
     /// discloses a secret start at epsilon. Use the explicit overload for uncertain starts.</remarks>
     /// <exception cref="ArgumentNullException">An input is null.</exception>

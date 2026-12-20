@@ -290,11 +290,11 @@ public class EfaExpression
     public EfaExpression In(params int[] values) => In((IEnumerable<int>)values);
 
     /// <summary>Converts an integer to a constant expression.</summary>
-    /// <param name="value">The value.</param>
+    /// <param name="value">The integer to convert into a constant expression.</param>
     public static implicit operator EfaExpression(int value) => Constant(value);
 
     /// <summary>Converts a Boolean to <see cref="True"/> or <see cref="False"/>.</summary>
-    /// <param name="value">The value.</param>
+    /// <param name="value">The Boolean to convert into a constant expression.</param>
     public static implicit operator EfaExpression(bool value) => Constant(value);
 
     /// <summary>Integer addition.</summary><param name="a">Left operand.</param><param name="b">Right operand.</param><returns><c>a + b</c>.</returns>
@@ -303,7 +303,7 @@ public class EfaExpression
     public static EfaExpression operator -(EfaExpression a, EfaExpression b) => Binary(EfaOperator.Subtract, a, b);
     /// <summary>Integer multiplication.</summary><param name="a">Left operand.</param><param name="b">Right operand.</param><returns><c>a * b</c>.</returns>
     public static EfaExpression operator *(EfaExpression a, EfaExpression b) => Binary(EfaOperator.Multiply, a, b);
-    /// <summary>Integer negation.</summary><param name="a">The operand.</param><returns><c>-a</c>.</returns>
+    /// <summary>Integer negation.</summary><param name="a">The integer operand.</param><returns><c>-a</c>.</returns>
     public static EfaExpression operator -(EfaExpression a)
     {
         RequireInteger(a, nameof(a));
@@ -322,7 +322,7 @@ public class EfaExpression
     public static EfaExpression operator &(EfaExpression a, EfaExpression b) => And(a, b);
     /// <summary>Boolean disjunction.</summary><param name="a">Left operand.</param><param name="b">Right operand.</param><returns><c>a or b</c>.</returns>
     public static EfaExpression operator |(EfaExpression a, EfaExpression b) => Or(a, b);
-    /// <summary>Boolean negation.</summary><param name="a">The operand.</param><returns><c>not a</c>.</returns>
+    /// <summary>Boolean negation.</summary><param name="a">The Boolean operand.</param><returns><c>not a</c>.</returns>
     public static EfaExpression operator !(EfaExpression a) => Not(a);
 
     /// <summary>
@@ -380,7 +380,7 @@ public class EfaExpression
     }
 
     /// <summary>Evaluates a Boolean expression in a global state.</summary>
-    /// <param name="state">The global state.</param>
+    /// <param name="state">The global state (locations and variable values) in which the expression is evaluated.</param>
     /// <returns><c>true</c> if the expression evaluates to a non-zero value.</returns>
     public bool EvaluateBoolean(EfaState state) => Evaluate(state) != 0;
 

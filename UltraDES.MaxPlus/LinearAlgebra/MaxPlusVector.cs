@@ -354,7 +354,7 @@ public sealed class MaxPlusVector : IEquatable<MaxPlusVector>, IReadOnlyList<Max
 
     /// <summary>Left scalar multiplication <c>(c ⊗ v)_i = c ⊗ v_i</c>, enforcing <c>ε ⊗ ⊤ = ε</c>.</summary>
     /// <param name="scalar">The scalar factor.</param>
-    /// <param name="vector">The vector.</param>
+    /// <param name="vector">The max-plus vector to scale.</param>
     /// <returns>The scaled vector.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="vector"/> is null.</exception>
     /// <remarks>
@@ -378,7 +378,7 @@ public sealed class MaxPlusVector : IEquatable<MaxPlusVector>, IReadOnlyList<Max
     }
 
     /// <summary>Right scalar multiplication <c>(v ⊗ c)_i = v_i ⊗ c</c>, enforcing <c>ε ⊗ ⊤ = ε</c>.</summary>
-    /// <param name="vector">The vector.</param>
+    /// <param name="vector">The max-plus vector to scale.</param>
     /// <param name="scalar">The scalar factor.</param>
     /// <returns>The scaled vector.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="vector"/> is null.</exception>

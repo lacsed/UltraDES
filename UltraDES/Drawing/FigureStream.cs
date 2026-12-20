@@ -175,12 +175,12 @@ namespace UltraDES
         {
 
             int arrowLength = 15;
-            double arrowAngle = Math.PI / 12;                //angulo de abertura da seta 15 graus
+            double arrowAngle = Math.PI / 12;                // Half-opening angle of the arrowhead: 15 degrees.
             Vector firstPosition = new Vector();
             Vector secondPosition = new Vector();
             double arrowInclinationDegrees = -(arrowInclination * 180) / Math.PI;
 
-            //calculo das cordenadas dos vertices da seta
+            // Computes the coordinates of the arrowhead vertices.
             firstPosition.X = (arrowLocation.X) + arrowLength;
             firstPosition.Y = (arrowLocation.Y) + arrowLength * Math.Tan(arrowAngle);
 
@@ -198,7 +198,7 @@ namespace UltraDES
             string yi = Drawing.round(inclinationReference.Y);
             string anglei = Drawing.round(arrowInclinationDegrees);
 
-            //escreve em arquivo SVG
+            // Writes to the SVG file.
             file.WriteLine("\t<polygon points=\"" + x1 + "," + y1 + " " + x2 + "," + y2 + " " + x3 + "," + y3 +
                 "\" style=\"fill:black;stroke:black;stroke-width:3\" transform =\"rotate(" + anglei + " " + 
                 xi + "," + yi + ")\" />");
@@ -218,12 +218,12 @@ namespace UltraDES
         public static void drawLatexArrow(StreamWriter file, Vector arrowLocation, double arrowInclination, Vector inclinationReference)
         {
             int arrowLength = 15;
-            double arrowAngle = Math.PI / 12;                //angulo de abertura da seta 15 graus
+            double arrowAngle = Math.PI / 12;                // Half-opening angle of the arrowhead: 15 degrees.
             Vector firstPosition = new Vector();
             Vector secondPosition = new Vector();
-            double arrowInclinationDegrees = Math.Round((arrowInclination * 180) / Math.PI, Constants.NUMBER_OF_DIGITS_TO_ROUND);// (inclinacaoSeta * 180) / Math.PI;
+            double arrowInclinationDegrees = Math.Round((arrowInclination * 180) / Math.PI, Constants.NUMBER_OF_DIGITS_TO_ROUND);
 
-            //calculo das cordenadas dos vertices da seta
+            // Computes the coordinates of the arrowhead vertices.
             firstPosition.X = (arrowLocation.X) + arrowLength;
             firstPosition.Y = (arrowLocation.Y) + arrowLength * Math.Tan(arrowAngle);
 
@@ -241,7 +241,7 @@ namespace UltraDES
             string yi = Drawing.round(inclinationReference.Y);
             string anglei = Drawing.round(arrowInclinationDegrees);
 
-            //escreve no arquivo .txt
+            // Writes to the .txt file.
             file.WriteLine("\\fill [black, rotate around={" + anglei + ":(" + xi + "," + yi + ")} ] (" +
                 x1+","+y1 + ") -- (" + x2+","+y2 + ") -- (" + x3+","+y3 + ");");
         }
@@ -297,7 +297,7 @@ namespace UltraDES
 
             string inclinationDegrees = Drawing.round(-(inclination * 180) / Math.PI);
 
-            //escreve arquivo latex
+            // Writes the LaTeX file.
 
             file.WriteLine("\\draw [black, line width= 0.8pt, rotate around={" + inclinationDegrees + ":(" + xi + "," + yi + 
                 ")}] (" +  x1 + "," + y1 + ") -- (" + x2 + "," + y2 + ");");
@@ -370,7 +370,7 @@ namespace UltraDES
                 textOffset += 2 * Math.PI;
             }
 
-            //correcão do posicionamnto do texto quando angulo vara entre 90 e 270 graus
+            // Corrects the text position when the angle is between 90 and 270 degrees.
             if (stateAngle >= Math.PI / 2 && stateAngle <= 3 * Math.PI / 2)
             {
                 fixTextPosition.X = -Math.Sin(stateAngle) * Constants.TEXT_OFFSET;
@@ -552,7 +552,7 @@ namespace UltraDES
             Vector secondArcPoint = new Vector();
             Vector statesDistance = new Vector();
             Vector transitionNamePoint = new Vector();
-            Vector distanceArrowDestination = new Vector();           //distancia entre estado origem e destino seta
+            Vector distanceArrowDestination = new Vector();           // Distance between the origin state and the arrow destination.
             Vector arrowPoint = new Vector();
             double startArcAngle = Math.PI / 8;
             double stateAngle;
@@ -567,23 +567,23 @@ namespace UltraDES
 
             stateAngleDegree = Drawing.round(stateAngle * 180 / Math.PI);
 
-            //calculo do ponto de incio transiçao
+            // Computes the start point of the transition.
             startArc.X = origin.position.X + Math.Cos(startArcAngle) * Constants.STATE_RADIUS;
             startArc.Y = origin.position.Y + Math.Sin(startArcAngle) * Constants.STATE_RADIUS;
 
-            //calculo do ponto de destino transição
+            // Computes the end point of the transition.
             arcDestination.X = origin.position.X + statesDistance.Length - Math.Cos(startArcAngle) * Constants.STATE_RADIUS;
             arcDestination.Y = startArc.Y;
 
-            //calculo primeiro ponto do arco
+            // Computes the first point of the arc.
             firstArcPoint.X = origin.position.X + statesDistance.Length / 3;
             firstArcPoint.Y = origin.position.Y + statesDistance.Length / 5;
 
-            //calculo segundo ponto do arco
+            // Computes the second point of the arc.
             secondArcPoint.X = origin.position.X + 2 * statesDistance.Length / 3;
             secondArcPoint.Y = origin.position.Y + statesDistance.Length / 5;
 
-            //calculo posião seta
+            // Computes the arrow position.
             distanceArrowDestination = arcDestination - origin.position;
             arrowAnglePointFix = Math.Atan2(distanceArrowDestination.Y, distanceArrowDestination.X);
             arrowPoint.X = origin.position.X + Math.Cos(arrowAnglePointFix + stateAngle) * distanceArrowDestination.Length;
@@ -591,7 +591,7 @@ namespace UltraDES
             arrowAngleFix = Math.Atan2(firstArcPoint.Y - startArc.Y, firstArcPoint.X - startArc.X) * 0.75;
             arrowInclination = stateAngle + Math.PI - arrowAngleFix;
 
-            //arredondamento
+            // Rounding.
             string x1 = Drawing.round(origin.position.X);
             string y1 = Drawing.round(origin.position.Y);
             string x2 = Drawing.round(startArc.X);
@@ -607,10 +607,10 @@ namespace UltraDES
                 ")}, line width=.5pt, smooth] (" + x2 + "," + y2 +  ") .. controls (" + x3 + "," + y3 + ") and (" +
                 x4 + "," + y4 + ") .. (" + x5 + "," + y5 + ");");
 
-            //COLCOCAR SETA NA TRANSICAO
+            // Draws the arrow on the transition.
             drawLatexArrow(file, arrowPoint, arrowInclination, arrowPoint);
 
-            // COLOCAR A CODIGO PARA INSERIR NOME NAS TRANSIÇOES
+            // Computes the angle used to place the transition label.
             double textAngleFix = Math.Atan2(statesDistance.Length / 4, statesDistance.Length / 2);
             
             transitionNamePoint.X = origin.position.X + Math.Cos(stateAngle + textAngleFix) * statesDistance.Length / 2;
@@ -632,7 +632,7 @@ namespace UltraDES
         /// <param name="fontSize">Font size in pixels for the label text.</param>
         /// <exception cref="IOException">Thrown if an I/O error occurs while writing to <paramref name="file"/>.</exception>
         /// <exception cref="ObjectDisposedException">Thrown if <paramref name="file"/> is already closed or disposed.</exception>
-        public static void drawAutoTransition(StreamWriter file, Vector stateCoord, double angle, string statesName, string fontFill, int fontSize)  //angulo em radianos
+        public static void drawAutoTransition(StreamWriter file, Vector stateCoord, double angle, string statesName, string fontFill, int fontSize)  // Angle in radians.
         {
             double gapValue = 6;
             double theta;
@@ -666,7 +666,7 @@ namespace UltraDES
 
             drawSVGArrow(file, arrowPosition, -theta + Math.PI, arrowPosition);
 
-            // localização do local do texto
+            // Computes the position of the text.
             Vector textDistance = new Vector();
             Vector transitionNamePoint = new Vector();
             Vector gap = new Vector();
@@ -701,7 +701,7 @@ namespace UltraDES
         /// <param name="eventsName">Event label text displayed alongside the self-loop.</param>
         /// <exception cref="IOException">Thrown if an I/O error occurs while writing to <paramref name="file"/>.</exception>
         /// <exception cref="ObjectDisposedException">Thrown if <paramref name="file"/> is already closed or disposed.</exception>
-        public static void drawAutoTransitionLatex(StreamWriter file, Vector stateCoord, double angle, string eventsName)  //angulo em radianos
+        public static void drawAutoTransitionLatex(StreamWriter file, Vector stateCoord, double angle, string eventsName)  // Angle in radians.
         {
             //angle *= -1;
             double startArcAngle = Math.PI / 15;
@@ -715,23 +715,23 @@ namespace UltraDES
             Vector secondRefAutoTransition = new Vector();
             string angleDegree = Drawing.round(angle * 180 / Math.PI);
 
-            // Calculo ponto incio Arco
+            // Computes the start point of the arc.
             startAutoTransition.X = stateCoord.X + Math.Cos(startArcAngle) * Constants.STATE_RADIUS;
             startAutoTransition.Y = stateCoord.Y - Math.Sin(startArcAngle) * Constants.STATE_RADIUS;
 
-            // Calculo ponto destino Arco
+            // Computes the end point of the arc.
             endAutoTransition.X = startAutoTransition.X;
             endAutoTransition.Y = stateCoord.Y + Math.Sin(startArcAngle) * Constants.STATE_RADIUS;
 
-            // Calculo ponto primeira referencia Arco
+            // Computes the first control point of the arc.
             firstRefAutoTransition.X = startAutoTransition.X + parameterRef.X;
             firstRefAutoTransition.Y = startAutoTransition.Y - parameterRef.Y;
 
-            // Calculo ponto primeira referencia Arco
+            // Computes the second control point of the arc.
             secondRefAutoTransition.X = startAutoTransition.X + parameterRef.X;
             secondRefAutoTransition.Y = endAutoTransition.Y + parameterRef.Y;
 
-            //arredondamentos
+            // Rounding.
             string x1 = Drawing.round(stateCoord.X);
             string y1 = Drawing.round(stateCoord.Y);
             string x2 = Drawing.round(startAutoTransition.X);
@@ -743,16 +743,16 @@ namespace UltraDES
             string x5 = Drawing.round(endAutoTransition.X);
             string y5 = Drawing.round(endAutoTransition.Y);
 
-            // gera código para desenho em latex
+            // Generates the LaTeX drawing code.
 
             file.WriteLine("\\draw[ line width= 0.8pt, rotate around={" + angleDegree + ":(" + x1 + "," + y1 + 
                 ")}, line width=.5pt, smooth] (" + x2 + "," + y2 + ") .. controls (" + x3 + "," + y3 + ") and (" + 
                 x4 + "," + y4 + ") .. (" + x5 + "," + y5 + ");");
 
-            //correçao angulo seta
+            // Corrects the arrow angle.
             arrowAngleFix = Math.Atan2(parameterRef.Y, parameterRef.X + Constants.STATE_RADIUS);
 
-            //caculo ponto local seta
+            // Computes the position of the arrow.
             arrowPoint.X = stateCoord.X + Math.Cos(angle + startArcAngle) * Constants.STATE_RADIUS;
             arrowPoint.Y = stateCoord.Y + Math.Sin(angle + startArcAngle) * Constants.STATE_RADIUS;
 
@@ -772,7 +772,7 @@ namespace UltraDES
                 textDistance.Y = -Math.Cos(angle) * (Constants.TEXT_OFFSET + 7);
             }
 
-            //calculo local nome transição
+            // Computes the position of the transition label.
             textAngleFix = Math.Atan2(parameterRef.Y + 10, parameterRef.X + Constants.STATE_RADIUS - 10);
             transitionNamePoint.X = stateCoord.X + 2.5 * Math.Cos(angle) * Constants.STATE_RADIUS + textDistance.X;
             transitionNamePoint.Y = stateCoord.Y + 2.5 * Math.Sin(angle) * Constants.STATE_RADIUS - textDistance.Y;
@@ -901,7 +901,7 @@ namespace UltraDES
                     }
                     else
                     {
-                        //calcula posiçao para inserir a auto transição
+                        // Computes the position at which to place the self-loop.
                         List<double> angles = new List<double>();
 
                         double gap = Math.PI / 4;
@@ -932,7 +932,7 @@ namespace UltraDES
                             }
                         }
 
-                        angles.Sort();                     //organiza os Vector de angulos em ordem crescente
+                        angles.Sort();                     // Sorts the angles in ascending order.
 
                         if (item.Value.initialState) gap = 3 * Math.PI / 4;
                         else
@@ -1014,7 +1014,7 @@ namespace UltraDES
                     }
                     else
                     {
-                        //calcula posiçao para inserir a auto transição
+                        // Computes the position at which to place the self-loop.
 
                         List<double> angles = new List<double>();
 
@@ -1040,7 +1040,7 @@ namespace UltraDES
                             if (!angles.Contains(stateAngle) && !stateAngle.Equals(0)) angles.Add(stateAngle);
                         }
 
-                        angles.Sort();                     //organiza os Vector de angulos em ordem crescente
+                        angles.Sort();                     // Sorts the angles in ascending order.
 
                         if (item.Value.initialState) gap = 3 * Math.PI / 4;
                         else

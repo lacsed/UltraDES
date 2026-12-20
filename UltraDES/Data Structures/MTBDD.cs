@@ -53,7 +53,7 @@ namespace UltraDES
         /// <returns>A 32-bit signed integer hash code for this node key.</returns>
         public override int GetHashCode()
         {
-            // Combine the hashes (HashCode.Combine é .NET Standard 2.1+)
+            // Combine the hashes (HashCode.Combine is available in .NET Standard 2.1+).
             return HashCode.Combine(Variable, Low, High);
         }
     }
@@ -67,13 +67,13 @@ namespace UltraDES
     /// </remarks>
     internal sealed class MTBDDManager
     {
-        // Tabela para nós internos (variable != -1).
+        // Table for internal nodes (variable != -1).
         private readonly ConcurrentDictionary<NodeKey, MTBDD> _uniqueTable = new();
 
-        // Tabela para nós terminais.
+        // Table for terminal nodes.
         private readonly ConcurrentDictionary<int, MTBDD> _terminals = new();
 
-        // Singleton do Manager (pode ser 'static' se quiser global).
+        // Singleton manager instance.
         /// <summary>
         /// Gets the process-wide singleton <see cref="MTBDDManager"/> instance.
         /// </summary>
@@ -90,8 +90,8 @@ namespace UltraDES
         /// <returns>The canonical terminal <see cref="MTBDD"/> node representing <paramref name="value"/>.</returns>
         public MTBDD Terminal(int value)
         {
-            // Se muitos valores inteiros diferentes forem possíveis, talvez seja
-            // mais eficiente criar nós sem caching. Mas aqui fazemos caching mesmo assim.
+            // If many different integer values were possible, it might be more efficient
+            // to create nodes without caching. Here, however, terminals are cached anyway.
             return _terminals.GetOrAdd(value, v => new MTBDD(v));
         }
 
@@ -108,13 +108,13 @@ namespace UltraDES
         /// </returns>
         public MTBDD Node(int variable, MTBDD low, MTBDD high)
         {
-            // Aplicar redução
+            // Apply reduction.
             if (ReferenceEquals(low, high))
                 return low;
             if (low.IsTerminal && high.IsTerminal && low.Value == high.Value)
                 return low;
 
-            // Caso geral, consulta unique table
+            // General case: look up the unique table.
             var key = new NodeKey(variable, low, high);
             return _uniqueTable.GetOrAdd(key, k => new MTBDD(k.Variable, k.Low, k.High));
         }
@@ -149,13 +149,13 @@ namespace UltraDES
         /// <c>true</c>).
         /// </summary>
         /// <value>The terminal integer value, or <c>0</c> for internal nodes.</value>
-        public int Value { get; }       // Valor, se terminal
+        public int Value { get; }       // Value, if terminal.
         /// <summary>
         /// Gets the zero-based decision variable index tested at this internal node (meaningful only when
         /// <see cref="IsTerminal"/> is <c>false</c>).
         /// </summary>
         /// <value>The bit-level variable index, where <c>0</c> is the most significant bit.</value>
-        public int Variable { get; }    // Índice da variável, se não-terminal
+        public int Variable { get; }    // Variable index, if non-terminal.
         /// <summary>
         /// Gets the child node followed when the tested bit at <see cref="Variable"/> is <c>0</c>.
         /// </summary>
@@ -170,14 +170,14 @@ namespace UltraDES
 
         #region Construtores internos
 
-        // Nó terminal
+        // Terminal node.
         internal MTBDD(int value)
         {
             IsTerminal = true;
             Value = value;
         }
 
-        // Nó não-terminal
+        // Non-terminal node.
         internal MTBDD(int variable, MTBDD low, MTBDD high)
         {
             IsTerminal = false;
@@ -190,7 +190,7 @@ namespace UltraDES
 
         #region Criação de Nós (API externa)
 
-        // redireciona para o Manager
+        // Delegates to the manager.
         /// <summary>
         /// Returns the canonical terminal <see cref="MTBDD"/> node representing <paramref name="value"/>.
         /// </summary>
@@ -235,13 +235,13 @@ namespace UltraDES
             if (level == numVars)
                 return Terminal(value);
 
-            // Aqui podemos construir iterativamente ou recursivamente.
-            // Exemplo recursivo (cuidado com muito numVars) - mas podemos
-            // mitigar usando tail recursion ou abordagem BFS.
+            // The tree can be built iteratively or recursively.
+            // This is the recursive version (beware of large numVars); the recursion depth
+            // could be mitigated with tail recursion or a breadth-first approach.
             var left = FullTree(level + 1, numVars, value, reduce);
             var right = FullTree(level + 1, numVars, value, reduce);
 
-            // constrói nó sem usar manager
+            // Builds the node without using the manager.
             return new MTBDD(level, left, right);
         }
 
@@ -292,17 +292,16 @@ namespace UltraDES
         /// </remarks>
         public MTBDD Update(int e, int dest, int level, int numVars)
         {
-            // Se chegamos no fim, cria (ou pega) nó terminal
+            // If the bottom has been reached, create (or retrieve) the terminal node.
             if (level == numVars)
                 return Terminal(dest);
 
-            // Se o nó atual é terminal e ainda precisamos descer, não construa
-            // uma árvore completa. Para matrizes de adjacência esparsas, uma
-            // atualização normalmente altera apenas um evento entre muitos
-            // ausentes; criar a árvore completa torna a inserção exponencial no
-            // número de variáveis. Em vez disso, materializamos apenas o caminho
-            // até o evento atualizado e mantemos o terminal atual como o ramo
-            // padrão do restante do domínio.
+            // If the current node is terminal and there are still levels to descend, do not build
+            // a complete tree. For sparse adjacency matrices, an update usually changes only one
+            // event among many absent ones; creating the complete tree makes the insertion
+            // exponential in the number of variables. Instead, only the path to the updated event
+            // is materialized, and the current terminal is kept as the default branch for the
+            // rest of the domain.
             if (IsTerminal)
             {
                 int bitAtLevel = (e >> (numVars - 1 - level)) & 1;
@@ -312,10 +311,9 @@ namespace UltraDES
                     : Node(level, this, updatedBranch);
             }
 
-            // Se a variável do nó atual é maior que 'level', a função não
-            // depende explicitamente dos níveis intermediários. Crie somente o
-            // nó do nível ausente no caminho atualizado e compartilhe o nó atual
-            // como ramo padrão.
+            // If the variable of the current node is greater than 'level', the function does not
+            // depend explicitly on the intermediate levels. Create only the node of the missing
+            // level on the updated path and share the current node as the default branch.
             if (Variable > level)
             {
                 int bitAtLevel = (e >> (numVars - 1 - level)) & 1;
@@ -325,7 +323,7 @@ namespace UltraDES
                     : Node(level, this, updatedBranch);
             }
 
-            // Se a variável do nó == level, vamos descer no filho certo
+            // If the variable of the node equals 'level', descend into the appropriate child.
             if (Variable == level)
             {
                 int bitAtLevel = (e >> (numVars - 1 - level)) & 1;
@@ -342,10 +340,9 @@ namespace UltraDES
             }
             else
             {
-                // Caso improbable se Variable < level, mas podemos tratar
-                // recursivamente chamando update no próximo nível
-                // ou simplesmente retomar Evaluate e forçar um patch.
-                // Aqui faremos recursão:
+                // Unlikely case in which Variable < level; it can be handled by recursively
+                // calling Update on the next level, or simply by resuming Evaluate and forcing a patch.
+                // Here, recursion is used:
                 var newLow2 = Low.Update(e, dest, level, numVars);
                 var newHigh2 = High.Update(e, dest, level, numVars);
                 return Node(Variable, newLow2, newHigh2);
@@ -445,8 +442,7 @@ namespace UltraDES
         /// </remarks>
         public override bool Equals(object obj)
         {
-            // Como temos interning, podemos usar ReferenceEquals 
-            // para diferenciar nós distintos. 
+            // Because nodes are interned, ReferenceEquals suffices to distinguish distinct nodes.
             return ReferenceEquals(this, obj);
         }
 
@@ -457,10 +453,8 @@ namespace UltraDES
         /// <returns>A 32-bit signed integer hash code for this node.</returns>
         public override int GetHashCode()
         {
-            // Se IsTerminal, podemos devolver Value.GetHashCode();
-            // caso contrário, combinamos (Variable, Low, High).
-            // Entretanto, se está no Unique Table, raramente 
-            // chamaremos GetHashCode manualmente. 
+            // If IsTerminal, return Value.GetHashCode(); otherwise, combine (Variable, Low, High).
+            // However, since nodes are kept in the unique table, GetHashCode is rarely called manually.
             return IsTerminal ? Value.GetHashCode()
                               : HashCode.Combine(Variable, Low, High);
         }

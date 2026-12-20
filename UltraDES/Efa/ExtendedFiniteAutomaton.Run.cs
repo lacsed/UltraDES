@@ -194,6 +194,10 @@ public sealed class EfaTransitionSystem :
         Run.From<EfaConfiguration, AbstractEvent>(this, configuration);
 
     /// <summary>Starts a lenient run at <see cref="InitialState"/> and applies <paramref name="e"/>.</summary>
+    /// <param name="system">The EFA transition system whose <see cref="InitialState"/> is the starting configuration of the run. Must not be <see langword="null"/>.</param>
+    /// <param name="e">The event to apply after starting the run.</param>
+    /// <returns>The resulting run (stuck if <paramref name="e"/> is not enabled).</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="system"/> is <see langword="null"/>.</exception>
     public static Run<EfaConfiguration, AbstractEvent> operator |(EfaTransitionSystem system, AbstractEvent e)
     {
         if (system is null) throw new ArgumentNullException(nameof(system));
@@ -201,6 +205,10 @@ public sealed class EfaTransitionSystem :
     }
 
     /// <summary>Starts a lenient run at <see cref="InitialState"/> and applies <paramref name="events"/>.</summary>
+    /// <param name="system">The EFA transition system whose <see cref="InitialState"/> is the starting configuration of the run. Must not be <see langword="null"/>.</param>
+    /// <param name="events">The sequence of events to apply, in order, after starting the run.</param>
+    /// <returns>The resulting run (stuck at the first event that is not enabled).</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="system"/> is <see langword="null"/>.</exception>
     public static Run<EfaConfiguration, AbstractEvent> operator |(EfaTransitionSystem system, IEnumerable<AbstractEvent> events)
     {
         if (system is null) throw new ArgumentNullException(nameof(system));
@@ -208,6 +216,11 @@ public sealed class EfaTransitionSystem :
     }
 
     /// <summary>Starts a strict run at <see cref="InitialState"/> and applies <paramref name="e"/>.</summary>
+    /// <param name="system">The EFA transition system whose <see cref="InitialState"/> is the starting configuration of the run. Must not be <see langword="null"/>.</param>
+    /// <param name="e">The event to apply after starting the run.</param>
+    /// <returns>The advanced run.</returns>
+    /// <exception cref="UndefinedTransitionException">Thrown when <paramref name="e"/> is not enabled at <see cref="InitialState"/>.</exception>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="system"/> is <see langword="null"/>.</exception>
     public static Run<EfaConfiguration, AbstractEvent> operator >>(EfaTransitionSystem system, AbstractEvent e)
     {
         if (system is null) throw new ArgumentNullException(nameof(system));
@@ -215,6 +228,11 @@ public sealed class EfaTransitionSystem :
     }
 
     /// <summary>Starts a strict run at <see cref="InitialState"/> and applies <paramref name="events"/>.</summary>
+    /// <param name="system">The EFA transition system whose <see cref="InitialState"/> is the starting configuration of the run. Must not be <see langword="null"/>.</param>
+    /// <param name="events">The sequence of events to apply, in order, after starting the run.</param>
+    /// <returns>The advanced run.</returns>
+    /// <exception cref="UndefinedTransitionException">Thrown when any event in the sequence is not enabled.</exception>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="system"/> is <see langword="null"/>.</exception>
     public static Run<EfaConfiguration, AbstractEvent> operator >>(EfaTransitionSystem system, IEnumerable<AbstractEvent> events)
     {
         if (system is null) throw new ArgumentNullException(nameof(system));

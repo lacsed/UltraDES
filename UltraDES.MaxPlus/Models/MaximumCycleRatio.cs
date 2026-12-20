@@ -180,7 +180,7 @@ public static class MaximumCycleRatio
     }
 
     /// <summary>Computes the cycle time without constructing the augmented first-order system.</summary>
-    /// <param name="teg">The timed event graph.</param>
+    /// <param name="teg">The timed event graph whose cycle time is computed.</param>
     /// <param name="tolerance">Finite non-negative bias improvement threshold before exact refinement.</param>
     /// <returns>
     /// The maximum holding time per token, <see cref="MaxPlus.Epsilon"/> if no circuit contributes,

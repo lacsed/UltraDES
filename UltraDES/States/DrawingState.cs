@@ -59,7 +59,7 @@ namespace UltraDES
             this.originStates = new Dictionary<DrawingState, int>();
         }
 
-        // verifica se o estado dado eh igual a algum anterior 
+        // Checks whether the given state is one of the predecessor states.
         /// <summary>
         /// Determines whether the specified state has at least one recorded incoming transition into this state.
         /// </summary>
@@ -71,7 +71,7 @@ namespace UltraDES
             return originStates.ContainsKey(state);
         }
 
-        // verifica se o estado dado eh igual a algum na lista de destino
+        // Checks whether the given state is one of the destination states.
         /// <summary>
         /// Determines whether this state has at least one recorded outgoing transition to the specified state.
         /// </summary>
@@ -83,7 +83,7 @@ namespace UltraDES
             return destinationStates.ContainsKey(state);
         }
 
-        //insere um estado na lita de estado de destino
+        // Adds a state to the list of destination states.
         /// <summary>
         /// Records an outgoing transition from this state to <paramref name="state"/> labeled with
         /// <paramref name="eventName"/>.
@@ -109,7 +109,7 @@ namespace UltraDES
             }
         }
 
-        //insere um estado na lista de estado de anterior
+        // Adds a state to the list of predecessor states.
         /// <summary>
         /// Records an incoming transition from <paramref name="state"/> into this state, incrementing its transition
         /// multiplicity if already present.
@@ -129,7 +129,7 @@ namespace UltraDES
             }
         }
 
-        //calcula a força de atraçao total dado o comprimento da mola, uma constatne e o estado de referencia.
+        // Computes the total attraction force given the spring length, a constant, and the reference state.
         /// <summary>
         /// Computes the net spring attraction force acting on this state from all distinct adjacent states.
         /// </summary>
@@ -147,7 +147,7 @@ namespace UltraDES
         /// </remarks>
         public Vector attractionForce( double springConstant, double springLength)
         {
-            Vector springLengthVector = new Vector();       //comprimento da mola representado como um vetor;
+            Vector springLengthVector = new Vector();       // Spring length represented as a vector.
             Vector distance = new Vector();
             double theta;
 
@@ -183,7 +183,7 @@ namespace UltraDES
             return (destinationForce + originForce);
         }
 
-        //calcula a força de repulsão total dado uma constante, o estado de referencia e uma lista de todos os estados
+        // Computes the total repulsion force given a constant, the reference state, and the list of all states.
         /// <summary>
         /// Computes the net inverse-square repulsion force acting on this state from all other states within
         /// <c>Constants.REPULSION_RADIUS</c>.
@@ -209,7 +209,7 @@ namespace UltraDES
             Vector resultantForce = new Vector(0, 0);
             Vector force = new Vector(0, 0);
             Vector distance = new Vector();
-            double theta;                // radianos
+            double theta;                // Radians.
 
 
             foreach (var item in statesList)
@@ -218,10 +218,10 @@ namespace UltraDES
 
                 if (!this.Equals(item.Value) && distance.Length < Constants.REPULSION_RADIUS)
                 {
-                    theta = Math.Atan2(distance.Y, distance.X);              //angulo da direçao da força
+                    theta = Math.Atan2(distance.Y, distance.X);              // Angle of the force direction.
                     forceModule = repulsionConstant / (distance.Length * distance.Length);
 
-                    //define a direção da força utilizano o metodo sign
+                    // Sets the direction of the force using the sign method.
                     force.X = -Math.Sign(distance.X) * Math.Abs(forceModule * Math.Cos(theta));
                     force.Y = -Math.Sign(distance.Y) * Math.Abs(forceModule * Math.Sin(theta));
 

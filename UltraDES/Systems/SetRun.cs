@@ -270,9 +270,15 @@ public readonly struct SetRun<TState, TLabel> : IEquatable<SetRun<TState, TLabel
     }
 
     /// <summary>Value equality comparison for two set-valued runs.</summary>
+    /// <param name="left">The first set-valued run to compare.</param>
+    /// <param name="right">The second set-valued run to compare.</param>
+    /// <returns><see langword="true"/> if both runs refer to the same transition relation and have the same set of current states and the same trace; otherwise, <see langword="false"/>.</returns>
     public static bool operator ==(SetRun<TState, TLabel> left, SetRun<TState, TLabel> right) => left.Equals(right);
 
     /// <summary>Value inequality comparison for two set-valued runs.</summary>
+    /// <param name="left">The first set-valued run to compare.</param>
+    /// <param name="right">The second set-valued run to compare.</param>
+    /// <returns><see langword="true"/> if the two set-valued runs are not value-equal; otherwise, <see langword="false"/>.</returns>
     public static bool operator !=(SetRun<TState, TLabel> left, SetRun<TState, TLabel> right) => !left.Equals(right);
 
     /// <summary>Returns a concise representation of the state estimate and applied trace.</summary>

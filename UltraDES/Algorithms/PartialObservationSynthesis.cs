@@ -171,7 +171,8 @@ public static class PartialObservationSynthesis
     /// <returns>True iff P⁻¹(P(L(spec))) ∩ L(plant) is contained in L(spec).</returns>
     /// <remarks>Marking is ignored for this prefix-language test. A 0–1 breadth-first search on at
     /// most |G| (|K| + 1) |K| triples counts actual plant events, including hidden ones, but does
-    /// not charge for hidden moves of the lookalike.</remarks>
+    /// not count unobservable events of the second copy of the specification, which tracks a string with the
+    /// same projection.</remarks>
     /// <exception cref="ArgumentNullException">An input is null.</exception>
     /// <exception cref="ArgumentException">The observation alphabet contains null.</exception>
     public static bool IsNormal(this DFA plant, DFA spec, IEnumerable<AbstractEvent> observableEvents,
@@ -291,7 +292,7 @@ public static class PartialObservationSynthesis
     /// <param name="plant">Plant G defining feasibility, marking and controllability.</param>
     /// <param name="spec">Specification of the allowed marked strings.</param>
     /// <param name="observableEvents">Events retained by projection.</param>
-    /// <returns>A trim generator over the plant alphabet, with zero states for the empty language.</returns>
+    /// <returns>A trim generator over the plant alphabet, with no states when the resulting language is empty.</returns>
     /// <remarks>For K = Lm(spec) ∩ Lm(G), returns the greatest H contained in K whose prefix closure is
     /// controllable and normal with respect to L(G), and whose marked strings are normal with respect
     /// to Lm(G). Marking can be withdrawn without deleting a prefix. With all states marked this is the
@@ -305,7 +306,7 @@ public static class PartialObservationSynthesis
     /// <param name="plant">Plant G defining feasibility, marking and controllability.</param>
     /// <param name="spec">Specification of the allowed marked strings.</param>
     /// <param name="observableEvents">Events retained by projection.</param>
-    /// <returns>A trim generator over the plant alphabet, with zero states for the empty language.</returns>
+    /// <returns>A trim generator over the plant alphabet, with no states when the resulting language is empty.</returns>
     /// <remarks>The ambient language K = Lm(spec) ∩ Lm(G) stays fixed throughout the iteration.
     /// Controllability applies to the prefix closure. Both relative-observability conditions apply,
     /// including to uncontrollable events and plant-marked lookalikes (Cai, Zhang and Wonham, 2015).

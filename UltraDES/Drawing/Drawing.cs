@@ -54,13 +54,13 @@ namespace UltraDES
             return Round(p, precision).ToString(CultureInfo.InvariantCulture).Replace(',', '.');
         }
 
-        //coloca o automato em na configuração inicial na forma de um circulo
+        // Places the states in the initial configuration, arranged on a circle.
         /// <summary>
-        /// Initials the configuration.
+        /// Places the initial state at the left of a circle of the given radius and distributes the remaining states evenly along that circle.
         /// </summary>
-        /// <param name="statesList">The states list.</param>
-        /// <param name="radius">The radius.</param>
-        /// <param name="center">The center.</param>
+        /// <param name="statesList">The drawing states, keyed by state name, whose positions are set.</param>
+        /// <param name="radius">The radius of the initial circular layout, in drawing units.</param>
+        /// <param name="center">The center of the initial circular layout.</param>
         private static void initialConfiguration(Dictionary<string, DrawingState> statesList, double radius, Vector center)
         {
             var angleUnit = (2 * PI) / (statesList.Count());
@@ -82,7 +82,7 @@ namespace UltraDES
             }
         }
 
-        //Calcula o offset (com sinal) baseado em um angulo de inclinação (em radianos) entre dois estados
+        // Computes the signed offset from the inclination angle (in radians) between two states.
         /// <summary>
         /// Computes a signed 2D offset vector perpendicular to a transition direction based on the inclination angle
         /// <paramref name="theta"/> between two states.
@@ -119,11 +119,11 @@ namespace UltraDES
         }
 
         /// <summary>
-        /// Gets the maximum and minimum.
+        /// Computes the component-wise maximum and minimum coordinates of the state positions.
         /// </summary>
-        /// <param name="states">The states.</param>
-        /// <param name="max">The maximum.</param>
-        /// <param name="min">The minimum.</param>
+        /// <param name="states">The drawing states whose positions are inspected.</param>
+        /// <param name="max">When the method returns, the component-wise maximum of the state positions.</param>
+        /// <param name="min">When the method returns, the component-wise minimum of the state positions.</param>
         private static void getMaxAndMin(Dictionary<string, DrawingState> states, out Vector max, out Vector min)
         {
             min = new Vector(10000, 10000);
@@ -141,7 +141,7 @@ namespace UltraDES
             }
         }
 
-        //gera arquivo de desenho do autômato
+        // Generates the drawing file of the automaton.
         /// <summary>
         /// Computes a force-directed layout for automaton <paramref name="G"/>, writes an SVG diagram to
         /// <paramref name="fileName"/>, and optionally opens the resulting file.
@@ -190,7 +190,7 @@ namespace UltraDES
 
             var writer = new StreamWriter(fileName);
 
-            //cria cabeçalho
+            // Writes the file header.
             FigureStream.WriteSVGHeader(writer, max.X + Constants.AREA_LIMIT_OFFSET, 
                                       max.Y - min.Y + 2 * Constants.AREA_LIMIT_OFFSET);
 
@@ -198,14 +198,14 @@ namespace UltraDES
 
             FigureStream.drawFigureSVG(writer, statesList);
 
-            //termina arquivo
+            // Writes the end of the file.
             FigureStream.WriteSVGEnd(writer);
             writer.Close();
 
             if (openAfterFinish) Draw.OpenFile(fileName);
         }
 
-        //gera arquivo de desenho do autômato
+        // Generates the drawing file of the automaton.
         /// <summary>
         /// Computes a force-directed layout for automaton <paramref name="G"/>, writes a LaTeX/TikZ
         /// <c>tikzpicture</c> diagram to <paramref name="fileName"/>, and optionally opens the resulting file.
@@ -251,11 +251,11 @@ namespace UltraDES
 
             var writer = new StreamWriter(fileName);
 
-            //cria cabeçalho
+            // Writes the file header.
             FigureStream.WriteLatexHeader(writer, max.X + Constants.AREA_LIMIT_OFFSET,
                                       max.Y - max.Y + 2 * Constants.AREA_LIMIT_OFFSET);
 
-            //inverte as cordenas y para desenho no latex
+            // Flips the Y coordinates for drawing in LaTeX.
             foreach (var item in statesList)
             {
                 item.Value.position = new Vector(item.Value.position.X, -item.Value.position.Y);
@@ -264,38 +264,38 @@ namespace UltraDES
 
             FigureStream.drawFigureLatex(writer, statesList, fontSize);
 
-            //termina arquivo
+            // Writes the end of the file.
             FigureStream.WriteLatexEnd(writer);
             writer.Close();
 
             if (openAfterFinish) Draw.OpenFile(fileName);
         }
 
-        //Simula a dinamica de força do sistema
+        // Simulates the force dynamics of the system.
         /// <summary>
-        /// Prepares the specified g.
+        /// Builds the drawing states of <paramref name="G"/>, places them on an initial circle, and runs the force-directed layout until it converges or the iteration limit is reached.
         /// </summary>
-        /// <param name="G">The g.</param>
-        /// <returns>Dictionary&lt;System.String, DrawingState&gt;.</returns>
+        /// <param name="G">The deterministic finite automaton whose states are laid out.</param>
+        /// <returns>The drawing states of <paramref name="G"/>, keyed by state name, with their final positions.</returns>
         private static Dictionary<string, DrawingState> prepare(DeterministicFiniteAutomaton G)
         {
-            var drawingStatesList = new Dictionary<string, DrawingState>();           // lista de estados com cordenadas
+            var drawingStatesList = new Dictionary<string, DrawingState>();           // States with their drawing coordinates.
 
-            //Cria uma lista de estados com parametros de posição para serem desenhados
+            // Creates the list of states with position data for drawing.
             foreach (var item in G.States)
             {
                 var state = new DrawingState(item.ToString(), item.Marking) {initialState = item.Equals(G.InitialState)};
                 drawingStatesList.Add(item.ToString(), state);
             }
 
-            // aloca os estados dentro de um circulo de raio e centro que serão determinados
+            // Places the states on a circle whose radius and center are computed below.
 
             var radius = Constants.SPRING_LENGTH * drawingStatesList.Count;
             var center = new Vector(radius + Constants.AREA_LIMIT_OFFSET, radius + Constants.AREA_LIMIT_OFFSET);
 
             initialConfiguration(drawingStatesList, radius, center);
 
-            // Atraves da lista de transiçoes associa para cada estado quais sao os estados de origem e qual era o anterior;
+            // Uses the transition list to record, for each state, its successor states and its predecessor states.
 
             foreach (var item in G.Transitions)
             {
@@ -328,7 +328,7 @@ namespace UltraDES
                         biggestForce = force;
                     }
 
-                    // desloca estado para uma posição melhor
+                    // Moves the state to a better position.
                     if (item.Value.initialState) continue;
                     var position = item.Value.position + Constants.DELTA * force;
                     position.X = Max(position.X, Constants.AREA_LIMIT_OFFSET);

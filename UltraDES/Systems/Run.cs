@@ -496,9 +496,15 @@ public readonly struct Run<TState, TLabel> : IEquatable<Run<TState, TLabel>>
     }
 
     /// <summary>Value equality comparison for two runs.</summary>
+    /// <param name="left">The first run to compare.</param>
+    /// <param name="right">The second run to compare.</param>
+    /// <returns><see langword="true"/> if both runs refer to the same transition relation and have the same status (defined or stuck), current state and trace; otherwise, <see langword="false"/>.</returns>
     public static bool operator ==(Run<TState, TLabel> left, Run<TState, TLabel> right) => left.Equals(right);
 
     /// <summary>Value inequality comparison for two runs.</summary>
+    /// <param name="left">The first run to compare.</param>
+    /// <param name="right">The second run to compare.</param>
+    /// <returns><see langword="true"/> if the two runs are not value-equal; otherwise, <see langword="false"/>.</returns>
     public static bool operator !=(Run<TState, TLabel> left, Run<TState, TLabel> right) => !left.Equals(right);
 
     /// <summary>Returns a concise human-readable description of the run state and trace.</summary>
