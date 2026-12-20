@@ -294,8 +294,8 @@ Each place needs one input and one output transition, unit arc weights and a fin
 - J. E. Hopcroft, R. Motwani and J. D. Ullman (2006). *Introduction to Automata Theory, Languages, and Computation*, 3rd ed. Pearson.
 - R. E. Tarjan (1972). “Depth-First Search and Linear Graph Algorithms.” *SIAM Journal on Computing*, 1(2), 146–160.
 - T. Murata (1989). “Petri Nets: Properties, Analysis and Applications.” *Proceedings of the IEEE*, 77(4), 541–580.
-- See [References](References.md) for further reading.
+- See [References](References) for further reading.
 
 ## See Also
 
-[Automata Modeling](Automata-Modeling.md) · [Regular Expressions and Automata Learning](Regular-Expressions-and-Automata-Learning.md) · [Petri Nets](Petri-Nets.md) · [Extended Finite Automata and Timed DES](Extended-Finite-Automata-and-Timed-DES.md) · [Timed and Stochastic Petri Nets](Timed-and-Stochastic-Petri-Nets.md)
+[Automata Modeling](Automata-Modeling) · [Regular Expressions and Automata Learning](Regular-Expressions-and-Automata-Learning) · [Petri Nets](Petri-Nets) · [Extended Finite Automata and Timed DES](Extended-Finite-Automata-and-Timed-DES) · [Timed and Stochastic Petri Nets](Timed-and-Stochastic-Petri-Nets)

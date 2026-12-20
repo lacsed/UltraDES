@@ -2,7 +2,7 @@
 
 UltraDES is a .NET library for discrete-event systems. Use it to model what a system can do, decide which events a controller may safely allow, or work out what a sensor trace reveals. For timing and performance questions, you can also model concurrent tasks and calculate cycle times.
 
-**Version 3.1.2** · .NET 8 and .NET Standard 2.1 · [Getting Started](Getting-Started.md) · [Changelog](https://github.com/lacsed/UltraDES/blob/master/CHANGELOG.md)
+**Version 3.1.2** · .NET 8 and .NET Standard 2.1 · [Getting Started](Getting-Started) · [Changelog](https://github.com/lacsed/UltraDES/blob/master/CHANGELOG.md)
 
 ## Quick Example
 
@@ -27,31 +27,31 @@ The program prints **3**: idle with a permit, busy with the permit spent, and id
 
 ## If you want to… start here
 
-- **Design a classical Ramadge–Wonham supervisor.** [Model a plant](Automata-Modeling.md) → [compose its components](Automata-Operations-and-Equivalences.md) → [synthesize a nonblocking controller](Supervisory-Control.md).
-- **Study security, diagnosis, or partial observation.** [Estimate possible states and detect faults](Observer-Diagnosability-and-Detectability.md) → [check whether an observer can infer a secret](Opacity-Analysis-and-Enforcement.md) → [control with limited observations](Supervisory-Control.md).
-- **Scale up or add data and time.** [Model variables and clocks](Extended-Finite-Automata-and-Timed-DES.md) or [import a CIF model](CIF-Models.md) → [explore symbolic synthesis with binary decision diagrams](Symbolic-BDD-Synthesis.md).
-- **Model concurrency and uncertainty.** [Track resources with places and tokens](Petri-Nets.md) → [add firing intervals or analyze a generalized stochastic Petri net (GSPN)](Timed-and-Stochastic-Petri-Nets.md).
-- **Find a throughput bottleneck.** [Build a timed event graph](Timed-and-Stochastic-Petri-Nets.md) → [use max-plus (tropical) algebra to identify critical cycles](Max-Plus-Algebra.md).
+- **Design a classical Ramadge–Wonham supervisor.** [Model a plant](Automata-Modeling) → [compose its components](Automata-Operations-and-Equivalences) → [synthesize a nonblocking controller](Supervisory-Control).
+- **Study security, diagnosis, or partial observation.** [Estimate possible states and detect faults](Observer-Diagnosability-and-Detectability) → [check whether an observer can infer a secret](Opacity-Analysis-and-Enforcement) → [control with limited observations](Supervisory-Control).
+- **Scale up or add data and time.** [Model variables and clocks](Extended-Finite-Automata-and-Timed-DES) or [import a CIF model](CIF-Models) → [explore symbolic synthesis with binary decision diagrams](Symbolic-BDD-Synthesis).
+- **Model concurrency and uncertainty.** [Track resources with places and tokens](Petri-Nets) → [add firing intervals or analyze a generalized stochastic Petri net (GSPN)](Timed-and-Stochastic-Petri-Nets).
+- **Find a throughput bottleneck.** [Build a timed event graph](Timed-and-Stochastic-Petri-Nets) → [use max-plus (tropical) algebra to identify critical cycles](Max-Plus-Algebra).
 
 ## Topic guide
 
 | Guide | What you can do |
 | --- | --- |
-| [Getting Started](Getting-Started.md) | Install the packages and run a first model. |
-| [Automata Modeling](Automata-Modeling.md) | Define states, events, transitions, and marked behavior. |
-| [Automata Operations and Equivalences](Automata-Operations-and-Equivalences.md) | Compose, minimize, and compare automata. |
-| [Regular Expressions and Automata Learning](Regular-Expressions-and-Automata-Learning.md) | Construct automata from expressions or learn them from queries. |
-| [Supervisory Control](Supervisory-Control.md) | Synthesize monolithic, modular, and compositional supervisors. |
-| [Observers, Diagnosability, and Detectability](Observer-Diagnosability-and-Detectability.md) | Distinguish fault detection from state estimation. |
-| [Opacity Analysis and Enforcement](Opacity-Analysis-and-Enforcement.md) | Test and enforce secrecy under partial observation. |
-| [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis.md) | Represent large sets of states without listing every state. |
-| [Extended Finite Automata and Timed DES](Extended-Finite-Automata-and-Timed-DES.md) | Use guards, updates, and discrete time. |
-| [CIF Models](CIF-Models.md) | Bring CIF models into a C# workflow. |
-| [Petri Nets](Petri-Nets.md) | Analyze reachability, invariants, deadlocks, and faults. |
-| [Timed and Stochastic Petri Nets](Timed-and-Stochastic-Petri-Nets.md) | Analyze firing windows and compute transient or steady-state probabilities. |
-| [Max-Plus Algebra](Max-Plus-Algebra.md) | Calculate schedules, cycle times, and throughput. |
-| [Common Interfaces, Pipe Operators, and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions.md) | Reuse algorithms across models and convert between representations. |
-| [Input, Output, and Visualization](Input-Output-and-Visualization.md) | Save, exchange, and draw models. |
+| [Getting Started](Getting-Started) | Install the packages and run a first model. |
+| [Automata Modeling](Automata-Modeling) | Define states, events, transitions, and marked behavior. |
+| [Automata Operations and Equivalences](Automata-Operations-and-Equivalences) | Compose, minimize, and compare automata. |
+| [Regular Expressions and Automata Learning](Regular-Expressions-and-Automata-Learning) | Construct automata from expressions or learn them from queries. |
+| [Supervisory Control](Supervisory-Control) | Synthesize monolithic, modular, and compositional supervisors. |
+| [Observers, Diagnosability, and Detectability](Observer-Diagnosability-and-Detectability) | Distinguish fault detection from state estimation. |
+| [Opacity Analysis and Enforcement](Opacity-Analysis-and-Enforcement) | Test and enforce secrecy under partial observation. |
+| [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis) | Represent large sets of states without listing every state. |
+| [Extended Finite Automata and Timed DES](Extended-Finite-Automata-and-Timed-DES) | Use guards, updates, and discrete time. |
+| [CIF Models](CIF-Models) | Bring CIF models into a C# workflow. |
+| [Petri Nets](Petri-Nets) | Analyze reachability, invariants, deadlocks, and faults. |
+| [Timed and Stochastic Petri Nets](Timed-and-Stochastic-Petri-Nets) | Analyze firing windows and compute transient or steady-state probabilities. |
+| [Max-Plus Algebra](Max-Plus-Algebra) | Calculate schedules, cycle times, and throughput. |
+| [Common Interfaces, Pipe Operators, and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions) | Reuse algorithms across models and convert between representations. |
+| [Input, Output, and Visualization](Input-Output-and-Visualization) | Save, exchange, and draw models. |
 
 ## Key conventions
 
@@ -60,4 +60,4 @@ The program prints **3**: idle with a permit, busy with the permit spent, and id
 - **Immutability.** Treat states and events as values. Keep the result of transformations such as supervisor synthesis; the input plant does not become the supervisor.
 - **Marking.** A marked state records an acceptable point of completion. It can still have outgoing transitions, as the idle press does.
 
-For the theory behind each guide, browse the [topic-by-topic bibliography](References.md).
+For the theory behind each guide, browse the [topic-by-topic bibliography](References).

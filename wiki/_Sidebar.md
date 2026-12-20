@@ -1,40 +1,40 @@
 ### Getting Started
 
-- [Home](Home.md)
-- [Installation & First Example](Getting-Started.md)
+- [Home](Home)
+- [Installation & First Example](Getting-Started)
 
 ### Automata & Formal Languages
 
-- [Automata Modeling](Automata-Modeling.md)
-- [Operations & Equivalences](Automata-Operations-and-Equivalences.md)
-- [Regular Expressions & Learning](Regular-Expressions-and-Automata-Learning.md)
+- [Automata Modeling](Automata-Modeling)
+- [Operations & Equivalences](Automata-Operations-and-Equivalences)
+- [Regular Expressions & Learning](Regular-Expressions-and-Automata-Learning)
 
 ### Supervisory Control
 
-- [Supervisor Synthesis](Supervisory-Control.md)
+- [Supervisor Synthesis](Supervisory-Control)
 
 ### Observation, Diagnosis & Security
 
-- [Observers, Diagnosis & Detectability](Observer-Diagnosability-and-Detectability.md)
-- [Opacity Analysis & Enforcement](Opacity-Analysis-and-Enforcement.md)
+- [Observers, Diagnosis & Detectability](Observer-Diagnosability-and-Detectability)
+- [Opacity Analysis & Enforcement](Opacity-Analysis-and-Enforcement)
 
 ### Extended, Timed & Symbolic Models
 
-- [Extended Automata & Timed DES](Extended-Finite-Automata-and-Timed-DES.md)
-- [CIF Models](CIF-Models.md)
-- [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis.md)
+- [Extended Automata & Timed DES](Extended-Finite-Automata-and-Timed-DES)
+- [CIF Models](CIF-Models)
+- [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis)
 
 ### Petri Nets & Stochastic Models
 
-- [Petri Nets](Petri-Nets.md)
-- [Timed and Stochastic Petri Nets](Timed-and-Stochastic-Petri-Nets.md)
+- [Petri Nets](Petri-Nets)
+- [Timed and Stochastic Petri Nets](Timed-and-Stochastic-Petri-Nets)
 
 ### Max-Plus Algebra
 
-- [Max-Plus Algebra & Event Graphs](Max-Plus-Algebra.md)
+- [Max-Plus Algebra & Event Graphs](Max-Plus-Algebra)
 
 ### Interoperability & Reference
 
-- [Interfaces, Pipes & Conversions](Common-Interfaces-Pipe-Operators-and-Conversions.md)
-- [Input, Output, and Visualization](Input-Output-and-Visualization.md)
-- [References](References.md)
+- [Interfaces, Pipes & Conversions](Common-Interfaces-Pipe-Operators-and-Conversions)
+- [Input, Output, and Visualization](Input-Output-and-Visualization)
+- [References](References)

@@ -221,8 +221,8 @@ The optional `--preview` branch uses the internal `Draw` helper. It writes HTML 
 
 - E. R. Gansner, E. Koutsofios, S. C. North and K.-P. Vo (1993). “A Technique for Drawing Directed Graphs.” *IEEE Transactions on Software Engineering*, 19(3), 214–230.
 - T. M. J. Fruchterman and E. M. Reingold (1991). “Graph Drawing by Force-directed Placement.” *Software: Practice and Experience*, 21(11), 1129–1164.
-- See [References](References.md) for the library bibliography.
+- See [References](References) for the library bibliography.
 
 ## See Also
 
-[Getting Started](Getting-Started.md) · [Automata Modeling](Automata-Modeling.md) · [CIF Models](CIF-Models.md) · [Common Interfaces, Pipe Operators and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions.md)
+[Getting Started](Getting-Started) · [Automata Modeling](Automata-Modeling) · [CIF Models](CIF-Models) · [Common Interfaces, Pipe Operators and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions)

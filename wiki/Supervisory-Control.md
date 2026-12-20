@@ -6,7 +6,7 @@ A **plant** describes what equipment can do. A **specification** describes what 
 
 Use synthesis when an interlock must anticipate an event it cannot stop. Use verification when you already have a controller.
 
-Each example is a separate .NET 8 console program. Sections labeled **source build** use APIs present in this checkout but absent from the 3.1.2 NuGet package. Both report the same version. Follow the project-reference instructions in [Getting Started](Getting-Started.md) for those examples.
+Each example is a separate .NET 8 console program. Sections labeled **source build** use APIs present in this checkout but absent from the 3.1.2 NuGet package. Both report the same version. Follow the project-reference instructions in [Getting Started](Getting-Started) for those examples.
 
 ## Quick Example
 
@@ -124,7 +124,7 @@ Console.WriteLine(DFA.IsConflictingCompositional(parts, out var peak));
 Console.WriteLine($"Largest check component: {peak}");
 ```
 
-The compositional result is a family whose parallel composition matches the monolithic generated and marked languages. An infeasible problem returns one empty supervisor. `CompositionalSynthesisStatistics` also reports `ConflictChecks`, `LargestConflictCheckStates`, `LargestSupervisorStates` and `TotalSupervisorStates`. The sum of component sizes is not the size of their product. For a BDD-based alternative see `CompositionalModularSymbolicSupervisor` in [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis.md).
+The compositional result is a family whose parallel composition matches the monolithic generated and marked languages. An infeasible problem returns one empty supervisor. `CompositionalSynthesisStatistics` also reports `ConflictChecks`, `LargestConflictCheckStates`, `LargestSupervisorStates` and `TotalSupervisorStates`. The sum of component sizes is not the size of their product. For a BDD-based alternative see `CompositionalModularSymbolicSupervisor` in [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis).
 
 ### Reduce or distribute a supervisor
 
@@ -258,12 +258,12 @@ Let G be the plant, L(G) its executable traces, K the desired marked language an
 - K. Cai and W. M. Wonham (2010). “Supervisor Localization: A Top-Down Approach to Distributed Control of Discrete-Event Systems.” *IEEE Transactions on Automatic Control*.
 - K. Cai, R. Zhang and W. M. Wonham (2015). “Relative Observability of Discrete-Event Systems and Its Supremal Sublanguages.” *IEEE Transactions on Automatic Control*.
 
-See [References](References.md) for further reading.
+See [References](References) for further reading.
 
 ## See Also
 
-- [Automata Modeling](Automata-Modeling.md)
-- [Automata Operations and Equivalences](Automata-Operations-and-Equivalences.md)
-- [Observer, Diagnosability and Detectability](Observer-Diagnosability-and-Detectability.md)
-- [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis.md)
-- [Extended Finite Automata and Timed DES](Extended-Finite-Automata-and-Timed-DES.md)
+- [Automata Modeling](Automata-Modeling)
+- [Automata Operations and Equivalences](Automata-Operations-and-Equivalences)
+- [Observer, Diagnosability and Detectability](Observer-Diagnosability-and-Detectability)
+- [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis)
+- [Extended Finite Automata and Timed DES](Extended-Finite-Automata-and-Timed-DES)

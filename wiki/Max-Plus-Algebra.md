@@ -24,7 +24,7 @@ Console.WriteLine($"{latest[0]}, {latest[1]}"); // 9, 11
 
 Each example is a standalone .NET 8 console program. Install `UltraDES.MaxPlus` 3.1.2, which references `UltraDES`. Both packages also target .NET Standard 2.1; the generic math example requires .NET 8.
 
-**Source build:** This checkout adds the two-sided solver, reducible spectrum, tropical permanent, weak CSR expansion and direct cycle ratios after the 3.1.2 package release. The examples run as written with NuGet. To run the additional algorithms, follow [Getting Started](Getting-Started.md) for project references and add `#define ULTRADES_SOURCE` as the first line of the example, before the imports. This is a local switch for these examples, not a library setting.
+**Source build:** This checkout adds the two-sided solver, reducible spectrum, tropical permanent, weak CSR expansion and direct cycle ratios after the 3.1.2 package release. The examples run as written with NuGet. To run the additional algorithms, follow [Getting Started](Getting-Started) for project references and add `#define ULTRADES_SOURCE` as the first line of the example, before the imports. This is a local switch for these examples, not a library setting.
 
 ## Core Concepts & Usage Guide
 
@@ -333,8 +333,8 @@ Console.WriteLine(heap.WorstCaseGrowthRate(choices)); // 3
 - R. M. Karp (1978). “A Characterization of the Minimum Cycle Mean in a Digraph.” *Discrete Mathematics*, 23(3), 309–311. Negating weights exchanges minimum and maximum.
 - P. Butkovič (2010). *Max-linear Systems: Theory and Algorithms*. Springer.
 - B. Heidergott, G. J. Olsder and J. van der Woude (2006). *Max Plus at Work: Modeling and Analysis of Synchronized Systems*. Princeton University Press.
-- See [References](References.md) for further reading.
+- See [References](References) for further reading.
 
 ## See Also
 
-[Timed and Stochastic Petri Nets](Timed-and-Stochastic-Petri-Nets.md) · [Petri Nets](Petri-Nets.md) · [Automata Modeling](Automata-Modeling.md) · [Common Interfaces, Pipe Operators and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions.md)
+[Timed and Stochastic Petri Nets](Timed-and-Stochastic-Petri-Nets) · [Petri Nets](Petri-Nets) · [Automata Modeling](Automata-Modeling) · [Common Interfaces, Pipe Operators and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions)

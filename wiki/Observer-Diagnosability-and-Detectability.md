@@ -6,7 +6,7 @@ An observer tracks which states are consistent with a sensor history. **Diagnosi
 
 Use these checks to evaluate a sensor layout before implementing a monitor.
 
-Each example is a separate .NET 8 console program. Sections labeled **source build** use APIs present in this checkout but absent from the 3.1.2 NuGet package. Both report the same version. Follow the project-reference instructions in [Getting Started](Getting-Started.md) for those examples.
+Each example is a separate .NET 8 console program. Sections labeled **source build** use APIs present in this checkout but absent from the 3.1.2 NuGet package. Both report the same version. Follow the project-reference instructions in [Getting Started](Getting-Started) for those examples.
 
 ## Quick Example
 
@@ -191,11 +191,11 @@ D-detectability rules out estimates containing both members of a listed pair aft
 - S. Shu, F. Lin and H. Ying (2007). “Detectability of Discrete Event Systems.” *IEEE Transactions on Automatic Control*.
 - C. G. Cassandras and S. Lafortune (2008). *Introduction to Discrete Event Systems*, 2nd ed. Springer.
 
-See [References](References.md) for further reading.
+See [References](References) for further reading.
 
 ## See Also
 
-- [Automata Modeling](Automata-Modeling.md)
-- [Automata Operations and Equivalences](Automata-Operations-and-Equivalences.md)
-- [Supervisory Control](Supervisory-Control.md)
-- [Opacity Analysis and Enforcement](Opacity-Analysis-and-Enforcement.md)
+- [Automata Modeling](Automata-Modeling)
+- [Automata Operations and Equivalences](Automata-Operations-and-Equivalences)
+- [Supervisory Control](Supervisory-Control)
+- [Opacity Analysis and Enforcement](Opacity-Analysis-and-Enforcement)

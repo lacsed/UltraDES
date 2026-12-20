@@ -182,11 +182,11 @@ The internal `CifSynthesisEngine` encodes current and next values as Boolean bit
 
 - P. J. Ramadge and W. M. Wonham (1987). “Supervisory Control of a Class of Discrete Event Processes.” *SIAM Journal on Control and Optimization* 25(1), 206–230.
 - S. B. Thuijsman, D. Hendriks and M. A. Reniers (2024). “Reducing the computational effort of symbolic supervisor synthesis.” *Discrete Event Dynamic Systems* 34, 689–732.
-- Eclipse ESCET, [CIF language and tools](https://eclipse.dev/escet/cif/). See also [References](References.md).
+- Eclipse ESCET, [CIF language and tools](https://eclipse.dev/escet/cif/). See also [References](References).
 
 ## See Also
 
-- [Extended Finite Automata and Timed DES](Extended-Finite-Automata-and-Timed-DES.md)
-- [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis.md)
-- [Supervisory Control](Supervisory-Control.md)
-- [Automata Modeling](Automata-Modeling.md)
+- [Extended Finite Automata and Timed DES](Extended-Finite-Automata-and-Timed-DES)
+- [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis)
+- [Supervisory Control](Supervisory-Control)
+- [Automata Modeling](Automata-Modeling)

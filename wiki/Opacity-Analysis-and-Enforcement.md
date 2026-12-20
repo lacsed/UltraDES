@@ -175,10 +175,10 @@ An observer may contain up to `2^n` subsets of `n` states. Two-way checking can 
 - J. Dubreil, P. Darondeau and H. Marchand (2010). “Supervisory Control for Opacity.” *IEEE Transactions on Automatic Control*.
 - X. Yin and S. Lafortune (2017). “A New Approach for the Verification of Infinite-Step and K-Step Opacity Using Two-Way Observers.” *Automatica*.
 
-See [References](References.md) for further reading.
+See [References](References) for further reading.
 
 ## See Also
 
-- [Observer, Diagnosability and Detectability](Observer-Diagnosability-and-Detectability.md)
-- [Supervisory Control](Supervisory-Control.md)
-- [Regular Expressions and Automata Learning](Regular-Expressions-and-Automata-Learning.md)
+- [Observer, Diagnosability and Detectability](Observer-Diagnosability-and-Detectability)
+- [Supervisory Control](Supervisory-Control)
+- [Regular Expressions and Automata Learning](Regular-Expressions-and-Automata-Learning)
