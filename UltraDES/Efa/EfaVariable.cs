@@ -65,7 +65,7 @@ public sealed class EfaVariable : EfaExpression
     /// Creates a Boolean variable (domain <c>[0, 1]</c>, printed as <c>false</c>/<c>true</c>).
     /// </summary>
     /// <param name="name">Unique name of the variable.</param>
-    /// <param name="initialValue">The initial value.</param>
+    /// <param name="initialValue">The initial value of the Boolean variable.</param>
     /// <param name="markedValues">The marked values, or <c>null</c> for both.</param>
     /// <returns>A new Boolean variable.</returns>
     /// <remarks>Boolean variables are the special case of bounded variables used by Sköldstam et al. (2007).</remarks>
@@ -223,7 +223,7 @@ public sealed class EfaState
 
     /// <summary>Creates a global state.</summary>
     /// <param name="locations">The current location (name) of each automaton.</param>
-    /// <param name="values">The value of each variable.</param>
+    /// <param name="values">The current integer value of each variable (0 or 1 for Boolean variables).</param>
     /// <exception cref="ArgumentException">A location name is unknown or a value lies outside its domain.</exception>
     public EfaState(IReadOnlyDictionary<ExtendedFiniteAutomaton, string> locations, IReadOnlyDictionary<EfaVariable, int> values)
     {

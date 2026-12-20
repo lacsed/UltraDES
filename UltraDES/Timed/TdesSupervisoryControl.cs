@@ -43,7 +43,7 @@ public static class TdesSupervisoryControl
     /// Determines whether the closed-loop behaviour <c>L(G) ∩ L(S)</c> is controllable with respect to the TDES
     /// <paramref name="plant"/> in the sense of Brandin and Wonham (IEEE TAC 1994, doi:10.1109/9.272327).
     /// </summary>
-    /// <param name="plant">The TDES <c>G</c>.</param>
+    /// <param name="plant">The TDES plant <c>G</c> whose closed-loop behaviour is checked.</param>
     /// <param name="supervisor">
     /// The candidate <c>S</c>; events outside its alphabet are never restricted by it.
     /// </param>
@@ -59,9 +59,9 @@ public static class TdesSupervisoryControl
     /// Returns the reachable closed-loop states where TDES controllability fails, with the event that the supervisor
     /// illegally disables (an uncontrollable activity event, or <c>tick</c> with no forcible event enabled).
     /// </summary>
-    /// <param name="plant">The TDES <c>G</c>.</param>
-    /// <param name="supervisor">The candidate <c>S</c>.</param>
-    /// <param name="forcibleEvents">The forcible events.</param>
+    /// <param name="plant">The TDES plant <c>G</c> whose closed-loop behaviour is checked.</param>
+    /// <param name="supervisor">The candidate supervisor <c>S</c>; events outside its alphabet are never restricted by it.</param>
+    /// <param name="forcibleEvents">The forcible events <c>Sigma_for</c>, which may preempt <c>tick</c>.</param>
     /// <param name="tick">The tick event; <c>null</c> for <see cref="DefaultTick"/>.</param>
     /// <returns>The violations as (plant state, supervisor state, event).</returns>
     /// <remarks>Definition of Brandin and Wonham (IEEE TAC 1994, doi:10.1109/9.272327).</remarks>
@@ -86,7 +86,7 @@ public static class TdesSupervisoryControl
     /// </summary>
     /// <param name="plant">The TDES <c>G</c> (it should contain <c>tick</c>).</param>
     /// <param name="specification">The specification <c>E</c>; events outside its alphabet are unrestricted.</param>
-    /// <param name="forcibleEvents">The forcible events.</param>
+    /// <param name="forcibleEvents">The forcible events <c>Sigma_for</c>, which may preempt <c>tick</c>.</param>
     /// <param name="tick">The tick event; <c>null</c> for <see cref="DefaultTick"/>.</param>
     /// <param name="nonBlocking">Whether to require nonblocking (trim result).</param>
     /// <returns>
@@ -113,10 +113,10 @@ public static class TdesSupervisoryControl
     /// doi:10.1109/9.272327).
     /// </summary>
     /// <param name="plants">The plant TDES (for example timed transition graphs); all share <c>tick</c>.</param>
-    /// <param name="specifications">The specifications.</param>
-    /// <param name="forcibleEvents">The forcible events.</param>
+    /// <param name="specifications">The specification TDES whose synchronous product gives the specification <c>E</c>; events outside a specification's alphabet are unrestricted by it.</param>
+    /// <param name="forcibleEvents">The forcible events <c>Sigma_for</c>, which may preempt <c>tick</c>.</param>
     /// <param name="tick">The tick event; <c>null</c> for <see cref="DefaultTick"/>.</param>
-    /// <param name="nonBlocking">Whether to require nonblocking.</param>
+    /// <param name="nonBlocking">Whether the supervisor must be nonblocking (trimmed, so every generated string can be extended to a marked one).</param>
     /// <returns>The supervisor, or an empty automaton.</returns>
     public static DeterministicFiniteAutomaton MonolithicSupervisor(IEnumerable<DeterministicFiniteAutomaton> plants,
         IEnumerable<DeterministicFiniteAutomaton> specifications, IEnumerable<AbstractEvent> forcibleEvents, AbstractEvent tick = null, bool nonBlocking = true)
@@ -134,9 +134,9 @@ public static class TdesSupervisoryControl
     /// the supervisor preempts time by forcing an enabled forcible event (Brandin and Wonham, IEEE TAC 1994,
     /// doi:10.1109/9.272327).
     /// </summary>
-    /// <param name="plant">The TDES <c>G</c>.</param>
-    /// <param name="supervisor">The supervisor.</param>
-    /// <param name="forcibleEvents">The forcible events.</param>
+    /// <param name="plant">The TDES plant <c>G</c>.</param>
+    /// <param name="supervisor">The supervisor <c>S</c> whose preemptions of <c>tick</c> are reported.</param>
+    /// <param name="forcibleEvents">The forcible events <c>Sigma_for</c>, which may preempt <c>tick</c>.</param>
     /// <param name="tick">The tick event; <c>null</c> for <see cref="DefaultTick"/>.</param>
     /// <returns>For each such state, the plant and supervisor states and the forcible events enabled there.</returns>
     public static IReadOnlyList<(AbstractState PlantState, AbstractState SupervisorState, IReadOnlyList<AbstractEvent> ForcedEvents)> TickPreemptions(
@@ -158,7 +158,7 @@ public static class TdesSupervisoryControl
     /// Determines whether a TDES is activity-loop-free: no reachable cycle consists only of activity events, so time
     /// always eventually advances (the standing assumption of Brandin and Wonham, IEEE TAC 1994, doi:10.1109/9.272327).
     /// </summary>
-    /// <param name="tdes">The TDES.</param>
+    /// <param name="tdes">The TDES to inspect, over activity events and <c>tick</c>.</param>
     /// <param name="tick">The tick event; <c>null</c> for <see cref="DefaultTick"/>.</param>
     /// <returns><c>true</c> if every reachable cycle contains <c>tick</c>.</returns>
     public static bool IsActivityLoopFree(DeterministicFiniteAutomaton tdes, AbstractEvent tick = null)

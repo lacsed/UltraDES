@@ -27,7 +27,7 @@ namespace UltraDES
         public int Length { get; }
         /// <inheritdoc/>
         public int EventsNum { get; }
-        private readonly int numVars; // numero de bits para representar eventsNum
+        private readonly int numVars; // Number of bits used to represent eventsNum.
 
         /// <summary>
         /// Initializes a new <see cref="AdjacencyMatrixBDDImpl"/> for the given state and event counts.
@@ -50,7 +50,7 @@ namespace UltraDES
             {
                 for (int i = 0; i < states; i++)
                 {
-                    // Todos terminais inicial = -1
+                    // All terminals initially -1.
                     _stateFunctions[i] = MTBDD.FullTree(0, numVars, -1);
                 }
             }
@@ -254,7 +254,7 @@ namespace UltraDES
             if (_stateFunctions[origin] == null)
                 return;
 
-            // define de volta para -1
+            // Sets the entry back to -1.
             _stateFunctions[origin] = _stateFunctions[origin].Update(e, -1, 0, numVars);
         }
 

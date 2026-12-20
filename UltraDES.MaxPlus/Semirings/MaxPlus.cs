@@ -231,7 +231,7 @@ public readonly record struct MaxPlus : IComparable<MaxPlus>, IFormattable
     public static implicit operator MaxPlus(double value) => new(value);
 
     /// <summary>Extracts the carrier value of a max-plus scalar.</summary>
-    /// <param name="value">The scalar.</param>
+    /// <param name="value">The max-plus scalar whose carrier value is extracted.</param>
     /// <returns><see cref="Value"/>.</returns>
     /// <remarks>See Heidergott, Olsder and van der Woude (2006), Section 1.1.</remarks>
     public static explicit operator double(MaxPlus value) => value.Value;

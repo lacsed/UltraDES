@@ -98,7 +98,7 @@ public static class MaxPlusFormat
     /// <summary>
     /// Parses a scalar token into a carrier value for a semiring with the given zero and top values.
     /// </summary>
-    /// <param name="s">The token.</param>
+    /// <param name="s">The scalar token to parse (surrounding white space is ignored).</param>
     /// <param name="provider">The provider for finite numbers; invariant culture when null.</param>
     /// <param name="epsilonValue">The carrier value of ε (−∞ in max-plus, +∞ in min-plus).</param>
     /// <param name="value">The parsed carrier value (normalized so that −0 becomes 0).</param>
@@ -120,7 +120,7 @@ public static class MaxPlusFormat
     /// <summary>
     /// Formats a carrier value for a semiring with the given zero value.
     /// </summary>
-    /// <param name="value">The carrier value.</param>
+    /// <param name="value">The carrier value to format.</param>
     /// <param name="epsilonValue">The carrier value of ε (−∞ in max-plus, +∞ in min-plus).</param>
     /// <param name="format">
     /// <see langword="null"/>, empty, <c>"G"</c> or <c>"g"</c>: symbolic (ε, e, ⊤, finite values round-trip);
@@ -168,7 +168,7 @@ public static class MaxPlusFormat
     /// <summary>
     /// Strips optional enclosing square brackets.
     /// </summary>
-    /// <param name="text">The input text.</param>
+    /// <param name="text">The input text, possibly enclosed in square brackets.</param>
     /// <param name="inner">The text between the brackets (or the whole trimmed text when there are none).</param>
     /// <param name="hadBrackets">Whether enclosing square brackets were present.</param>
     /// <returns>False when the text is empty/whitespace or the brackets are unbalanced or nested.</returns>
@@ -207,9 +207,9 @@ public static class MaxPlusFormat
     /// Parses a max-plus vector written as <c>"[0 3 ε]"</c> or <c>"[0, 3, eps]"</c> (brackets optional,
     /// entries separated by white space, line breaks or commas; <c>';'</c> is rejected).
     /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="provider">The provider for finite numbers.</param>
-    /// <param name="values">The parsed carrier values.</param>
+    /// <param name="text">The text containing the vector entries.</param>
+    /// <param name="provider">The format provider used to parse finite numbers; invariant culture when null.</param>
+    /// <param name="values">When parsing succeeds, the carrier values of the vector in index order.</param>
     /// <returns>Whether parsing succeeded.</returns>
     internal static bool TryParseVector(string? text, IFormatProvider? provider, out double[] values)
     {
@@ -227,10 +227,10 @@ public static class MaxPlusFormat
     /// Parses a max-plus matrix written as <c>"[3 7; 2 4]"</c>: columns separated by white space or
     /// commas, rows separated by <c>';'</c> or line breaks, enclosing brackets optional, blank rows ignored.
     /// </summary>
-    /// <param name="text">The text.</param>
-    /// <param name="provider">The provider for finite numbers.</param>
-    /// <param name="rows">The number of rows.</param>
-    /// <param name="cols">The number of columns.</param>
+    /// <param name="text">The text containing the matrix entries.</param>
+    /// <param name="provider">The format provider used to parse finite numbers; invariant culture when null.</param>
+    /// <param name="rows">When parsing succeeds, the number of rows of the matrix.</param>
+    /// <param name="cols">When parsing succeeds, the number of columns of the matrix.</param>
     /// <param name="data">The row-major carrier values.</param>
     /// <param name="epsilonValue">The carrier value of ε (−∞ in max-plus, +∞ in min-plus).</param>
     /// <returns>Whether parsing succeeded (false also for ragged rows).</returns>

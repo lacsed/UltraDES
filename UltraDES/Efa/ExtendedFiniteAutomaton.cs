@@ -140,10 +140,10 @@ public sealed partial class ExtendedFiniteAutomaton
     /// <summary>
     /// Adds the transition <c>source --e / updates--&gt; target</c> without a guard.
     /// </summary>
-    /// <param name="source">The source location.</param>
-    /// <param name="e">The event.</param>
-    /// <param name="target">The target location.</param>
-    /// <param name="updates">The updates of the action.</param>
+    /// <param name="source">The name of the source location.</param>
+    /// <param name="e">The event labelling the transition.</param>
+    /// <param name="target">The name of the target location.</param>
+    /// <param name="updates">The variable updates performed when the transition occurs; at most one per variable.</param>
     /// <returns>This automaton, for chaining.</returns>
     public ExtendedFiniteAutomaton AddTransition(string source, AbstractEvent e, string target, params EfaUpdate[] updates) =>
         AddTransition(source, e, target, null, updates);
@@ -151,7 +151,7 @@ public sealed partial class ExtendedFiniteAutomaton
     /// <summary>
     /// Adds events to the alphabet without transitions, so that this automaton blocks them in a composition.
     /// </summary>
-    /// <param name="events">The events.</param>
+    /// <param name="events">The events to add to the alphabet of this automaton.</param>
     /// <returns>This automaton, for chaining.</returns>
     public ExtendedFiniteAutomaton AddEvents(params AbstractEvent[] events)
     {

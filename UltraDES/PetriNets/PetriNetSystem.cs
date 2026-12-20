@@ -125,6 +125,10 @@ public sealed class PetriNetSystem : DeterministicTransitionSystemBase<Marking, 
     public Run<Marking, Transition> StartAt(Marking marking) => Run.From<Marking, Transition>(this, marking);
 
     /// <summary>Starts a lenient run at <see cref="InitialMarking"/> and fires <paramref name="transition"/>.</summary>
+    /// <param name="system">The Petri net system whose <see cref="InitialMarking"/> is the starting marking of the run. Must not be <see langword="null"/>.</param>
+    /// <param name="transition">The transition to fire after starting the run.</param>
+    /// <returns>The resulting run (stuck if <paramref name="transition"/> is not enabled).</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="system"/> is <see langword="null"/>.</exception>
     public static Run<Marking, Transition> operator |(PetriNetSystem system, Transition transition)
     {
         if (system is null) throw new ArgumentNullException(nameof(system));
@@ -132,6 +136,10 @@ public sealed class PetriNetSystem : DeterministicTransitionSystemBase<Marking, 
     }
 
     /// <summary>Starts a lenient run at <see cref="InitialMarking"/> and fires <paramref name="transitions"/>.</summary>
+    /// <param name="system">The Petri net system whose <see cref="InitialMarking"/> is the starting marking of the run. Must not be <see langword="null"/>.</param>
+    /// <param name="transitions">The sequence of transitions to fire, in order, after starting the run.</param>
+    /// <returns>The resulting run (stuck at the first transition that is not enabled).</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="system"/> is <see langword="null"/>.</exception>
     public static Run<Marking, Transition> operator |(PetriNetSystem system, IEnumerable<Transition> transitions)
     {
         if (system is null) throw new ArgumentNullException(nameof(system));
@@ -139,6 +147,11 @@ public sealed class PetriNetSystem : DeterministicTransitionSystemBase<Marking, 
     }
 
     /// <summary>Starts a strict run at <see cref="InitialMarking"/> and fires <paramref name="transition"/>.</summary>
+    /// <param name="system">The Petri net system whose <see cref="InitialMarking"/> is the starting marking of the run. Must not be <see langword="null"/>.</param>
+    /// <param name="transition">The transition to fire after starting the run.</param>
+    /// <returns>The advanced run.</returns>
+    /// <exception cref="UndefinedTransitionException">Thrown when <paramref name="transition"/> is not enabled at <see cref="InitialMarking"/>.</exception>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="system"/> is <see langword="null"/>.</exception>
     public static Run<Marking, Transition> operator >>(PetriNetSystem system, Transition transition)
     {
         if (system is null) throw new ArgumentNullException(nameof(system));
@@ -146,6 +159,11 @@ public sealed class PetriNetSystem : DeterministicTransitionSystemBase<Marking, 
     }
 
     /// <summary>Starts a strict run at <see cref="InitialMarking"/> and fires <paramref name="transitions"/>.</summary>
+    /// <param name="system">The Petri net system whose <see cref="InitialMarking"/> is the starting marking of the run. Must not be <see langword="null"/>.</param>
+    /// <param name="transitions">The sequence of transitions to fire, in order, after starting the run.</param>
+    /// <returns>The advanced run.</returns>
+    /// <exception cref="UndefinedTransitionException">Thrown when any transition in the sequence is not enabled.</exception>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="system"/> is <see langword="null"/>.</exception>
     public static Run<Marking, Transition> operator >>(PetriNetSystem system, IEnumerable<Transition> transitions)
     {
         if (system is null) throw new ArgumentNullException(nameof(system));

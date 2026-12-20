@@ -83,8 +83,8 @@ public sealed partial class EfaSystem
     }
 
     /// <summary>Creates a system with the given plants and specifications.</summary>
-    /// <param name="plants">The plant EFAs.</param>
-    /// <param name="specifications">The specification EFAs.</param>
+    /// <param name="plants">The extended finite automata that model the plant.</param>
+    /// <param name="specifications">The extended finite automata that model the specifications.</param>
     public EfaSystem(IEnumerable<ExtendedFiniteAutomaton> plants, IEnumerable<ExtendedFiniteAutomaton> specifications)
     {
         foreach (var p in plants ?? throw new ArgumentNullException(nameof(plants))) AddPlant(p);
@@ -155,7 +155,7 @@ public sealed partial class EfaSystem
     }
 
     /// <summary>Declares a variable explicitly (needed only for variables that no expression references).</summary>
-    /// <param name="variable">The variable.</param>
+    /// <param name="variable">The variable to declare in the system. Must not be <see langword="null"/>.</param>
     /// <returns>This system, for chaining.</returns>
     public EfaSystem AddVariable(EfaVariable variable)
     {
@@ -168,7 +168,7 @@ public sealed partial class EfaSystem
     /// Adds a state invariant: a plant invariant restricts the states the plant can be in (transitions into violating
     /// states do not exist), and a specification invariant forbids states (they must be avoided by the supervisor).
     /// </summary>
-    /// <param name="role">The role of the invariant.</param>
+    /// <param name="role">Whether the invariant describes the plant or states a specification requirement.</param>
     /// <param name="predicate">A Boolean expression over variables and locations.</param>
     /// <returns>This system, for chaining.</returns>
     /// <remarks>
@@ -187,7 +187,7 @@ public sealed partial class EfaSystem
     /// states satisfying <paramref name="predicate"/>. With <see cref="EfaRole.Plant"/> the plant cannot do <c>e</c>
     /// elsewhere; with <see cref="EfaRole.Specification"/> it is a requirement.
     /// </summary>
-    /// <param name="role">The role of the condition.</param>
+    /// <param name="role">Whether the condition describes the plant or states a specification requirement.</param>
     /// <param name="e">An event of some plant.</param>
     /// <param name="predicate">A Boolean expression.</param>
     /// <returns>This system, for chaining.</returns>

@@ -175,7 +175,7 @@ public sealed class EfaConfiguration : IEquatable<EfaConfiguration>
     }
 
     /// <summary>Gets the current value of the variable named <paramref name="variableName"/>.</summary>
-    /// <param name="variableName">The variable name.</param>
+    /// <param name="variableName">The name of the variable whose current value is read. Must not be <see langword="null"/>.</param>
     /// <returns>The integer value of the variable (0 or 1 for Boolean variables).</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="variableName"/> is <see langword="null"/>.</exception>
     /// <exception cref="KeyNotFoundException">Thrown when no variable with that name exists in this configuration.</exception>
@@ -243,10 +243,16 @@ public sealed class EfaConfiguration : IEquatable<EfaConfiguration>
     public override int GetHashCode() => _hashCode;
 
     /// <summary>Value equality comparison for two EFA configurations.</summary>
+    /// <param name="left">The first configuration to compare, or <see langword="null"/>.</param>
+    /// <param name="right">The second configuration to compare, or <see langword="null"/>.</param>
+    /// <returns><see langword="true"/> if both are <see langword="null"/>, or if both are non-null and have the same locations and variable values; otherwise, <see langword="false"/>.</returns>
     public static bool operator ==(EfaConfiguration? left, EfaConfiguration? right) =>
         ReferenceEquals(left, right) || (left is not null && left.Equals(right));
 
     /// <summary>Value inequality comparison for two EFA configurations.</summary>
+    /// <param name="left">The first configuration to compare, or <see langword="null"/>.</param>
+    /// <param name="right">The second configuration to compare, or <see langword="null"/>.</param>
+    /// <returns><see langword="true"/> if the two configurations are not value-equal; otherwise, <see langword="false"/>.</returns>
     public static bool operator !=(EfaConfiguration? left, EfaConfiguration? right) => !(left == right);
 
     /// <summary>

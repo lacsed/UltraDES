@@ -26,7 +26,7 @@ namespace UltraDES
         /// <value>The alphabet size.</value>
         int EventsNum { get; }
 
-        // Indexador [s, e] => retorna o destino ou -1
+        // Indexer [s, e] => returns the destination, or -1.
         /// <summary>
         /// Gets the destination state index for the transition from state <paramref name="s"/> on event
         /// <paramref name="e"/>.
@@ -36,7 +36,7 @@ namespace UltraDES
         /// <returns>The destination state index, or <c>-1</c> if no transition is defined.</returns>
         int this[int s, int e] { get; }
 
-        // Indexador [s] => retorna a SortedList (com os pares <evento, destino>)
+        // Indexer [s] => returns the SortedList (with the <event, destination> pairs).
         /// <summary>
         /// Gets all outgoing transitions from state <paramref name="s"/> as <c>(event, destination)</c> pairs.
         /// </summary>

@@ -414,7 +414,7 @@ public sealed class MinPlusMatrix : IEquatable<MinPlusMatrix>, IFormattable
 
     /// <summary>Left scalar multiplication <c>(c ⊗ A)[i, j] = c + A[i, j]</c>, enforcing <c>ε ⊗ ⊤ = ε</c>.</summary>
     /// <param name="scalar">The scalar factor.</param>
-    /// <param name="matrix">The matrix.</param>
+    /// <param name="matrix">The min-plus matrix to scale.</param>
     /// <returns>The scaled matrix.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="matrix"/> is null.</exception>
     /// <remarks>See Baccelli, Cohen, Olsder and Quadrat (1992), Sections 3.2 and 4.4.</remarks>
@@ -434,7 +434,7 @@ public sealed class MinPlusMatrix : IEquatable<MinPlusMatrix>, IFormattable
     }
 
     /// <summary>Right scalar multiplication <c>(A ⊗ c)[i, j] = A[i, j] + c</c>, enforcing <c>ε ⊗ ⊤ = ε</c>.</summary>
-    /// <param name="matrix">The matrix.</param>
+    /// <param name="matrix">The min-plus matrix to scale.</param>
     /// <param name="scalar">The scalar factor.</param>
     /// <returns>The scaled matrix.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="matrix"/> is null.</exception>

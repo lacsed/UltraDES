@@ -78,16 +78,16 @@ public sealed partial class ActivityTransitionGraph
     /// <summary>Gets the name of the graph.</summary>
     public string Name { get; }
 
-    /// <summary>Gets the activities.</summary>
+    /// <summary>Gets the activities of the graph, in the order in which they were declared.</summary>
     public IReadOnlyList<string> Activities => _activities;
 
-    /// <summary>Gets the initial activity.</summary>
+    /// <summary>Gets the initial activity <c>a0</c>.</summary>
     public string InitialActivity { get; }
 
-    /// <summary>Gets the marked activities.</summary>
+    /// <summary>Gets the marked activities <c>A_m</c>.</summary>
     public IReadOnlyCollection<string> MarkedActivities => _marked;
 
-    /// <summary>Gets the activity transitions.</summary>
+    /// <summary>Gets the activity transitions as (source activity, event, target activity) triples, in insertion order.</summary>
     public IReadOnlyList<(string Source, AbstractEvent Event, string Target)> Transitions => _transitions;
 
     /// <summary>Gets the activity events in order of first use.</summary>

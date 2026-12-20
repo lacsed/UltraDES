@@ -177,7 +177,7 @@ internal sealed class AdjacencyMatrixUIntImpl : IAdjacencyMatrixImplementation, 
             clone._eventMask[i] = _eventMask[i];
             if (_internal[i] != null)
             {
-                // Cria nova SortedList e clona
+                // Creates a new SortedList and clones the row.
                 clone._internal[i] = new SortedList<int, int>();
                 foreach (var kv in _internal[i])
                 {
