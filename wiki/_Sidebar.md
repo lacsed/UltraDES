@@ -18,6 +18,7 @@
 
 - [Observers, Diagnosis & Detectability](Observer-Diagnosability-and-Detectability)
 - [Opacity Analysis & Enforcement](Opacity-Analysis-and-Enforcement)
+- [Cyber-Attacks & Resilient Control](Cyber-Attacks-and-Resilient-Control)
 
 ### Extended, Timed & Symbolic Models
 
