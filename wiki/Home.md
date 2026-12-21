@@ -41,6 +41,7 @@ The program prints **3**: idle with a permit, busy with the permit spent, and id
 | [Automata Modeling](Automata-Modeling) | Define states, events, transitions, and marked behavior. |
 | [Automata Operations and Equivalences](Automata-Operations-and-Equivalences) | Compose, minimize, and compare automata. |
 | [Regular Expressions and Automata Learning](Regular-Expressions-and-Automata-Learning) | Construct automata from expressions or learn them from queries. |
+| [Completely Reachable and Synchronizing Automata](Completely-Reachable-and-Synchronizing-Automata) | Decide complete reachability, build reset/subset/homing words, and solve synchronization games. |
 | [Supervisory Control](Supervisory-Control) | Synthesize monolithic, modular, and compositional supervisors. |
 | [Hierarchical Supervisory Control](Hierarchical-Supervisory-Control) | Build classic OCC/LCC, interface-based (HISC), and replicable multi-level hierarchies. |
 | [Observers, Diagnosability, and Detectability](Observer-Diagnosability-and-Detectability) | Distinguish fault detection from state estimation. |

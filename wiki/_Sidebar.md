@@ -8,6 +8,7 @@
 - [Automata Modeling](Automata-Modeling)
 - [Operations & Equivalences](Automata-Operations-and-Equivalences)
 - [Regular Expressions & Learning](Regular-Expressions-and-Automata-Learning)
+- [Completely Reachable & Synchronizing](Completely-Reachable-and-Synchronizing-Automata)
 
 ### Supervisory Control
 
