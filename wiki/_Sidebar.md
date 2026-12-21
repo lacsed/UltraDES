@@ -18,6 +18,7 @@
 
 - [Observers, Diagnosis & Detectability](Observer-Diagnosability-and-Detectability)
 - [Opacity Analysis & Enforcement](Opacity-Analysis-and-Enforcement)
+- [Opacity Obfuscation & Edit Functions](Opacity-Obfuscation-and-Edit-Functions)
 
 ### Extended, Timed & Symbolic Models
 
