@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -24,7 +24,7 @@ namespace UltraDES.Symbolic;
 /// <b>Operation caches and sizing.</b> Five separate direct-mapped computed tables cache results for unary/binary
 /// Boolean operations, if-then-else (<see cref="Ite"/>), quantification (<see cref="Exists"/>, <see cref="ForAll"/>),
 /// relational products (<see cref="AndExists"/>), and miscellaneous operations (<see cref="Rename"/>,
-/// <see cref="Restrict"/>). The node table capacity is bounded between <c>4</c> and <c>2^30</c> slots, and each
+/// <see cref="Restrict(int, int, bool)"/>, <see cref="Restrict(int, int)"/>, <see cref="Constrain(int, int)"/>). The node table capacity is bounded between <c>4</c> and <c>2^30</c> slots, and each
 /// cache size is a power of two bounded by <c>2^26</c>.
 /// </para>
 /// <para>
@@ -87,6 +87,8 @@ public sealed class BddManager
     private const int OpRestrict = 13;
     private const int OpRelProdRename = 14;
     private const int OpRenameRelProd = 15;
+    private const int OpConstrain = 16;
+    private const int OpRestrictCare = 17;
 
     private const int MinCapacity = 4;
     private const int MaxCapacity = 1 << 30;
@@ -1633,6 +1635,230 @@ public sealed class BddManager
         _protectTop--;
 
         _miscCache.Put(OpRestrict, f, variable, value, r);
+        return r;
+    }
+
+
+    /// <summary>
+    /// Minimizes the Boolean function <paramref name="f"/> with respect to the care set <paramref name="careSet"/>
+    /// using the generalized cofactor (<c>Constrain</c>) operator of Coudert and Madre (1990).
+    /// </summary>
+    /// <param name="f">Handle of the live BDD function to simplify.</param>
+    /// <param name="careSet">
+    /// Handle of the live BDD predicate defining the care domain on which the result must agree with
+    /// <paramref name="f"/>; assignments where <paramref name="careSet"/> evaluates to <c>false</c> are treated as
+    /// don't-cares.
+    /// </param>
+    /// <returns>
+    /// An unreferenced handle representing <c>Constrain(f, careSet)</c>, which evaluates identically to
+    /// <paramref name="f"/> on every assignment satisfying <paramref name="careSet"/> (and returns <see cref="False"/>
+    /// when <paramref name="careSet"/> is <see cref="False"/>).
+    /// </returns>
+    /// <remarks>
+    /// <para>
+    /// Recursively descends along the top variable <c>v</c> of <paramref name="f"/> and <paramref name="careSet"/>:
+    /// whenever one cofactor of <paramref name="careSet"/> is <see cref="False"/>, the branch is eliminated and the
+    /// result projects onto the non-empty cofactor. Unlike <see cref="Restrict(int, int)"/>, <c>Constrain</c> may
+    /// introduce variables from the support of <paramref name="careSet"/> that do not appear in <paramref name="f"/>.
+    /// </para>
+    /// <para>
+    /// Complexity: O(|f| * |careSet|) time and space with an uncolliding computed table.
+    /// </para>
+    /// <para>
+    /// Reference:
+    /// O. Coudert and J. C. Madre, "A Unified Framework for the Formal Verification of Sequential Circuits",
+    /// Proceedings of the IEEE International Conference on Computer-Aided Design (ICCAD), 126-129, 1990.
+    /// doi:10.1109/ICCAD.1990.129859
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="f"/> or <paramref name="careSet"/> is not a live node handle.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// Node allocation required growing the node table beyond maximum capacity (<c>2^30</c> slots) with no free slots.
+    /// </exception>
+    public int Constrain(int f, int careSet)
+    {
+        ValidateNode(f, nameof(f));
+        ValidateNode(careSet, nameof(careSet));
+        if (careSet == False) return False;
+        if (careSet == True || f == False || f == True) return f;
+        if (f == careSet) return True;
+
+        var top = _protectTop;
+        Push(f);
+        Push(careSet);
+        try
+        {
+            return ConstrainRec(f, careSet);
+        }
+        finally
+        {
+            _protectTop = top;
+        }
+    }
+
+    private int ConstrainRec(int f, int careSet)
+    {
+        if (careSet == False) return False;
+        if (careSet == True || f == False || f == True) return f;
+        if (f == careSet) return True;
+        if (_miscCache.TryGet(OpConstrain, f, careSet, 0, out var r)) return r;
+        _operationCount++;
+
+        var lf = _level[f];
+        var lc = _level[careSet];
+        int top, f0, f1, c0, c1;
+        if (lf == lc)
+        {
+            top = lf;
+            f0 = _low[f];
+            f1 = _high[f];
+            c0 = _low[careSet];
+            c1 = _high[careSet];
+        }
+        else if (lf < lc)
+        {
+            top = lf;
+            f0 = _low[f];
+            f1 = _high[f];
+            c0 = c1 = careSet;
+        }
+        else
+        {
+            top = lc;
+            f0 = f1 = f;
+            c0 = _low[careSet];
+            c1 = _high[careSet];
+        }
+
+        if (c0 == False)
+        {
+            r = ConstrainRec(f1, c1);
+        }
+        else if (c1 == False)
+        {
+            r = ConstrainRec(f0, c0);
+        }
+        else
+        {
+            var low = ConstrainRec(f0, c0);
+            Push(low);
+            var high = ConstrainRec(f1, c1);
+            r = MakeNode(top, low, high);
+            _protectTop--;
+        }
+
+        _miscCache.Put(OpConstrain, f, careSet, 0, r);
+        return r;
+    }
+
+    /// <summary>
+    /// Minimizes the Boolean function <paramref name="f"/> with respect to the care set <paramref name="careSet"/>
+    /// using the <c>Restrict</c> operator of Coudert and Madre (1990), without introducing variables outside the
+    /// support of <paramref name="f"/>.
+    /// </summary>
+    /// <param name="f">Handle of the live BDD function to simplify.</param>
+    /// <param name="careSet">
+    /// Handle of the live BDD predicate defining the care domain on which the result must agree with
+    /// <paramref name="f"/>; assignments where <paramref name="careSet"/> evaluates to <c>false</c> are treated as
+    /// don't-cares.
+    /// </param>
+    /// <returns>
+    /// An unreferenced handle representing <c>Restrict(f, careSet)</c>, which evaluates identically to
+    /// <paramref name="f"/> on every assignment satisfying <paramref name="careSet"/>, satisfies
+    /// <c>supp(Restrict(f, careSet)) &lt;= supp(f)</c>, and returns <see cref="False"/> when
+    /// <paramref name="careSet"/> is <see cref="False"/>.
+    /// </returns>
+    /// <remarks>
+    /// <para>
+    /// Whenever the top variable of <paramref name="careSet"/> is strictly above the top variable of
+    /// <paramref name="f"/>, that variable is existentially quantified out of <paramref name="careSet"/> via
+    /// <c>c0 OR c1</c> rather than branching on it. Consequently, <c>Restrict</c> never introduces variables outside
+    /// the support of <paramref name="f"/> and is well suited for simplifying symbolic supervisor guards while
+    /// eliminating irrelevant component variables.
+    /// </para>
+    /// <para>
+    /// Complexity: Worst-case exponential in the number of variables due to existential projection of care-set
+    /// variables, though typically fast and compact in practice.
+    /// </para>
+    /// <para>
+    /// Reference:
+    /// O. Coudert and J. C. Madre, "A Unified Framework for the Formal Verification of Sequential Circuits",
+    /// Proceedings of the IEEE International Conference on Computer-Aided Design (ICCAD), 126-129, 1990.
+    /// doi:10.1109/ICCAD.1990.129859
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="f"/> or <paramref name="careSet"/> is not a live node handle.
+    /// </exception>
+    /// <exception cref="OutOfMemoryException">
+    /// Node allocation required growing the node table beyond maximum capacity (<c>2^30</c> slots) with no free slots.
+    /// </exception>
+    public int Restrict(int f, int careSet)
+    {
+        ValidateNode(f, nameof(f));
+        ValidateNode(careSet, nameof(careSet));
+        if (careSet == False) return False;
+        if (careSet == True || f == False || f == True) return f;
+        if (f == careSet) return True;
+
+        var top = _protectTop;
+        Push(f);
+        Push(careSet);
+        try
+        {
+            return RestrictCareRec(f, careSet);
+        }
+        finally
+        {
+            _protectTop = top;
+        }
+    }
+
+    private int RestrictCareRec(int f, int careSet)
+    {
+        if (careSet == False) return False;
+        if (careSet == True || f == False || f == True) return f;
+        if (f == careSet) return True;
+        if (_miscCache.TryGet(OpRestrictCare, f, careSet, 0, out var r)) return r;
+        _operationCount++;
+
+        var lf = _level[f];
+        var lc = _level[careSet];
+        if (lc < lf)
+        {
+            var projected = ApplyRec(OpOr, _low[careSet], _high[careSet]);
+            Push(projected);
+            r = RestrictCareRec(f, projected);
+            _protectTop--;
+            _miscCache.Put(OpRestrictCare, f, careSet, 0, r);
+            return r;
+        }
+
+        var f0 = _low[f];
+        var f1 = _high[f];
+        var c0 = lc == lf ? _low[careSet] : careSet;
+        var c1 = lc == lf ? _high[careSet] : careSet;
+
+        if (c0 == False)
+        {
+            r = RestrictCareRec(f1, c1);
+        }
+        else if (c1 == False)
+        {
+            r = RestrictCareRec(f0, c0);
+        }
+        else
+        {
+            var low = RestrictCareRec(f0, c0);
+            Push(low);
+            var high = RestrictCareRec(f1, c1);
+            r = MakeNode(lf, low, high);
+            _protectTop--;
+        }
+
+        _miscCache.Put(OpRestrictCare, f, careSet, 0, r);
         return r;
     }
 

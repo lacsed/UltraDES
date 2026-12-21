@@ -24,6 +24,7 @@ For a first course, start with Cassandras and Lafortune. For the question of how
 - W. M. Wonham and P. J. Ramadge, [“Modular supervisory control of discrete-event systems”](https://doi.org/10.1007/BF02551233), Mathematics of Control, Signals, and Systems 1(1), 13–30, 1988.
 - M. H. de Queiroz and J. E. R. Cury, [“Modular Supervisory Control of Large Scale Discrete Event Systems”](https://doi.org/10.1007/978-1-4615-4493-7_10), in Discrete Event Systems: Analysis and Control (WODES 2000), Kluwer, 103–110, 2000.
 - R. Su and W. M. Wonham, [“Supervisor Reduction for Discrete-Event Systems”](https://doi.org/10.1023/B:DISC.0000005009.40749.b6), Discrete Event Dynamic Systems 14(1), 31–53, 2004.
+- K. Cai and W. M. Wonham, [“Supervisor Localization: A Top-Down Approach to Distributed Control of Discrete-Event Systems”](https://doi.org/10.1109/TAC.2009.2039238), IEEE Transactions on Automatic Control 55(3), 605–618, 2010.
 - R. Su, J. H. van Schuppen and J. E. Rooda, [“Aggregative Synthesis of Distributed Supervisors Based on Automaton Abstraction”](https://doi.org/10.1109/TAC.2010.2042342), IEEE Transactions on Automatic Control 55(7), 1627–1640, 2010.
 
 ### Conflict checks, abstraction, and nonblocking synthesis
@@ -159,11 +160,12 @@ Zhong and Wonham introduced vocalization and Output Control Consistency (OCC); W
 
 ## Symbolic BDD synthesis
 
-[Symbolic BDD Synthesis](Symbolic-BDD-Synthesis) · [Supervisory Control](Supervisory-Control) · [CIF Models](CIF-Models)
+[Symbolic BDD Synthesis](Symbolic-BDD-Synthesis) · [Symbolic Supervisor Reduction](Symbolic-Supervisor-Reduction) · [Supervisory Control](Supervisory-Control) · [CIF Models](CIF-Models)
 
 ### Decision diagrams, saturation, and variable ordering
 
 - R. E. Bryant, [“Graph-Based Algorithms for Boolean Function Manipulation”](https://doi.org/10.1109/TC.1986.1676819), IEEE Transactions on Computers C-35(8), 677–691, 1986.
+- O. Coudert and J. C. Madre, [“A Unified Framework for the Formal Verification of Sequential Circuits”](https://doi.org/10.1109/ICCAD.1990.129859), Proceedings of the IEEE International Conference on Computer-Aided Design (ICCAD), 126–129, 1990.
 - G. Ciardo, G. Lüttgen and R. Siminiceanu, [“Saturation: An Efficient Iteration Strategy for Symbolic State-Space Generation”](https://doi.org/10.1007/3-540-45319-9_23), TACAS 2001, LNCS 2031, 328–342.
 - G. Ciardo, R. Marmorstein and R. Siminiceanu, “The Saturation Algorithm for Symbolic State-Space Exploration”, International Journal on Software Tools for Technology Transfer 8, 2006.
 - E. Cuthill and J. McKee, “Reducing the Bandwidth of Sparse Symmetric Matrices”, ACM National Conference, 1969.

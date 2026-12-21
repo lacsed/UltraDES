@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Numerics;
 using System.Text;
@@ -199,6 +199,32 @@ public sealed class SymbolicSupervisor
     internal SymbolicSharedContext.AutomatonBlock[] SharedBlocks => _sharedBlocks;
 
     internal bool IsReleased => _released;
+
+    internal DeterministicFiniteAutomaton[] AutomataArray => _automata;
+
+    internal AbstractEvent[] EventsArray => _events;
+
+    internal Dictionary<AbstractEvent, int> EventToIndex => _eventToIndex;
+
+    internal AbstractState[][] AutomatonStates => _automatonStates;
+
+    internal Dictionary<AbstractState, int>[] StateToCode => _stateToCode;
+
+    internal int[][] EventAutomata => _eventAutomata;
+
+    internal Dictionary<int, Dictionary<int, int>>[] TransitionsByAutomaton => _transitionsByAutomaton;
+
+    internal int ReachablePredicate => _reachable;
+
+    internal int InitialPredicate => _initialPredicate;
+
+    internal int MarkedPredicate => _markedPredicate;
+
+    internal int[] TransitionsArray => _transitions;
+
+    internal AbstractState[] InitialStateInternal => _initialState;
+
+    internal string SupervisorName => BuildSupervisorName();
 
     /// <summary>
     /// Releases all BDD root references held by this supervisor in its <see cref="BddManager"/>
@@ -574,6 +600,142 @@ public sealed class SymbolicSupervisor
         SymbolicSynthesisEngine.IsConflicting(supervisors, options, out reachableStates);
 
     /// <summary>
+    /// Evaluates the raw controllable event guard BDD for <paramref name="e"/> directly at <paramref name="state"/>,
+    /// without intersecting with <see cref="IsAllowed"/> or local transition availability.
+    /// </summary>
+    /// <param name="state">A composite state tuple with one local state per automaton in <see cref="Automata"/> order.</param>
+    /// <param name="e">A controllable event belonging to <see cref="Events"/>.</param>
+    /// <returns>
+    /// <c>true</c> if the guard BDD of <paramref name="e"/> evaluates to <c>true</c> at <paramref name="state"/>;
+    /// otherwise <c>false</c>.
+    /// </returns>
+    /// <remarks>
+    /// Useful for inspecting guard predicates before and after don't-care minimization via
+    /// <see cref="ReduceGuards(SymbolicGuardReductionOptions)"/>, including on don't-care states where the plant does
+    /// not enable <paramref name="e"/>.
+    /// Complexity: O(n + V) time and space, where n = <see cref="Automata"/> count and V = <see cref="BddManager.VariableCount"/>.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="state"/>, one of its elements, or <paramref name="e"/> is <c>null</c>.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="state"/> does not match <see cref="Automata"/>, or <paramref name="e"/> is not a controllable
+    /// event in <see cref="Events"/>.
+    /// </exception>
+    public bool EvaluateGuard(IReadOnlyList<AbstractState> state, AbstractEvent e)
+    {
+        if (e == null) throw new ArgumentNullException(nameof(e));
+        if (!e.IsControllable)
+            throw new ArgumentException($"Event '{e}' is not controllable and has no controllable guard BDD.", nameof(e));
+        if (!_eventToIndex.TryGetValue(e, out var evIdx))
+            throw new ArgumentException($"Event '{e}' does not belong to this symbolic supervisor's alphabet.", nameof(e));
+
+        var codes = new int[_automata.Length];
+        var assignment = new bool[_manager.VariableCount];
+        ValidateAndEncodeState(state, codes, assignment);
+        return _manager.Evaluate(_controllableGuards[evIdx], assignment);
+    }
+
+    /// <summary>
+    /// Simplifies the controllable event guard BDDs of this symbolic supervisor using Coudert and Madre (1990)
+    /// don't-care minimization while preserving exact closed-loop behavior with <see cref="Plants"/>.
+    /// </summary>
+    /// <param name="options">
+    /// Optional guard-reduction configuration. When <c>null</c>, default <see cref="SymbolicGuardReductionOptions"/>
+    /// are used.
+    /// </param>
+    /// <returns>
+    /// A <see cref="SymbolicGuardReductionResult"/> containing the new guard-reduced <see cref="SymbolicSupervisor"/>
+    /// and per-event BDD node and support statistics.
+    /// </returns>
+    /// <remarks>
+    /// Delegates to <see cref="SymbolicSupervisorReduction.ReduceGuards(SymbolicSupervisor, SymbolicGuardReductionOptions)"/>.
+    /// Does not mutate this supervisor.
+    /// </remarks>
+    public SymbolicGuardReductionResult ReduceGuards(SymbolicGuardReductionOptions options = null) =>
+        SymbolicSupervisorReduction.ReduceGuards(this, options);
+
+    /// <summary>
+    /// Reduces this symbolic supervisor directly to a compact explicit <see cref="DeterministicFiniteAutomaton"/>
+    /// using symbolic BDD block refinement and optional BDD control-cover merging, without materializing the full
+    /// explicit supervisor state space.
+    /// </summary>
+    /// <param name="options">
+    /// Optional reduction configuration controlling strategy, marking preservation, and block limits. When
+    /// <c>null</c>, default <see cref="SymbolicReductionOptions"/> are used.
+    /// </param>
+    /// <returns>
+    /// A <see cref="SymbolicDfaReductionResult"/> containing the reduced explicit supervisor automaton and reduction
+    /// metrics.
+    /// </returns>
+    /// <remarks>
+    /// Delegates to
+    /// <see cref="SymbolicSupervisorReduction.ReduceToDeterministicFiniteAutomaton(SymbolicSupervisor, SymbolicReductionOptions)"/>.
+    /// Does not mutate this supervisor.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// <see cref="IsEmpty"/> is <c>true</c>, or the symbolic block count exceeds
+    /// <see cref="SymbolicReductionOptions.MaxBlocks"/>.
+    /// </exception>
+    public SymbolicDfaReductionResult ReduceToDeterministicFiniteAutomaton(SymbolicReductionOptions options = null) =>
+        SymbolicSupervisorReduction.ReduceToDeterministicFiniteAutomaton(this, options);
+
+    /// <summary>
+    /// Decomposes this symbolic supervisor into one compact explicit local DFA controller per controllable event
+    /// using symbolic event localization (Cai and Wonham, 2010), without materializing the full explicit supervisor.
+    /// </summary>
+    /// <param name="options">
+    /// Optional reduction configuration controlling strategy, marking preservation, and block limits. When
+    /// <c>null</c>, default <see cref="SymbolicReductionOptions"/> are used.
+    /// </param>
+    /// <returns>
+    /// A <see cref="SymbolicLocalizationResult"/> containing the per-event localized DFA controllers, an optional
+    /// marking controller when marking preservation requires one, and reduction statistics.
+    /// </returns>
+    /// <remarks>
+    /// Delegates to <see cref="SymbolicSupervisorReduction.LocalizeByEvent(SymbolicSupervisor, SymbolicReductionOptions)"/>.
+    /// Does not mutate this supervisor.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// <see cref="IsEmpty"/> is <c>true</c>, or the symbolic block count for a localized controller exceeds
+    /// <see cref="SymbolicReductionOptions.MaxBlocks"/>.
+    /// </exception>
+    public SymbolicLocalizationResult LocalizeByEvent(SymbolicReductionOptions options = null) =>
+        SymbolicSupervisorReduction.LocalizeByEvent(this, options);
+
+    /// <summary>
+    /// Decomposes this symbolic supervisor into compact explicit local DFA controllers for the specified controllable
+    /// events using symbolic event localization (Cai and Wonham, 2010).
+    /// </summary>
+    /// <param name="targetEvents">
+    /// Controllable events in <see cref="Events"/> for which localized controllers are computed.
+    /// </param>
+    /// <param name="options">
+    /// Optional reduction configuration controlling strategy, marking preservation, and block limits. When
+    /// <c>null</c>, default <see cref="SymbolicReductionOptions"/> are used.
+    /// </param>
+    /// <returns>
+    /// A <see cref="SymbolicLocalizationResult"/> containing localized controllers for <paramref name="targetEvents"/>.
+    /// </returns>
+    /// <remarks>
+    /// Delegates to
+    /// <see cref="SymbolicSupervisorReduction.LocalizeByEvent(SymbolicSupervisor, IEnumerable{AbstractEvent}, SymbolicReductionOptions)"/>.
+    /// Does not mutate this supervisor.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="targetEvents"/> or one of its elements is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// An event in <paramref name="targetEvents"/> is not controllable or does not belong to <see cref="Events"/>.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// <see cref="IsEmpty"/> is <c>true</c>, or the symbolic block count for a localized controller exceeds
+    /// <see cref="SymbolicReductionOptions.MaxBlocks"/>.
+    /// </exception>
+    public SymbolicLocalizationResult LocalizeByEvent(
+        IEnumerable<AbstractEvent> targetEvents,
+        SymbolicReductionOptions options = null) =>
+        SymbolicSupervisorReduction.LocalizeByEvent(this, targetEvents, options);
+
+    /// <summary>
     /// Returns a human-readable summary of this symbolic supervisor, including its composite name and either
     /// <c>[Empty]</c> or its <see cref="ReachableStateCount"/> and <see cref="SupervisorBddNodes"/>.
     /// </summary>
@@ -635,10 +797,10 @@ public sealed class SymbolicSupervisor
 
     private bool IsEventEnabledInAllowedState(int evIdx, int[] codes, bool[] assignment)
     {
-        if (_events[evIdx].IsControllable)
-            return _manager.Evaluate(_controllableGuards[evIdx], assignment);
+        if (_events[evIdx].IsControllable && !_manager.Evaluate(_controllableGuards[evIdx], assignment))
+            return false;
 
-        // Uncontrollable event: enabled in an allowed state iff every involved automaton enables it.
+        // Enabled in an allowed state iff every involved automaton also defines a local transition for this event.
         var involved = _eventAutomata[evIdx];
         for (var i = 0; i < involved.Length; i++)
         {

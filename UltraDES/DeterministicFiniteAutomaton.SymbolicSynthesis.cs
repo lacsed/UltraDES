@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using UltraDES.Symbolic;
 
@@ -130,5 +130,81 @@ public sealed partial class DeterministicFiniteAutomaton
         options ??= new SymbolicSynthesisOptions();
 
         return SymbolicSynthesisEngine.Synthesize(plantList.ToArray(), specList.ToArray(), options);
+    }
+
+    /// <summary>
+    /// Synthesizes a monolithic supervisor symbolically with
+    /// <see cref="SymbolicMonolithicSupervisor(IEnumerable{DFA}, IEnumerable{DFA}, SymbolicSynthesisOptions)"/> and
+    /// immediately reduces it to a compact explicit <see cref="DeterministicFiniteAutomaton"/> without materializing
+    /// the full explicit supervisor state space.
+    /// </summary>
+    /// <param name="plants">Non-empty sequence of plant automata.</param>
+    /// <param name="specifications">Sequence of specification automata (may be empty).</param>
+    /// <param name="synthesisOptions">
+    /// Optional symbolic synthesis options. When <c>null</c>, default <see cref="SymbolicSynthesisOptions"/> are used.
+    /// </param>
+    /// <param name="reductionOptions">
+    /// Optional symbolic-to-DFA reduction options. When <c>null</c>, default <see cref="SymbolicReductionOptions"/>
+    /// are used.
+    /// </param>
+    /// <returns>
+    /// A <see cref="SymbolicDfaReductionResult"/> containing the reduced explicit supervisor automaton and reduction
+    /// metrics.
+    /// </returns>
+    /// <remarks>
+    /// Combines <see cref="SymbolicMonolithicSupervisor(IEnumerable{DFA}, IEnumerable{DFA}, SymbolicSynthesisOptions)"/>
+    /// with <see cref="SymbolicSupervisorReduction.ReduceToDeterministicFiniteAutomaton(SymbolicSupervisor, SymbolicReductionOptions)"/>.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="plants"/> or <paramref name="specifications"/> is <c>null</c> or contains a <c>null</c> element.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="plants"/> is empty, the synthesized symbolic supervisor is empty, or reduction exceeds
+    /// <see cref="SymbolicReductionOptions.MaxBlocks"/>.
+    /// </exception>
+    public static SymbolicDfaReductionResult SymbolicMonolithicReducedSupervisor(
+        IEnumerable<DFA> plants,
+        IEnumerable<DFA> specifications,
+        SymbolicSynthesisOptions synthesisOptions = null,
+        SymbolicReductionOptions reductionOptions = null)
+    {
+        var sup = SymbolicMonolithicSupervisor(plants, specifications, synthesisOptions);
+        return SymbolicSupervisorReduction.ReduceToDeterministicFiniteAutomaton(sup, reductionOptions);
+    }
+
+    /// <summary>
+    /// Synthesizes a monolithic supervisor symbolically with
+    /// <see cref="SymbolicMonolithicSupervisor(IEnumerable{DFA}, IEnumerable{DFA}, SymbolicSynthesisOptions)"/> and
+    /// immediately decomposes it into compact per-event localized explicit DFA controllers (Cai and Wonham, 2010)
+    /// without materializing the full explicit supervisor state space.
+    /// </summary>
+    /// <param name="plants">Non-empty sequence of plant automata.</param>
+    /// <param name="specifications">Sequence of specification automata (may be empty).</param>
+    /// <param name="synthesisOptions">
+    /// Optional symbolic synthesis options. When <c>null</c>, default <see cref="SymbolicSynthesisOptions"/> are used.
+    /// </param>
+    /// <param name="reductionOptions">
+    /// Optional symbolic localization options. When <c>null</c>, default <see cref="SymbolicReductionOptions"/> are
+    /// used.
+    /// </param>
+    /// <returns>
+    /// A <see cref="SymbolicLocalizationResult"/> containing per-event localized controllers, an optional marking
+    /// controller when required, and reduction metrics.
+    /// </returns>
+    /// <remarks>
+    /// Combines <see cref="SymbolicMonolithicSupervisor(IEnumerable{DFA}, IEnumerable{DFA}, SymbolicSynthesisOptions)"/>
+    /// with <see cref="SymbolicSupervisorReduction.LocalizeByEvent(SymbolicSupervisor, SymbolicReductionOptions)"/>.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="plants"/> or <paramref name="specifications"/> is <c>null</c> or contains a <c>null</c> element.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// <paramref name="plants"/> is empty, the synthesized symbolic supervisor is empty, or localization exceeds
+    /// <see cref="SymbolicReductionOptions.MaxBlocks"/>.
+    /// </exception>
+    public static SymbolicLocalizationResult SymbolicMonolithicLocalizedSupervisor(
+        IEnumerable<DFA> plants,
+        IEnumerable<DFA> specifications,
+        SymbolicSynthesisOptions synthesisOptions = null,
+        SymbolicReductionOptions reductionOptions = null)
+    {
+        var sup = SymbolicMonolithicSupervisor(plants, specifications, synthesisOptions);
+        return SymbolicSupervisorReduction.LocalizeByEvent(sup, reductionOptions);
     }
 }
