@@ -24,6 +24,7 @@
 - [Extended Automata & Timed DES](Extended-Finite-Automata-and-Timed-DES)
 - [CIF Models](CIF-Models)
 - [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis)
+- [Symbolic Supervisor Reduction](Symbolic-Supervisor-Reduction)
 
 ### Petri Nets & Stochastic Models
 

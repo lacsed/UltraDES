@@ -198,6 +198,8 @@ The separate recursive engine closes lower BDD levels first and caches repeated 
 - S. B. Thuijsman, D. Hendriks and M. A. Reniers (2024). “Reducing the computational effort of symbolic supervisor synthesis.” *Discrete Event Dynamic Systems* 34, 689–732.
 - G. Ciardo, R. Marmorstein and R. Siminiceanu (2006). “The Saturation Algorithm for Symbolic State-Space Exploration.” *International Journal on Software Tools for Technology Transfer* 8, 4–25.
 
+To compress a synthesized symbolic supervisor—either by simplifying its guard BDDs with don't-cares or by extracting compact reduced and event-localized DFAs—see [Symbolic Supervisor Reduction](Symbolic-Supervisor-Reduction).
+
 See [References](References) for further reading.
 
 ## See Also

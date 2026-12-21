@@ -46,6 +46,7 @@ The program prints **3**: idle with a permit, busy with the permit spent, and id
 | [Observers, Diagnosability, and Detectability](Observer-Diagnosability-and-Detectability) | Distinguish fault detection from state estimation. |
 | [Opacity Analysis and Enforcement](Opacity-Analysis-and-Enforcement) | Test and enforce secrecy under partial observation. |
 | [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis) | Represent large sets of states without listing every state. |
+| [Symbolic Supervisor Reduction](Symbolic-Supervisor-Reduction) | Minimize BDD guards with don't-cares and extract compact reduced or localized DFAs. |
 | [Extended Finite Automata and Timed DES](Extended-Finite-Automata-and-Timed-DES) | Use guards, updates, and discrete time. |
 | [CIF Models](CIF-Models) | Bring CIF models into a C# workflow. |
 | [Petri Nets](Petri-Nets) | Analyze reachability, invariants, deadlocks, and faults. |
