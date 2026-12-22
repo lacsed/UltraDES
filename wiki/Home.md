@@ -44,6 +44,7 @@ The program prints **3**: idle with a permit, busy with the permit spent, and id
 | [Supervisory Control](Supervisory-Control) | Synthesize monolithic, modular, and compositional supervisors. |
 | [Hierarchical Supervisory Control](Hierarchical-Supervisory-Control) | Build classic OCC/LCC, interface-based (HISC), and replicable multi-level hierarchies. |
 | [Observers, Diagnosability, and Detectability](Observer-Diagnosability-and-Detectability) | Distinguish fault detection from state estimation. |
+| [Repeated and Robust Fault Diagnosis](Repeated-and-Robust-Fault-Diagnosis) | Verify $\kappa$-diagnosability, $\kappa$-codiagnosability, and robust/intermittent sensor fault diagnosis. |
 | [Opacity Analysis and Enforcement](Opacity-Analysis-and-Enforcement) | Test and enforce secrecy under partial observation. |
 | [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis) | Represent large sets of states without listing every state. |
 | [Symbolic Supervisor Reduction](Symbolic-Supervisor-Reduction) | Minimize BDD guards with don't-cares and extract compact reduced or localized DFAs. |

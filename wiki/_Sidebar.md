@@ -17,6 +17,7 @@
 ### Observation, Diagnosis & Security
 
 - [Observers, Diagnosis & Detectability](Observer-Diagnosability-and-Detectability)
+- [Repeated & Robust Fault Diagnosis](Repeated-and-Robust-Fault-Diagnosis)
 - [Opacity Analysis & Enforcement](Opacity-Analysis-and-Enforcement)
 
 ### Extended, Timed & Symbolic Models
