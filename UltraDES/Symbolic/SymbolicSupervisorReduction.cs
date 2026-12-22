@@ -75,6 +75,19 @@ public sealed class SymbolicReductionOptions
     /// Gets or sets optional guard reduction settings used when <see cref="ReduceGuardsFirst"/> is <c>true</c>.
     /// </summary>
     public SymbolicGuardReductionOptions GuardReductionOptions { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the greedy BDD-block control-cover merging uses the pair-memoized
+    /// O(n^2) algorithm of Liu, Wu, Zhang, Cai and Cai (International Journal of Control 98(2), 2025) instead of the
+    /// original Su-Wonham merging loop. Defaults to <c>false</c>, which preserves the historical behaviour exactly.
+    /// </summary>
+    /// <remarks>
+    /// The fast mode keeps a non-mergeable table of block pairs and propagates incompatibilities backwards through
+    /// predecessor blocks, so that control-consistency checks are not repeated. It is ignored when
+    /// <see cref="MaxMergeIterations"/> is set to a finite value, because the fast algorithm does not count merge
+    /// iterations. Reference: doi:10.1080/00207179.2024.2332518
+    /// </remarks>
+    public bool UseFastPairMemoization { get; set; }
 }
 
 /// <summary>
@@ -945,16 +958,30 @@ public static class SymbolicSupervisorReduction
 
             if (options.Strategy == SymbolicDfaReductionStrategy.SymbolicControlCover && quotientCount > 1)
             {
-                (blockToGroup, groupCount, groupSucc, groupMarked) = MergeSymbolicBlocks(
-                    manager,
-                    blocks,
-                    blockSucc,
-                    blockEnables,
-                    blockDisables,
-                    blockMustMark,
-                    blockMustNotMark,
-                    enforceMarking,
-                    options.MaxMergeIterations);
+                if (options.UseFastPairMemoization && options.MaxMergeIterations == long.MaxValue)
+                {
+                    (blockToGroup, groupCount, groupSucc, groupMarked) = MergeSymbolicBlocksFast(
+                        quotientCount,
+                        blockSucc,
+                        blockEnables,
+                        blockDisables,
+                        blockMustMark,
+                        blockMustNotMark,
+                        enforceMarking);
+                }
+                else
+                {
+                    (blockToGroup, groupCount, groupSucc, groupMarked) = MergeSymbolicBlocks(
+                        manager,
+                        blocks,
+                        blockSucc,
+                        blockEnables,
+                        blockDisables,
+                        blockMustMark,
+                        blockMustNotMark,
+                        enforceMarking,
+                        options.MaxMergeIterations);
+                }
             }
             else
             {
@@ -1082,6 +1109,48 @@ public static class SymbolicSupervisorReduction
             blocks[i] = bRest;
             blocks.Add(bPos);
         }
+    }
+
+    /// <summary>
+    /// Greedy control-cover merging of symbolic blocks using the pair-memoized O(n^2) engine of
+    /// Liu, Wu, Zhang, Cai and Cai (2025).
+    /// </summary>
+    private static (int[] BlockToGroup, int GroupCount, int[][] GroupSucc, bool[] GroupMarked) MergeSymbolicBlocksFast(
+        int m,
+        int[][] blockSucc,
+        bool[][] blockEnables,
+        bool[][] blockDisables,
+        bool[] blockMustMark,
+        bool[] blockMustNotMark,
+        bool enforceMarking)
+    {
+        var order = new int[m];
+        for (var i = 0; i < m; i++) order[i] = i;
+        Array.Sort(order, (a, b) =>
+        {
+            var da = CountTrue(blockDisables[a]);
+            var db = CountTrue(blockDisables[b]);
+            if (da != db) return da.CompareTo(db);
+            var ea = CountTrue(blockEnables[a]);
+            var eb = CountTrue(blockEnables[b]);
+            if (ea != eb) return eb.CompareTo(ea);
+            return a.CompareTo(b);
+        });
+
+        var engine = new FastControlCoverEngine(
+            m,
+            blockSucc[0].Length,
+            blockSucc,
+            blockEnables,
+            blockDisables,
+            blockMustMark,
+            blockMustNotMark,
+            enforceMarking);
+        var blockToGroup = engine.Compute(order, out var groupCount);
+        var groupMarked = new bool[groupCount];
+        for (var g = 0; g < groupCount; g++)
+            groupMarked[g] = !enforceMarking || engine.ClassMustMark[g];
+        return (blockToGroup, groupCount, engine.ClassSucc, groupMarked);
     }
 
     private static (int[] BlockToGroup, int GroupCount, int[][] GroupSucc, bool[] GroupMarked) MergeSymbolicBlocks(
