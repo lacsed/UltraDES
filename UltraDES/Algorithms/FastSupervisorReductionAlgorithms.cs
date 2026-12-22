@@ -483,7 +483,7 @@ public static class FastSupervisorReductionAlgorithms
 
             // Matching pairs by BFS on the synchronous product.
             var p0 = pIdx[plant.InitialState];
-            var bfsStart = sIdx[supervisor.InitialState];
+            var s0 = sIdx[supervisor.InitialState];
             var matched = new Dictionary<int, List<int>>();
             var visited = new HashSet<long>();
             var queue = new Queue<(int, int)>();
