@@ -17,7 +17,7 @@ For a first course, start with Cassandras and Lafortune. For the question of how
 
 ## Modular and compositional control
 
-[Supervisory Control](Supervisory-Control) · [Automata Operations and Equivalences](Automata-Operations-and-Equivalences)
+[Supervisory Control](Supervisory-Control) · [Automata Operations and Equivalences](Automata-Operations-and-Equivalences) · [Fast Supervisor Reduction](Fast-Supervisor-Reduction)
 
 ### Local synthesis and supervisor reduction
 
@@ -26,6 +26,7 @@ For a first course, start with Cassandras and Lafortune. For the question of how
 - R. Su and W. M. Wonham, [“Supervisor Reduction for Discrete-Event Systems”](https://doi.org/10.1023/B:DISC.0000005009.40749.b6), Discrete Event Dynamic Systems 14(1), 31–53, 2004.
 - K. Cai and W. M. Wonham, [“Supervisor Localization: A Top-Down Approach to Distributed Control of Discrete-Event Systems”](https://doi.org/10.1109/TAC.2009.2039238), IEEE Transactions on Automatic Control 55(3), 605–618, 2010.
 - R. Su, J. H. van Schuppen and J. E. Rooda, [“Aggregative Synthesis of Distributed Supervisors Based on Automaton Abstraction”](https://doi.org/10.1109/TAC.2010.2042342), IEEE Transactions on Automatic Control 55(7), 1627–1640, 2010.
+- Y. Liu, L. Wu, R. Zhang, Z. Cai and K. Cai, [“A new algorithm for supervisor reduction/localisation of discrete-event systems”](https://doi.org/10.1080/00207179.2024.2332518), International Journal of Control 98(2), 481–491, 2025.
 
 ### Conflict checks, abstraction, and nonblocking synthesis
 
@@ -74,7 +75,7 @@ Zhong and Wonham introduced vocalization and Output Control Consistency (OCC); W
 
 ## Opacity
 
-[Opacity Analysis and Enforcement](Opacity-Analysis-and-Enforcement) · [Observers, Diagnosability, and Detectability](Observer-Diagnosability-and-Detectability)
+[Opacity Analysis and Enforcement](Opacity-Analysis-and-Enforcement) · [Opacity Obfuscation and Edit Functions](Opacity-Obfuscation-and-Edit-Functions) · [Observers, Diagnosability, and Detectability](Observer-Diagnosability-and-Detectability)
 
 ### What an observer can infer
 
@@ -90,10 +91,15 @@ Zhong and Wonham introduced vocalization and Output Control Consistency (OCC); W
 - X. Yin and S. Lafortune, “A New Approach for the Verification of Infinite-Step and K-Step Opacity Using Two-Way Observers”, Automatica 80, 2017.
 - J. Dubreil, P. Darondeau and H. Marchand, [“Supervisory Control for Opacity”](https://doi.org/10.1109/TAC.2010.2042008), IEEE Transactions on Automatic Control 55, 2010.
 - Y. Falcone and H. Marchand, [“Enforcement and Validation (at Runtime) of Various Notions of Opacity”](https://doi.org/10.1007/s10626-014-0196-4), Discrete Event Dynamic Systems 25, 2015.
+- R. J. Barcelos and J. C. Basilio, [“Enforcing current-state opacity through shuffle and deletions”](https://doi.org/10.1016/j.automatica.2021.109836), Automatica 133, 109836, 2021.
+- R. J. Barcelos and J. C. Basilio, [“Ensuring utility while enforcing current-state opacity”](https://doi.org/10.1016/j.ifacol.2023.10.962), IFAC-PapersOnLine 56(2), 4595–4600, 2023.
+- L. N. R. Reis, L. K. Carvalho and M. V. Moreira, [“Enforcing current-state opacity of Cyber-Physical Systems with multiple channels using event replacements”](https://doi.org/10.1016/j.ifacol.2024.07.002), IFAC-PapersOnLine 58(1), 7–12, 2024.
+- W. Duan, C. Liu, M. P. Fanti, C. N. Hadjicostis and Z. Li, [“Opacity Enforcement in Discrete Event Systems via Edit Functions with Incomparable Observations”](https://arxiv.org/abs/2410.08471), arXiv:2410.08471, 2024/2025.
+- T. Matsui, K. Cai and K. Rudie, [“Distributed Secret Securing in Discrete-Event Systems”](https://arxiv.org/abs/2402.08878), arXiv:2402.08878, 2024.
 
 ## Diagnosability and detectability
 
-[Observers, Diagnosability, and Detectability](Observer-Diagnosability-and-Detectability) · [Petri Nets](Petri-Nets)
+[Observers, Diagnosability, and Detectability](Observer-Diagnosability-and-Detectability) · [Repeated and Robust Fault Diagnosis](Repeated-and-Robust-Fault-Diagnosis) · [Fault Prognosis and Active Diagnosis](Fault-Prognosis-and-Active-Diagnosis) · [Petri Nets](Petri-Nets)
 
 ### Fault diagnosis, verification, and prediction
 
@@ -107,6 +113,9 @@ Zhong and Wonham introduced vocalization and Output Control Consistency (OCC); W
 - L. K. Carvalho, M. V. Moreira and J. C. Basilio, [“Diagnosability of intermittent sensor faults in discrete event systems”](https://doi.org/10.1016/j.automatica.2017.01.017), Automatica 79, 315–325, 2017.
 - J. C. Basilio and G. M. O. Silva, [“A Diagnoser-Based Approach to Diagnosis and Diagnosability of Repeated Faults of Discrete-Event Systems”](https://doi.org/10.1109/TAC.2025.3546163), IEEE Transactions on Automatic Control 70(8), 5491–5498, 2025.
 - G. M. O. Silva and J. C. Basilio, [“Codiagnosability of Repeated Faults of Discrete Event Systems”](https://doi.org/10.1109/TCYB.2026.3756888), IEEE Transactions on Cybernetics, 2026.
+- R. J. Barcelos and J. C. Basilio, [“Disjunctive fault prediction of decentralized discrete event systems: Verification, predictor design and K-copredictability”](https://doi.org/10.1016/j.automatica.2022.110769), Automatica 148, 110769, 2023.
+- S. Miao, P. Jancar, J. Komenda, T. Masopust, A. Lai and Y. Ji, “Weak Prognosability of Discrete Event Systems”, WODES 2026.
+- S. Hu, S. Miao, J. Komenda and Z. Li, [“Active prognosis and diagnosis of modular discrete-event systems”](https://arxiv.org/abs/2512.10684), arXiv:2512.10684, 2025.
 
 ### State estimation and detection delay
 
@@ -114,9 +123,18 @@ Zhong and Wonham introduced vocalization and Output Control Consistency (OCC); W
 - S. Shu and F. Lin, [“Generalized detectability for discrete event systems”](https://doi.org/10.1016/j.sysconle.2011.02.001), Systems & Control Letters 60(5), 310–317, 2011.
 - S. Shu and F. Lin, [“Delayed Detectability of Discrete Event Systems”](https://doi.org/10.1109/TAC.2012.2224255), IEEE Transactions on Automatic Control 58(4), 862–875, 2013.
 
+## Cyber-Attacks and Resilient Control
+
+[Cyber-Attacks and Resilient Control](Cyber-Attacks-and-Resilient-Control)
+
+- L. K. Carvalho, Y.-C. Wu, R. Kwong and S. Lafortune, ["Detection and mitigation of classes of attacks in supervisory control systems"](https://doi.org/10.1016/j.automatica.2018.07.017), Automatica 97, 121–133, 2018.
+- P. M. Lima, M. V. S. Alves, L. K. Carvalho and M. V. Moreira, ["Security of Cyber-Physical Systems: Design of a Security Supervisor to Thwart Attacks"](https://doi.org/10.1109/TASE.2021.3076697), IEEE Transactions on Automation Science and Engineering 19(3), 2030–2041, 2022.
+- L. Lin, R. Tai and R. Su, "Attack Synthesis in Supervisory Control of Discrete Event Systems", WODES 2026.
+- D. Wang, J. Komenda and F. Lin, ["Coordination Control of Discrete Event Systems under Cyber Attacks"](https://arxiv.org/abs/2309.11965), arXiv:2309.11965, 2023/2026.
+
 ## Automata theory, bisimulation, learning, and derivatives
 
-[Automata Modeling](Automata-Modeling) · [Automata Operations and Equivalences](Automata-Operations-and-Equivalences) · [Regular Expressions and Automata Learning](Regular-Expressions-and-Automata-Learning) · [Common Interfaces, Pipe Operators, and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions)
+[Automata Modeling](Automata-Modeling) · [Automata Operations and Equivalences](Automata-Operations-and-Equivalences) · [Regular Expressions and Automata Learning](Regular-Expressions-and-Automata-Learning) · [Completely Reachable and Synchronizing Automata](Completely-Reachable-and-Synchronizing-Automata) · [Common Interfaces, Pipe Operators, and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions)
 
 ### Finite automata, minimization, and synchronization
 
@@ -323,11 +341,3 @@ For language definitions and tooling, see the [Eclipse ESCET CIF documentation](
 
 [Home](Home) · [Getting Started](Getting-Started) · [Common Interfaces, Pipe Operators, and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions) · [Input, Output, and Visualization](Input-Output-and-Visualization)
 
-## Cyber-Attacks and Resilient Control
-
-[Cyber-Attacks and Resilient Control](Cyber-Attacks-and-Resilient-Control)
-
-- L. K. Carvalho, Y.-C. Wu, R. Kwong and S. Lafortune, ["Detection and mitigation of classes of attacks in supervisory control systems"](https://doi.org/10.1016/j.automatica.2018.07.017), Automatica 97, 121–133, 2018.
-- P. M. Lima, M. V. S. Alves, L. K. Carvalho and M. V. Moreira, ["Security of Cyber-Physical Systems: Design of a Security Supervisor to Thwart Attacks"](https://doi.org/10.1109/TASE.2021.3076697), IEEE Transactions on Automation Science and Engineering 19(3), 2030–2041, 2022.
-- L. Lin, R. Tai and R. Su, "Attack Synthesis in Supervisory Control of Discrete Event Systems", WODES 2026.
-- D. Wang, J. Komenda and F. Lin, ["Coordination Control of Discrete Event Systems under Cyber Attacks"](https://arxiv.org/abs/2309.11965), arXiv:2309.11965, 2023/2026.

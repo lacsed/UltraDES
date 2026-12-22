@@ -19,12 +19,10 @@
 
 - [Observers, Diagnosis & Detectability](Observer-Diagnosability-and-Detectability)
 - [Repeated & Robust Fault Diagnosis](Repeated-and-Robust-Fault-Diagnosis)
+- [Fault Prognosis & Active Diagnosis](Fault-Prognosis-and-Active-Diagnosis)
 - [Opacity Analysis & Enforcement](Opacity-Analysis-and-Enforcement)
-<<<<<<< HEAD
 - [Opacity Obfuscation & Edit Functions](Opacity-Obfuscation-and-Edit-Functions)
-=======
 - [Cyber-Attacks & Resilient Control](Cyber-Attacks-and-Resilient-Control)
->>>>>>> feature/cyber-attacks-resilient-control
 
 ### Extended, Timed & Symbolic Models
 
@@ -32,6 +30,7 @@
 - [CIF Models](CIF-Models)
 - [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis)
 - [Symbolic Supervisor Reduction](Symbolic-Supervisor-Reduction)
+- [Fast Supervisor Reduction (O(n²))](Fast-Supervisor-Reduction)
 
 ### Petri Nets & Stochastic Models
 
