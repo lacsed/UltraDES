@@ -19,7 +19,11 @@
 - [Observers, Diagnosis & Detectability](Observer-Diagnosability-and-Detectability)
 - [Repeated & Robust Fault Diagnosis](Repeated-and-Robust-Fault-Diagnosis)
 - [Opacity Analysis & Enforcement](Opacity-Analysis-and-Enforcement)
+<<<<<<< HEAD
 - [Opacity Obfuscation & Edit Functions](Opacity-Obfuscation-and-Edit-Functions)
+=======
+- [Cyber-Attacks & Resilient Control](Cyber-Attacks-and-Resilient-Control)
+>>>>>>> feature/cyber-attacks-resilient-control
 
 ### Extended, Timed & Symbolic Models
 

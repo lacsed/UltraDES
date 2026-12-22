@@ -314,3 +314,12 @@ For language definitions and tooling, see the [Eclipse ESCET CIF documentation](
 ## See Also
 
 [Home](Home) · [Getting Started](Getting-Started) · [Common Interfaces, Pipe Operators, and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions) · [Input, Output, and Visualization](Input-Output-and-Visualization)
+
+## Cyber-Attacks and Resilient Control
+
+[Cyber-Attacks and Resilient Control](Cyber-Attacks-and-Resilient-Control)
+
+- L. K. Carvalho, Y.-C. Wu, R. Kwong and S. Lafortune, ["Detection and mitigation of classes of attacks in supervisory control systems"](https://doi.org/10.1016/j.automatica.2018.07.017), Automatica 97, 121–133, 2018.
+- P. M. Lima, M. V. S. Alves, L. K. Carvalho and M. V. Moreira, ["Security of Cyber-Physical Systems: Design of a Security Supervisor to Thwart Attacks"](https://doi.org/10.1109/TASE.2021.3076697), IEEE Transactions on Automation Science and Engineering 19(3), 2030–2041, 2022.
+- L. Lin, R. Tai and R. Su, "Attack Synthesis in Supervisory Control of Discrete Event Systems", WODES 2026.
+- D. Wang, J. Komenda and F. Lin, ["Coordination Control of Discrete Event Systems under Cyber Attacks"](https://arxiv.org/abs/2309.11965), arXiv:2309.11965, 2023/2026.
