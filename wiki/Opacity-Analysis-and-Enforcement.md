@@ -179,6 +179,7 @@ See [References](References) for further reading.
 
 ## See Also
 
+- [Opacity Obfuscation, Edit Functions, and Distributed Secret Securing](Opacity-Obfuscation-and-Edit-Functions)
 - [Observer, Diagnosability and Detectability](Observer-Diagnosability-and-Detectability)
 - [Supervisory Control](Supervisory-Control)
 - [Regular Expressions and Automata Learning](Regular-Expressions-and-Automata-Learning)

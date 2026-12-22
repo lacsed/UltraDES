@@ -8,6 +8,7 @@
 - [Automata Modeling](Automata-Modeling)
 - [Operations & Equivalences](Automata-Operations-and-Equivalences)
 - [Regular Expressions & Learning](Regular-Expressions-and-Automata-Learning)
+- [Completely Reachable & Synchronizing](Completely-Reachable-and-Synchronizing-Automata)
 
 ### Supervisory Control
 
@@ -17,7 +18,11 @@
 ### Observation, Diagnosis & Security
 
 - [Observers, Diagnosis & Detectability](Observer-Diagnosability-and-Detectability)
+- [Repeated & Robust Fault Diagnosis](Repeated-and-Robust-Fault-Diagnosis)
+- [Fault Prognosis & Active Diagnosis](Fault-Prognosis-and-Active-Diagnosis)
 - [Opacity Analysis & Enforcement](Opacity-Analysis-and-Enforcement)
+- [Opacity Obfuscation & Edit Functions](Opacity-Obfuscation-and-Edit-Functions)
+- [Cyber-Attacks & Resilient Control](Cyber-Attacks-and-Resilient-Control)
 
 ### Extended, Timed & Symbolic Models
 
@@ -25,6 +30,7 @@
 - [CIF Models](CIF-Models)
 - [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis)
 - [Symbolic Supervisor Reduction](Symbolic-Supervisor-Reduction)
+- [Fast Supervisor Reduction (O(n²))](Fast-Supervisor-Reduction)
 
 ### Petri Nets & Stochastic Models
 

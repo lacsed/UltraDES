@@ -41,12 +41,18 @@ The program prints **3**: idle with a permit, busy with the permit spent, and id
 | [Automata Modeling](Automata-Modeling) | Define states, events, transitions, and marked behavior. |
 | [Automata Operations and Equivalences](Automata-Operations-and-Equivalences) | Compose, minimize, and compare automata. |
 | [Regular Expressions and Automata Learning](Regular-Expressions-and-Automata-Learning) | Construct automata from expressions or learn them from queries. |
+| [Completely Reachable and Synchronizing Automata](Completely-Reachable-and-Synchronizing-Automata) | Decide complete reachability, build reset/subset/homing words, and solve synchronization games. |
 | [Supervisory Control](Supervisory-Control) | Synthesize monolithic, modular, and compositional supervisors. |
 | [Hierarchical Supervisory Control](Hierarchical-Supervisory-Control) | Build classic OCC/LCC, interface-based (HISC), and replicable multi-level hierarchies. |
 | [Observers, Diagnosability, and Detectability](Observer-Diagnosability-and-Detectability) | Distinguish fault detection from state estimation. |
+| [Repeated and Robust Fault Diagnosis](Repeated-and-Robust-Fault-Diagnosis) | Verify $\kappa$-diagnosability, $\kappa$-codiagnosability, and robust/intermittent sensor fault diagnosis. |
+| [Fault Prognosis and Active Diagnosis](Fault-Prognosis-and-Active-Diagnosis) | Predict faults (disjunctive prediction, $K$-copredictability, weak prognosability) and synthesize supervisors that enforce diagnosability or prognosability. |
 | [Opacity Analysis and Enforcement](Opacity-Analysis-and-Enforcement) | Test and enforce secrecy under partial observation. |
+| [Opacity Obfuscation and Edit Functions](Opacity-Obfuscation-and-Edit-Functions) | Enforce opacity by shuffling, deleting, or replacing events, by edit functions with incomparable observations, and by distributed secret securing. |
+| [Cyber-Attacks and Resilient Control](Cyber-Attacks-and-Resilient-Control) | Detect/mitigate cyber-attacks (GF-safe controllability), verify NA-Security, and synthesize stealthy attacks or resilient supervisors. |
 | [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis) | Represent large sets of states without listing every state. |
 | [Symbolic Supervisor Reduction](Symbolic-Supervisor-Reduction) | Minimize BDD guards with don't-cares and extract compact reduced or localized DFAs. |
+| [Fast Supervisor Reduction](Fast-Supervisor-Reduction) | Reduce and localize supervisors with $O(n^2)$ pair-memoized control-cover computation. |
 | [Extended Finite Automata and Timed DES](Extended-Finite-Automata-and-Timed-DES) | Use guards, updates, and discrete time. |
 | [CIF Models](CIF-Models) | Bring CIF models into a C# workflow. |
 | [Petri Nets](Petri-Nets) | Analyze reachability, invariants, deadlocks, and faults. |
