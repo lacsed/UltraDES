@@ -311,6 +311,14 @@ For language definitions and tooling, see the [Eclipse ESCET CIF documentation](
 - S. Gaubert, [“Performance Evaluation of (max,+) Automata”](https://doi.org/10.1109/9.478227), IEEE Transactions on Automatic Control 40(12), 1995.
 - S. Gaubert and J. Mairesse, “Modeling and Analysis of Timed Petri Nets Using Heaps of Pieces”, IEEE Transactions on Automatic Control 44(4), 1999.
 
+### Completely reachable automata, synchronization, and synchronization games
+
+- R. Ferens and M. Szykuła, [“Completely Reachable Automata: A Polynomial Algorithm and Quadratic Upper Bounds”](https://doi.org/10.4230/LIPIcs.ICALP.2023.59), *ICALP 2023*, LIPIcs 261, 59:1–59:17, 2023 (extended version [arXiv:2208.05956](https://arxiv.org/abs/2208.05956)).
+- E. A. Bondar and M. V. Volkov, “Completely Reachable Automata”, *Developments in Language Theory (DLT 2016)*, LNCS 9840, 1–17, 2016.
+- D. Eppstein, [“Reset Sequences for Monotonic Automata”](https://doi.org/10.1137/0219033), *SIAM Journal on Computing* 19(3), 500–510, 1990.
+- H. Fernau, C. Haase, S. Hoffmann, and M. Volkov, [“Winning Strategies for the Synchronization Game on Subclasses of Finite Automata”](https://arxiv.org/abs/2409.06971), *NCMA 2024*, 2024.
+- F. M. Fominykh, P. V. Martyugin, and M. V. Volkov, “P(l)aying for Synchronization”, *International Journal of Foundations of Computer Science* 24(6), 765–780, 2013.
+
 ## See Also
 
 [Home](Home) · [Getting Started](Getting-Started) · [Common Interfaces, Pipe Operators, and Conversions](Common-Interfaces-Pipe-Operators-and-Conversions) · [Input, Output, and Visualization](Input-Output-and-Visualization)
