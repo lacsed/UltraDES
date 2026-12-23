@@ -7,11 +7,10 @@ using DFA = UltraDES.DeterministicFiniteAutomaton;
 namespace UltraDES;
 
 /// <summary>
-/// Result of verifying or synthesizing a distributed secret-securing architecture for a multi-agent DES.
+/// Result of decentralized conjunctive supervisory control for current-state opacity.
 /// </summary>
 /// <remarks>
-/// Based on T. Matsui, K. Cai, and K. Rudie, "Distributed Secret Securing in Discrete-Event Systems",
-/// arXiv:2402.08878, 2024.
+/// See <see cref="DistributedSecretSecuringAlgorithms"/> for the distinction from distributed secret securing.
 /// </remarks>
 public sealed class DistributedSecretSecuringResult
 {
@@ -33,7 +32,7 @@ public sealed class DistributedSecretSecuringResult
         FailureReason = failureReason;
     }
 
-    /// <summary>Gets whether a distributed secret-securing set of local supervisors exists.</summary>
+    /// <summary>Gets whether the search found local supervisors enforcing current-state opacity.</summary>
     public bool IsFeasible { get; }
 
     /// <summary>Gets whether the uncontrolled plant already satisfies current-state opacity against the intruder.</summary>
@@ -49,13 +48,15 @@ public sealed class DistributedSecretSecuringResult
 
     /// <summary>
     /// Gets the synthesized local supervisor automaton for each agent (keyed by <see cref="DecentralizedControlSite.Name"/>),
-    /// or an empty dictionary when <see cref="IsFeasible"/> is <c>false</c>.
+    /// or an empty dictionary when <see cref="IsFeasible"/> is <c>false</c>. Each supervisor retains the entire
+    /// plant alphabet, including events disabled everywhere, for synchronization with the plant.
     /// </summary>
     public IReadOnlyDictionary<string, DFA> LocalSupervisors { get; }
 
     /// <summary>
     /// Gets the closed-loop automaton <c>G || S_1 || ... || S_m</c> when <see cref="IsFeasible"/> is <c>true</c>;
-    /// otherwise <c>null</c>.
+    /// otherwise <c>null</c>. Current-step opacity and candidate verification recognize the original plant
+    /// secrets even when distinct local observation histories require multiple copies of a plant state.
     /// </summary>
     public DFA ClosedLoopAutomaton { get; }
 
@@ -64,13 +65,13 @@ public sealed class DistributedSecretSecuringResult
 }
 
 /// <summary>
-/// Provides verification and synthesis algorithms for distributed secret securing in multi-agent
-/// discrete-event systems.
+/// Verifies and synthesizes decentralized conjunctive supervisory control for current-state opacity.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Reference: T. Matsui, K. Cai, and K. Rudie, "Distributed Secret Securing in Discrete-Event Systems",
-/// arXiv:2402.08878, 2024.
+/// Related work only: S. Matsui, K. Cai, and K. Rudie, "Distributed Secret Securing in Discrete-Event Systems",
+/// ACC 2024, doi:10.23919/ACC60939.2024.10644775, arXiv:2402.08878, studies minimum-cost protection
+/// policies for pieces of global secrets stored in local agents, not supervisory control for opacity.
 /// </para>
 /// <para>
 /// Multiple local agents <c>A_1, ..., A_m</c> with distinct observation projections <c>P_k: Sigma* -&gt; Sigma_{o,k}*</c>
@@ -84,7 +85,7 @@ public static class DistributedSecretSecuringAlgorithms
     private const int DefaultMaxSearchNodes = 5000;
 
     /// <summary>
-    /// Verifies whether a distributed secret-securing policy exists for <paramref name="plant"/> under the
+    /// Searches for a decentralized opacity-enforcing policy for <paramref name="plant"/> under the
     /// given local agents, and returns diagnostic details and synthesized local supervisors in <paramref name="result"/>.
     /// </summary>
     /// <param name="plant">The deterministic finite automaton modeling the plant.</param>
@@ -92,7 +93,7 @@ public static class DistributedSecretSecuringAlgorithms
     /// <param name="intruderObservableEvents">Events observable to the intruder (<c>Sigma_{o,I}</c>).</param>
     /// <param name="agents">Local control agents with their observation and control alphabets.</param>
     /// <param name="result">Receives the detailed verification and synthesis result.</param>
-    /// <returns><c>true</c> if distributed secret securing is feasible; otherwise <c>false</c>.</returns>
+    /// <returns><c>true</c> if an opacity-enforcing policy was found; otherwise <c>false</c>.</returns>
     /// <exception cref="ArgumentNullException">Thrown when a required argument is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">Thrown when a collection is invalid or agent names are duplicated.</exception>
     public static bool VerifyDistributedSecretSecuring(
@@ -110,7 +111,7 @@ public static class DistributedSecretSecuringAlgorithms
     /// </summary>
     /// <param name="plant">The uncontrolled plant automaton.</param>
     /// <param name="candidateSupervisor">Candidate sublanguage automaton to verify.</param>
-    /// <param name="secretStates">Secret states of <paramref name="candidateSupervisor"/> to conceal.</param>
+    /// <param name="secretStates">Candidate secrets, or original plant secrets for a synthesized closed loop.</param>
     /// <param name="intruderObservableEvents">Events observable to the intruder (<c>Sigma_{o,I}</c>).</param>
     /// <param name="agents">Local control agents.</param>
     /// <param name="failureReason">Receives the first violated requirement when returning <c>false</c>; otherwise <c>null</c>.</param>
@@ -218,7 +219,7 @@ public static class DistributedSecretSecuringAlgorithms
         for (var i = 0; i < plantStates.Length; i++)
         {
             plantStateToIdx[plantStates[i]] = i;
-            isSecretPlant[i] = secrets.Contains(plantStates[i]);
+            isSecretPlant[i] = IsSecret(plantStates[i], secrets);
         }
 
         var plantEvents = plant.Events.ToArray();
@@ -802,10 +803,29 @@ public static class DistributedSecretSecuringAlgorithms
                 }
             }
 
-            dict[agents[k].Name] = new DFA(transitions, dfaStates[0], $"LocalSupervisor({agents[k].Name})");
+            // An absent event would interleave freely instead of being blocked by this agent.
+            dict[agents[k].Name] = new DFA(transitions, dfaStates[0], $"LocalSupervisor({agents[k].Name})", plantEvents);
         }
 
         return new ReadOnlyDictionary<string, DFA>(dict);
+    }
+
+    // Tag only copies created here. An arbitrary compound state need not represent its first component.
+    [Serializable]
+    private sealed class ClosedLoopCopy : CompoundState
+    {
+        internal ClosedLoopCopy(AbstractState original, int id)
+            : base(new[] { original, new State($"cl_{id}") }, original.Marking) { }
+    }
+
+    internal static bool IsSecret(AbstractState state, HashSet<AbstractState> secrets)
+    {
+        while (!secrets.Contains(state))
+        {
+            if (!(state is ClosedLoopCopy copy)) return false;
+            state = copy.S[0];
+        }
+        return true;
     }
 
     private static DFA BuildClosedLoopDfa(
@@ -817,6 +837,7 @@ public static class DistributedSecretSecuringAlgorithms
         var n = clGraph.States.Count;
         var dfaStates = new AbstractState[n];
         var usedOriginal = new HashSet<int>();
+        var reserved = new HashSet<AbstractState>(plantStates);
 
         for (var i = 0; i < n; i++)
         {
@@ -828,7 +849,9 @@ public static class DistributedSecretSecuringAlgorithms
             }
             else
             {
-                dfaStates[i] = new CompoundState(new[] { orig, new State($"cl_{i}") }, orig.Marking);
+                var id = i;
+                do dfaStates[i] = new ClosedLoopCopy(orig, id++);
+                while (!reserved.Add(dfaStates[i]));
             }
         }
 
@@ -917,13 +940,13 @@ public static class DistributedSecretSecuringAlgorithms
 partial class DeterministicFiniteAutomaton
 {
     /// <summary>
-    /// Verifies whether a distributed secret-securing policy exists for this automaton under the given local agents.
+    /// Searches for a decentralized conjunctive opacity-enforcing policy for this automaton.
     /// </summary>
     /// <param name="secretStates">Secret states to conceal from the intruder.</param>
     /// <param name="intruderObservableEvents">Events observable to the intruder (<c>Sigma_{o,I}</c>).</param>
     /// <param name="agents">Local control agents with their observation and control alphabets.</param>
     /// <param name="result">Receives the verification and synthesis result.</param>
-    /// <returns><c>true</c> if distributed secret securing is feasible; otherwise <c>false</c>.</returns>
+    /// <returns><c>true</c> if an opacity-enforcing policy was found; otherwise <c>false</c>.</returns>
     public bool VerifyDistributedSecretSecuring(
         IEnumerable<AbstractState> secretStates,
         IEnumerable<AbstractEvent> intruderObservableEvents,

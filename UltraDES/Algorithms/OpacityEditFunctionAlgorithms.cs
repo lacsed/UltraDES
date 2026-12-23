@@ -26,8 +26,8 @@ public sealed class EditFunctionOptions
     public int MaxInsertionLength { get; set; } = 1;
 
     /// <summary>
-    /// Gets or sets the subset of intruder-observable events allowed for insertions and substitutions,
-    /// or <c>null</c> to allow all intruder-observable plant events.
+    /// Gets or sets the subset of defender-observable events allowed for insertions and substitutions,
+    /// or <c>null</c> for the defender alphabet. Only the projection onto the intruder alphabet is emitted.
     /// </summary>
     public IEnumerable<AbstractEvent> InsertableEvents { get; set; }
 
@@ -85,8 +85,8 @@ public sealed class EditFunctionStep
 /// may be incomparable.
 /// </summary>
 /// <remarks>
-/// Based on W. Duan, C. Liu, M. P. Fanti, C. N. Hadjicostis, and Z. Li,
-/// "Opacity Enforcement in Discrete Event Systems via Edit Functions with Incomparable Observations",
+/// Based on W. Duan, R. Liu, M. P. Fanti, C. N. Hadjicostis, and Z. Li,
+/// "Opacity Enforcement by Edit Functions Under Incomparable Observations",
 /// arXiv:2410.08471, 2024/2025.
 /// </remarks>
 public sealed class OpacityEditFunction
@@ -96,14 +96,19 @@ public sealed class OpacityEditFunction
     private readonly Dictionary<(int State, AbstractEvent Input), (int NextState, AbstractEvent[] Emitted)> _policy;
     private readonly OpacityObfuscationAlgorithms.IndexedObserver _intruderObserver;
 
+    private readonly DFA _plant;
+    private readonly HashSet<AbstractState> _secrets;
+
     internal OpacityEditFunction(
         DFA enforcerAutomaton,
         int allEditStateCount,
         HashSet<AbstractEvent> defenderObs,
         HashSet<AbstractEvent> intruderObs,
         Dictionary<(int State, AbstractEvent Input), (int NextState, AbstractEvent[] Emitted)> policy,
-        OpacityObfuscationAlgorithms.IndexedObserver intruderObserver)
+        OpacityObfuscationAlgorithms.IndexedObserver intruderObserver, DFA plant, HashSet<AbstractState> secrets)
     {
+        _plant = plant;
+        _secrets = secrets;
         EnforcerAutomaton = enforcerAutomaton;
         AllEditStateCount = allEditStateCount;
         _defenderObs = defenderObs;
@@ -197,7 +202,8 @@ public sealed class OpacityEditFunction
 
     /// <summary>
     /// Verifies that applying this edit function to <paramref name="plantTrace"/> produces an intruder observation
-    /// stream that is valid in the intruder's observer and never reaches a secret-only state estimate.
+    /// stream that is valid in the intruder observer. A secret-only estimate violates confidentiality
+    /// only when the actual plant state is secret (Definition 5).
     /// </summary>
     /// <param name="plantTrace">A valid trace of the plant.</param>
     /// <returns><c>true</c> if every intruder observation preserves public safety and current-state opacity; otherwise <c>false</c>.</returns>
@@ -206,14 +212,18 @@ public sealed class OpacityEditFunction
     {
         if (plantTrace == null) throw new ArgumentNullException(nameof(plantTrace));
         var qIntruder = 0;
-        if (_intruderObserver.IsSecret[qIntruder]) return false;
-
-        foreach (var emitted in Apply(plantTrace))
+        var state = _plant.InitialState;
+        var advance = _plant.TransitionFunction;
+        bool Revealed() => _intruderObserver.IsSecret[qIntruder] && DistributedSecretSecuringAlgorithms.IsSecret(state, _secrets);
+        if (Revealed()) return false;
+        foreach (var step in Simulate(plantTrace))
         {
-            if (!_intruderObserver.TryStep(qIntruder, emitted, out qIntruder))
-                return false;
-            if (_intruderObserver.IsSecret[qIntruder])
-                return false;
+            var next = advance(state, step.PlantEvent);
+            if (next.IsNone) return false;
+            state = next.Value;
+            foreach (var emitted in step.EmittedToIntruder)
+                if (!_intruderObserver.TryStep(qIntruder, emitted, out qIntruder) || Revealed()) return false;
+            if (Revealed()) return false; // also check silent steps and deletions
         }
         return true;
     }
@@ -224,8 +234,8 @@ public sealed class OpacityEditFunction
 /// (insertions, deletions, and substitutions) under incomparable defender and intruder observations.
 /// </summary>
 /// <remarks>
-/// Reference: W. Duan, C. Liu, M. P. Fanti, C. N. Hadjicostis, and Z. Li,
-/// "Opacity Enforcement in Discrete Event Systems via Edit Functions with Incomparable Observations",
+/// Reference: W. Duan, R. Liu, M. P. Fanti, C. N. Hadjicostis, and Z. Li,
+/// "Opacity Enforcement by Edit Functions Under Incomparable Observations",
 /// arXiv:2410.08471, 2024/2025.
 /// </remarks>
 public static class OpacityEditFunctionAlgorithms
@@ -321,6 +331,11 @@ public static class OpacityEditFunctionAlgorithms
         //  - non-defender events (Sigma  Sigma_d), tagged with intruder event index (-1 if not in Sigma_i)
         var plantStateToIdx = intruderObserver.PlantStateToIndex;
         var plantStateCount = plantStateToIdx.Count;
+        var secretPlant = new bool[plantStateCount];
+        foreach (var pair in plantStateToIdx)
+            secretPlant[pair.Value] = DistributedSecretSecuringAlgorithms.IsSecret(pair.Key, secrets);
+        bool Revealed(int x, int q) => secretPlant[x] && intruderObserver.IsSecret[q];
+
         var defEvents = plant.Events.Where(e => defObs.Contains(e)).ToArray();
         var defEventToIdx = new Dictionary<AbstractEvent, int>(defEvents.Length);
         for (var i = 0; i < defEvents.Length; i++)
@@ -350,18 +365,10 @@ public static class OpacityEditFunctionAlgorithms
         }
 
         // Precompute edit permissions per defender event and insertable intruder events
-        var insertableIndices = new List<int>();
-        if (options.InsertableEvents != null)
-        {
-            var allowedIns = OpacityObfuscationAlgorithms.ValidateSet(options.InsertableEvents, nameof(options));
-            for (var i = 0; i < intruderObserver.ObservableEvents.Length; i++)
-                if (allowedIns.Contains(intruderObserver.ObservableEvents[i])) insertableIndices.Add(i);
-        }
-        else
-        {
-            for (var i = 0; i < intruderObserver.ObservableEvents.Length; i++)
-                insertableIndices.Add(i);
-        }
+        var allowed = options.InsertableEvents == null ? defObs :
+            OpacityObfuscationAlgorithms.ValidateSet(options.InsertableEvents, nameof(options));
+        var insertableIndices = intruderObserver.ObservableEvents.Where(e => defObs.Contains(e) && allowed.Contains(e))
+            .Select(e => intruderObserver.EventToIndex[e]).ToArray();
 
         var deletableDef = new bool[defEvents.Length];
         var substitutableDef = new bool[defEvents.Length];
@@ -397,7 +404,7 @@ public static class OpacityEditFunctionAlgorithms
             foreach (var p in seeds)
             {
                 var qInt = UnpackIntruder(p);
-                if (qInt < 0 || intruderObserver.IsSecret[qInt]) return null;
+                if (qInt < 0 || Revealed(UnpackPlant(p), qInt)) return null;
                 if (visited.Add(p)) q.Enqueue(p);
             }
 
@@ -414,9 +421,8 @@ public static class OpacityEditFunctionAlgorithms
                     {
                         if (!intruderObserver.Next[qInt].TryGetValue(iEvIdx, out qNext))
                             return null; // Public safety violation on intruder-only event
-                        if (intruderObserver.IsSecret[qNext])
-                            return null; // Opacity violation on intruder-only event
                     }
+                    if (Revealed(xNext, qNext)) return null;
                     var nextPair = PackPair(xNext, qNext);
                     if (visited.Add(nextPair)) q.Enqueue(nextPair);
                 }
@@ -509,7 +515,7 @@ public static class OpacityEditFunctionAlgorithms
                         var x = UnpackPlant(currentPairs[i]);
                         var q = UnpackIntruder(currentPairs[i]);
                         if (!intruderObserver.Next[q].TryGetValue(intruderEvIdx, out var qNext) ||
-                            intruderObserver.IsSecret[qNext])
+                            Revealed(x, qNext))
                         {
                             nextPairs = null;
                             return false;
@@ -522,82 +528,39 @@ public static class OpacityEditFunctionAlgorithms
                 var rawArray = rawPairs.ToArray();
                 var wordBuf = new List<int>(maxInsLen + 1);
 
-                // Helper to explore inserting 0..remainingIns events from insertableIndices
-                void ExploreSuffixInsertions(long[] curPairs, int remainingIns, int baseCost)
+                // Definition 2: optional insertion prefix followed by the kept event.
+                // A defender-only base event projects to the empty word.
+                void KeepWithPrefix(long[] pairs, int remaining, int cost)
                 {
-                    TryCommitWord(curPairs, wordBuf, baseCost);
-                    if (remainingIns <= 0) return;
-
-                    for (var k = 0; k < insertableIndices.Count; k++)
+                    if (sharedIdx < 0)
+                        TryCommitWord(pairs, wordBuf, cost);
+                    else if (TryAdvanceAll(pairs, sharedIdx, out var afterBase))
                     {
-                        var insEv = insertableIndices[k];
-                        if (!TryAdvanceAll(curPairs, insEv, out var nextPairs)) continue;
-                        wordBuf.Add(insEv);
-                        ExploreSuffixInsertions(nextPairs, remainingIns - 1, baseCost + 20);
+                        wordBuf.Add(sharedIdx);
+                        TryCommitWord(afterBase, wordBuf, cost);
+                        wordBuf.RemoveAt(wordBuf.Count - 1);
+                    }
+                    if (remaining == 0) return;
+                    foreach (var inserted in insertableIndices)
+                    {
+                        if (!TryAdvanceAll(pairs, inserted, out var afterInsert)) continue;
+                        wordBuf.Add(inserted);
+                        KeepWithPrefix(afterInsert, remaining - 1, cost + 20);
                         wordBuf.RemoveAt(wordBuf.Count - 1);
                     }
                 }
 
-                if (sharedIdx >= 0)
+                KeepWithPrefix(rawArray, maxInsLen, 0);
+                if (deletableDef[dIdx]) TryCommitWord(rawArray, wordBuf, 5);
+                if (substitutableDef[dIdx])
                 {
-                    // Case A: e in Sigma_d cap Sigma_i
-                    // 1. Keep e (with 0..maxInsLen insertions before/after)
-                    void ExploreKeepWithInsertions(long[] curPairs, int remainingIns, bool emittedBase, int cost)
+                    foreach (var substitute in insertableIndices)
                     {
-                        if (emittedBase)
-                        {
-                            ExploreSuffixInsertions(curPairs, remainingIns, cost);
-                            return;
-                        }
-
-                        // Emit base event e now
-                        if (TryAdvanceAll(curPairs, sharedIdx, out var afterBase))
-                        {
-                            wordBuf.Add(sharedIdx);
-                            ExploreKeepWithInsertions(afterBase, remainingIns, emittedBase: true, cost);
-                            wordBuf.RemoveAt(wordBuf.Count - 1);
-                        }
-
-                        // Or insert an event before e
-                        if (remainingIns > 0)
-                        {
-                            for (var k = 0; k < insertableIndices.Count; k++)
-                            {
-                                var insEv = insertableIndices[k];
-                                if (!TryAdvanceAll(curPairs, insEv, out var nextPairs)) continue;
-                                wordBuf.Add(insEv);
-                                ExploreKeepWithInsertions(nextPairs, remainingIns - 1, emittedBase: false, cost + 20);
-                                wordBuf.RemoveAt(wordBuf.Count - 1);
-                            }
-                        }
+                        if (substitute == sharedIdx || !TryAdvanceAll(rawArray, substitute, out var next)) continue;
+                        wordBuf.Add(substitute);
+                        TryCommitWord(next, wordBuf, 10);
+                        wordBuf.Clear();
                     }
-
-                    ExploreKeepWithInsertions(rawArray, maxInsLen, emittedBase: false, cost: 0);
-
-                    // 2. Delete e (and optionally insert up to maxInsLen events)
-                    if (deletableDef[dIdx])
-                    {
-                        ExploreSuffixInsertions(rawArray, maxInsLen, baseCost: 5);
-                    }
-
-                    // 3. Substitute e with another intruder-observable event (and optionally insert)
-                    if (substitutableDef[dIdx])
-                    {
-                        for (var k = 0; k < insertableIndices.Count; k++)
-                        {
-                            var subEv = insertableIndices[k];
-                            if (subEv == sharedIdx) continue;
-                            if (!TryAdvanceAll(rawArray, subEv, out var afterSub)) continue;
-                            wordBuf.Add(subEv);
-                            ExploreSuffixInsertions(afterSub, maxInsLen, baseCost: 10);
-                            wordBuf.RemoveAt(wordBuf.Count - 1);
-                        }
-                    }
-                }
-                else
-                {
-                    // Case B: e in Sigma_d  Sigma_i (defender-only event: default emits nothing, or inserts up to maxInsLen events)
-                    ExploreSuffixInsertions(rawArray, maxInsLen, baseCost: 0);
                 }
             }
         }
@@ -712,7 +675,7 @@ public static class OpacityEditFunctionAlgorithms
             defObs,
             intObs,
             policy,
-            intruderObserver);
+            intruderObserver, plant, secrets);
         return true;
     }
 }

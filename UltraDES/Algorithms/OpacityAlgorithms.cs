@@ -1323,7 +1323,7 @@ namespace UltraDES.Opacity
             if (secretStates != null)
             {
                 for (var i = 0; i < model.States.Length; i++)
-                    isSecret[i] = secretStates.Contains(model.States[i]);
+                    isSecret[i] = DistributedSecretSecuringAlgorithms.IsSecret(model.States[i], secretStates);
             }
 
             // Not opaque iff some reachable nonempty estimate X has X subset of secretStates.
