@@ -10,10 +10,12 @@ namespace UltraDES;
 /// <summary>Selects the verification strategy for repeated fault and sensor fault diagnosability.</summary>
 public enum RepeatedFaultVerificationMethod
 {
-    /// <summary>Uses a polynomial-time verifier automaton with Tarjan's strongly connected components algorithm.</summary>
+    /// <summary>Uses a verifier and Tarjan's SCC algorithm. Polynomial in plant size for fixed kappa and site count m;
+    /// the verifier state bound is O(kappa^(m+1) |X|^(m+1)) (Silva and Basilio, IEEE TCyb 2026, Sec. IV).</summary>
     Verifier,
 
-    /// <summary>Builds the exact diagnoser observer automaton and tests for indeterminate cycles via Tarjan's SCCs.</summary>
+    /// <summary>Builds the observer and tests for indeterminate cycles. This centralized default is exponential
+    /// in the worst case (Basilio and Silva, IEEE TAC 2025, Sec. V).</summary>
     Diagnoser
 }
 
@@ -157,8 +159,8 @@ public sealed class RepeatedFaultDiagnosisResult
     /// <summary>Creates a repeated-fault verification result.</summary>
     /// <param name="isDiagnosable">Whether the plant is <c>kappa</c>-(co)diagnosable.</param>
     /// <param name="kappa">The fault repetition threshold tested.</param>
-    /// <param name="witnessPrefix">The plant prefix reaching an indeterminate cycle, or empty if diagnosable.</param>
-    /// <param name="witnessCycle">The non-empty plant cycle remaining <c>kappa</c>-uncertain, or empty if diagnosable.</param>
+    /// <param name="witnessPrefix">The plant prefix reaching an indeterminate cycle or deadlock, or empty if diagnosable.</param>
+    /// <param name="witnessCycle">The plant cycle remaining <c>kappa</c>-uncertain, or empty for success or a deadlock.</param>
     /// <param name="diagnoser">The constructed <c>kappa</c>-diagnoser when the diagnoser-based method was used.</param>
     public RepeatedFaultDiagnosisResult(
         bool isDiagnosable,
@@ -191,10 +193,11 @@ public sealed class RepeatedFaultDiagnosisResult
     /// <summary>Gets the repetition threshold <c>kappa</c> that was verified.</summary>
     public int Kappa { get; }
 
-    /// <summary>Gets a plant event prefix reaching an indeterminate cycle when <see cref="IsDiagnosable"/> is false.</summary>
+    /// <summary>Gets a plant event prefix reaching an indeterminate cycle or deadlock when <see cref="IsDiagnosable"/> is false.</summary>
     public IReadOnlyList<AbstractEvent> WitnessPrefix { get; }
 
-    /// <summary>Gets a non-empty plant event cycle sustaining <c>kappa</c>-uncertainty when <see cref="IsDiagnosable"/> is false.</summary>
+    /// <summary>Gets the cycle sustaining uncertainty. On failure, an empty cycle means the prefix
+    /// ends at a deadlock; the internal silent completion loop is omitted.</summary>
     public IReadOnlyList<AbstractEvent> WitnessCycle { get; }
 
     /// <summary>Gets the concatenation of <see cref="WitnessPrefix"/> and <see cref="WitnessCycle"/>.</summary>
@@ -209,6 +212,11 @@ public sealed class RepeatedFaultDiagnosisResult
 /// of repeated faults in discrete-event systems.
 /// </summary>
 /// <remarks>
+/// TAC 2025, Sec. II.B and TCyb 2026, Remark 1 analyze one unobservable fault type at a time,
+/// leaving all other fault types unobservable. Counting a class jointly and accepting observable
+/// faults (counted directly at sites that observe them) are UltraDES extensions.
+/// Verification follows Silva and Basilio, footnote 1: each reachable deadlock receives a fresh
+/// unobservable self-loop in a private graph. Online builders use the given plant unchanged.
 /// References:
 /// <list type="bullet">
 /// <item><description>
@@ -225,7 +233,7 @@ public static class RepeatedFaultDiagnosisAlgorithms
 {
     /// <summary>Builds the <c>kappa</c>-counting label automaton saturating fault occurrences at <c>0, 1, ..., kappa</c>.</summary>
     /// <param name="alphabet">The full event alphabet of the plant.</param>
-    /// <param name="faultEvents">The fault event(s) to count.</param>
+    /// <param name="faultEvents">Events whose combined occurrences are counted; use a singleton for each fault type separately.</param>
     /// <param name="kappa">The saturation threshold (must be at least 1).</param>
     /// <returns>A deterministic automaton with <c>kappa + 1</c> states tracking saturated fault counts.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="alphabet"/> or <paramref name="faultEvents"/> is null.</exception>
@@ -259,6 +267,7 @@ public static class RepeatedFaultDiagnosisAlgorithms
     }
 
     /// <summary>Builds the <c>kappa</c>-diagnoser automaton for a single fault event.</summary>
+    /// <remarks>No deadlock completion is performed. Observable faults are supported as an extension.</remarks>
     /// <param name="plant">The deterministic plant.</param>
     /// <param name="faultEvent">The fault event whose repeated occurrences are diagnosed.</param>
     /// <param name="unobservableEvents">The unobservable event set.</param>
@@ -278,8 +287,9 @@ public static class RepeatedFaultDiagnosisAlgorithms
     }
 
     /// <summary>Builds the <c>kappa</c>-diagnoser automaton for a fault event class.</summary>
+    /// <remarks>No deadlock completion is performed. Observable faults are supported as an extension.</remarks>
     /// <param name="plant">The deterministic plant.</param>
-    /// <param name="faultEvents">The fault events whose combined occurrences are counted.</param>
+    /// <param name="faultEvents">Events counted jointly. For per-type analysis, use the single-event overload for each fault.</param>
     /// <param name="unobservableEvents">The unobservable event set.</param>
     /// <param name="kappa">The target fault repetition threshold (at least 1).</param>
     /// <returns>A <see cref="RepeatedFaultDiagnoser"/> supporting online diagnosis and uncertainty inspection.</returns>
@@ -303,11 +313,13 @@ public static class RepeatedFaultDiagnosisAlgorithms
     }
 
     /// <summary>Tests centralized <c>kappa</c>-diagnosability for a single fault event.</summary>
+    /// <remarks>Verification adds silent self-loops at deadlocks, hidden at every site and omitted from witnesses.
+    /// Observable faults are supported as an extension.</remarks>
     /// <param name="plant">The deterministic plant.</param>
     /// <param name="faultEvent">The fault event to diagnose.</param>
     /// <param name="unobservableEvents">The unobservable events.</param>
     /// <param name="kappa">The target fault repetition threshold (at least 1).</param>
-    /// <param name="method">The verification method (diagnoser-based or polynomial verifier-based).</param>
+    /// <param name="method">The verification method (default: diagnoser, exponential in the worst case).</param>
     /// <returns>A <see cref="RepeatedFaultDiagnosisResult"/> with witness prefix and cycle when false.</returns>
     /// <exception cref="ArgumentNullException">Any argument is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="kappa"/> is less than 1.</exception>
@@ -324,11 +336,13 @@ public static class RepeatedFaultDiagnosisAlgorithms
     }
 
     /// <summary>Tests centralized <c>kappa</c>-diagnosability for a fault event class.</summary>
+    /// <remarks>Verification adds silent self-loops at deadlocks, hidden at every site and omitted from witnesses.
+    /// Observable faults are supported as an extension.</remarks>
     /// <param name="plant">The deterministic plant.</param>
-    /// <param name="faultEvents">The fault events whose combined occurrences are counted.</param>
+    /// <param name="faultEvents">Events counted jointly. For per-type analysis, use the single-event overload for each fault.</param>
     /// <param name="unobservableEvents">The unobservable events.</param>
     /// <param name="kappa">The target fault repetition threshold (at least 1).</param>
-    /// <param name="method">The verification method (diagnoser-based or polynomial verifier-based).</param>
+    /// <param name="method">The verification method (default: diagnoser, exponential in the worst case).</param>
     /// <returns>A <see cref="RepeatedFaultDiagnosisResult"/> with witness prefix and cycle when false.</returns>
     /// <exception cref="ArgumentNullException">Any argument is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="kappa"/> is less than 1.</exception>
@@ -348,7 +362,7 @@ public static class RepeatedFaultDiagnosisAlgorithms
         if (plant.Size == 0)
             return new RepeatedFaultDiagnosisResult(true, kappa, Array.Empty<AbstractEvent>(), Array.Empty<AbstractEvent>());
 
-        var plantGraph = IndexedPlant.Build(plant);
+        var plantGraph = IndexedPlant.BuildForVerification(plant, faults);
         if (method == RepeatedFaultVerificationMethod.Diagnoser)
             return VerifyCentralizedDiagnoser(plantGraph, faults, unobs, kappa, plant.Name);
 
@@ -356,6 +370,8 @@ public static class RepeatedFaultDiagnosisAlgorithms
     }
 
     /// <summary>Alias for <see cref="IsRepeatedFaultDiagnosable(DFA, AbstractEvent, IEnumerable{AbstractEvent}, int, RepeatedFaultVerificationMethod)"/>.</summary>
+    /// <remarks>Verification adds silent self-loops at deadlocks, hidden at every site and omitted from witnesses.
+    /// Observable faults are supported as an extension.</remarks>
     /// <param name="plant">The deterministic plant.</param>
     /// <param name="faultEvent">The fault event to diagnose.</param>
     /// <param name="unobservableEvents">The unobservable events.</param>
@@ -371,8 +387,10 @@ public static class RepeatedFaultDiagnosisAlgorithms
         IsRepeatedFaultDiagnosable(plant, faultEvent, unobservableEvents, kappa, method);
 
     /// <summary>Alias for <see cref="IsRepeatedFaultDiagnosable(DFA, IEnumerable{AbstractEvent}, IEnumerable{AbstractEvent}, int, RepeatedFaultVerificationMethod)"/>.</summary>
+    /// <remarks>Verification adds silent self-loops at deadlocks, hidden at every site and omitted from witnesses.
+    /// Observable faults are supported as an extension.</remarks>
     /// <param name="plant">The deterministic plant.</param>
-    /// <param name="faultEvents">The fault events whose combined occurrences are counted.</param>
+    /// <param name="faultEvents">Events counted jointly. For per-type analysis, use the single-event overload for each fault.</param>
     /// <param name="unobservableEvents">The unobservable events.</param>
     /// <param name="kappa">The target fault repetition threshold (at least 1).</param>
     /// <param name="method">The verification method.</param>
@@ -386,11 +404,13 @@ public static class RepeatedFaultDiagnosisAlgorithms
         IsRepeatedFaultDiagnosable(plant, faultEvents, unobservableEvents, kappa, method);
 
     /// <summary>Tests decentralized <c>kappa</c>-codiagnosability for a single fault event across multiple local sites.</summary>
+    /// <remarks>Verification adds silent self-loops at deadlocks, hidden at every site and omitted from witnesses.
+    /// Observable faults are supported as an extension.</remarks>
     /// <param name="plant">The deterministic plant.</param>
     /// <param name="faultEvent">The fault event to codiagnose.</param>
     /// <param name="siteUnobservableEvents">One unobservable event set per local observation site.</param>
     /// <param name="kappa">The target fault repetition threshold (at least 1).</param>
-    /// <param name="method">The verification method (polynomial verifier or diagnoser-based).</param>
+    /// <param name="method">The verification method (default: verifier, polynomial for fixed kappa and site count).</param>
     /// <returns>A <see cref="RepeatedFaultDiagnosisResult"/> with witness prefix and cycle when false.</returns>
     /// <exception cref="ArgumentNullException">Any argument or site alphabet is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="kappa"/> is less than 1.</exception>
@@ -407,11 +427,13 @@ public static class RepeatedFaultDiagnosisAlgorithms
     }
 
     /// <summary>Tests decentralized <c>kappa</c>-codiagnosability for a fault event class across multiple local sites.</summary>
+    /// <remarks>Verification adds silent self-loops at deadlocks, hidden at every site and omitted from witnesses.
+    /// Observable faults are supported as an extension.</remarks>
     /// <param name="plant">The deterministic plant.</param>
-    /// <param name="faultEvents">The fault events whose combined occurrences are counted.</param>
+    /// <param name="faultEvents">Events counted jointly. For per-type analysis, use the single-event overload for each fault.</param>
     /// <param name="siteUnobservableEvents">One unobservable event set per local observation site.</param>
     /// <param name="kappa">The target fault repetition threshold (at least 1).</param>
-    /// <param name="method">The verification method (polynomial verifier or diagnoser-based).</param>
+    /// <param name="method">The verification method (default: verifier, polynomial for fixed kappa and site count).</param>
     /// <returns>A <see cref="RepeatedFaultDiagnosisResult"/> with witness prefix and cycle when false.</returns>
     /// <exception cref="ArgumentNullException">Any argument or site alphabet is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="kappa"/> is less than 1.</exception>
@@ -437,7 +459,7 @@ public static class RepeatedFaultDiagnosisAlgorithms
         if (plant.Size == 0)
             return new RepeatedFaultDiagnosisResult(true, kappa, Array.Empty<AbstractEvent>(), Array.Empty<AbstractEvent>());
 
-        var plantGraph = IndexedPlant.Build(plant);
+        var plantGraph = IndexedPlant.BuildForVerification(plant, faults);
         if (method == RepeatedFaultVerificationMethod.Diagnoser)
             return VerifyCodiagnosableDiagnoser(plantGraph, faults, sites, kappa, plant.Name);
 
@@ -445,6 +467,8 @@ public static class RepeatedFaultDiagnosisAlgorithms
     }
 
     /// <summary>Alias for <see cref="IsRepeatedFaultCodiagnosable(DFA, AbstractEvent, IReadOnlyList{IEnumerable{AbstractEvent}}, int, RepeatedFaultVerificationMethod)"/>.</summary>
+    /// <remarks>Verification adds silent self-loops at deadlocks, hidden at every site and omitted from witnesses.
+    /// Observable faults are supported as an extension.</remarks>
     /// <param name="plant">The deterministic plant.</param>
     /// <param name="faultEvent">The fault event to codiagnose.</param>
     /// <param name="siteUnobservableEvents">One unobservable event set per local observation site.</param>
@@ -460,8 +484,10 @@ public static class RepeatedFaultDiagnosisAlgorithms
         IsRepeatedFaultCodiagnosable(plant, faultEvent, siteUnobservableEvents, kappa, method);
 
     /// <summary>Alias for <see cref="IsRepeatedFaultCodiagnosable(DFA, IEnumerable{AbstractEvent}, IReadOnlyList{IEnumerable{AbstractEvent}}, int, RepeatedFaultVerificationMethod)"/>.</summary>
+    /// <remarks>Verification adds silent self-loops at deadlocks, hidden at every site and omitted from witnesses.
+    /// Observable faults are supported as an extension.</remarks>
     /// <param name="plant">The deterministic plant.</param>
-    /// <param name="faultEvents">The fault events whose combined occurrences are counted.</param>
+    /// <param name="faultEvents">Events counted jointly. For per-type analysis, use the single-event overload for each fault.</param>
     /// <param name="siteUnobservableEvents">One unobservable event set per local observation site.</param>
     /// <param name="kappa">The target fault repetition threshold (at least 1).</param>
     /// <param name="method">The verification method.</param>
@@ -493,6 +519,10 @@ public static class RepeatedFaultDiagnosisAlgorithms
         public Dictionary<AbstractEvent, int> EventIds { get; }
         public int InitialStateId { get; }
         public List<(int EventId, int Dest)>[] Outgoing { get; }
+        public int CompletionEventId { get; private set; } = -1;
+
+        public bool IsHidden(int eventId, HashSet<AbstractEvent> hidden) =>
+            eventId == CompletionEventId || hidden.Contains(Events[eventId]);
 
         private IndexedPlant(
             AbstractState[] states,
@@ -508,7 +538,12 @@ public static class RepeatedFaultDiagnosisAlgorithms
             Outgoing = outgoing;
         }
 
-        public static IndexedPlant Build(DFA plant)
+        public static IndexedPlant Build(DFA plant) => BuildCore(plant, null);
+
+        public static IndexedPlant BuildForVerification(DFA plant, HashSet<AbstractEvent> faults) =>
+            BuildCore(plant, faults);
+
+        private static IndexedPlant BuildCore(DFA plant, HashSet<AbstractEvent>? verificationFaults)
         {
             if (plant.Size == 0 || plant.InitialState == null)
                 return new IndexedPlant(Array.Empty<AbstractState>(), Array.Empty<AbstractEvent>(),
@@ -555,7 +590,23 @@ public static class RepeatedFaultDiagnosisAlgorithms
                 outgoing[u].Add((e, v));
             }
 
-            return new IndexedPlant(stateList.ToArray(), eventList.ToArray(), eventIds, initId, outgoing);
+            // TCyb 2026, footnote 1. Only the private graph changes; traversal starts at initId.
+            // Reserve even absent fault names so the silent loop cannot increment a counter.
+            var completion = -1;
+            if (verificationFaults != null && outgoing.Any(edges => edges.Count == 0))
+            {
+                var names = new HashSet<string>(eventList.Concat(verificationFaults).Select(e => e.ToString() ?? string.Empty));
+                var name = "u_dead";
+                for (var suffix = 1; names.Contains(name); suffix++) name = $"u_dead_{suffix}";
+                completion = GetEventId(new Event(name, Controllability.Uncontrollable));
+                for (var x = 0; x < outgoing.Length; x++)
+                    if (outgoing[x].Count == 0) outgoing[x].Add((completion, x));
+            }
+
+            return new IndexedPlant(stateList.ToArray(), eventList.ToArray(), eventIds, initId, outgoing)
+            {
+                CompletionEventId = completion
+            };
         }
     }
 
@@ -622,7 +673,7 @@ public static class RepeatedFaultDiagnosisAlgorithms
         for (var e = 0; e < numEvents; e++)
         {
             isFaultEvent[e] = faults.Contains(plant.Events[e]);
-            isUnobsEvent[e] = unobs.Contains(plant.Events[e]);
+            isUnobsEvent[e] = plant.IsHidden(e, unobs);
         }
 
         var stride = kappa + 1;
@@ -800,7 +851,7 @@ public static class RepeatedFaultDiagnosisAlgorithms
         {
             isUnobs[s] = new bool[numEvents];
             for (var e = 0; e < numEvents; e++)
-                isUnobs[s][e] = sites[s].Contains(plant.Events[e]);
+                isUnobs[s][e] = plant.IsHidden(e, sites[s]);
         }
 
         // State tuple: [x, c, d_0, d_1, ..., d_{m-1}]
@@ -878,7 +929,7 @@ public static class RepeatedFaultDiagnosisAlgorithms
             }
         }
 
-        var cycle = FindTargetCycle(tuples.Count, isTarget, adj, parents, plant.Events);
+        var cycle = FindTargetCycle(tuples.Count, isTarget, adj, parents, plant);
         if (cycle == null)
             return new RepeatedFaultDiagnosisResult(true, kappa, Array.Empty<AbstractEvent>(), Array.Empty<AbstractEvent>());
 
@@ -911,7 +962,7 @@ public static class RepeatedFaultDiagnosisAlgorithms
         {
             isUnobs[s] = new bool[numEvents];
             for (var e = 0; e < numEvents; e++)
-                isUnobs[s][e] = sites[s].Contains(plant.Events[e]);
+                isUnobs[s][e] = plant.IsHidden(e, sites[s]);
         }
 
         var stride = kappa + 1;
@@ -1025,7 +1076,7 @@ public static class RepeatedFaultDiagnosisAlgorithms
             }
         }
 
-        var cycle = FindTargetCycle(tuples.Count, isTarget, adj, parents, plant.Events);
+        var cycle = FindTargetCycle(tuples.Count, isTarget, adj, parents, plant);
         if (cycle == null)
             return new RepeatedFaultDiagnosisResult(true, kappa, Array.Empty<AbstractEvent>(), Array.Empty<AbstractEvent>());
 
@@ -1034,15 +1085,17 @@ public static class RepeatedFaultDiagnosisAlgorithms
 
     /// <summary>
     /// Runs iterative Tarjan's SCC algorithm on the subgraph induced by <paramref name="isTarget"/>
-    /// and extracts a shortest prefix + simple cycle witness if any cycle exists in that subgraph.
+    /// and extracts a prefix and cycle through a vertex satisfying <paramref name="mustVisit"/> if specified.
     /// </summary>
     internal static (AbstractEvent[] Prefix, AbstractEvent[] Cycle)? FindTargetCycle(
         int vertexCount,
         IReadOnlyList<bool> isTarget,
         IReadOnlyList<List<(int EventId, int To)>> adj,
         IReadOnlyList<(int From, int EventId)> parents,
-        AbstractEvent[] events)
+        IndexedPlant plant,
+        Predicate<int>? mustVisit = null)
     {
+        var events = plant.Events;
         var index = new int[vertexCount];
         var lowlink = new int[vertexCount];
         var onStack = new bool[vertexCount];
@@ -1113,7 +1166,7 @@ public static class RepeatedFaultDiagnosisAlgorithms
                             }
                         }
 
-                        if (hasCycle)
+                        if (hasCycle && (mustVisit == null || scc.Exists(mustVisit)))
                         {
                             witnessScc = scc;
                             break;
@@ -1133,9 +1186,9 @@ public static class RepeatedFaultDiagnosisAlgorithms
 
         var sccSet = new HashSet<int>(witnessScc);
         // Pick the earliest-discovered vertex in the SCC for a short prefix.
-        var anchor = witnessScc[0];
-        for (var i = 1; i < witnessScc.Count; i++)
-            if (witnessScc[i] < anchor) anchor = witnessScc[i];
+        var anchor = int.MaxValue;
+        foreach (var vertex in witnessScc)
+            if (vertex < anchor && (mustVisit == null || mustVisit(vertex))) anchor = vertex;
 
         // Reconstruct prefix from vertex 0 to anchor.
         var prefixList = new List<AbstractEvent>();
@@ -1169,7 +1222,8 @@ public static class RepeatedFaultDiagnosisAlgorithms
         AbstractEvent[] cycleArr;
         if (foundSelf >= 0)
         {
-            cycleArr = new[] { events[foundSelf] };
+            // A completion step changes no component. It can only be a self-loop, never a prefix edge.
+            cycleArr = foundSelf == plant.CompletionEventId ? Array.Empty<AbstractEvent>() : new[] { events[foundSelf] };
         }
         else
         {
@@ -1212,6 +1266,7 @@ public static class RepeatedFaultDiagnosisAlgorithms
 partial class DeterministicFiniteAutomaton
 {
     /// <summary>Builds the <c>kappa</c>-diagnoser automaton for a single repeated fault event.</summary>
+    /// <remarks>No deadlock completion is performed. Observable faults are supported as an extension.</remarks>
     /// <param name="faultEvent">The fault event whose repeated occurrences are diagnosed.</param>
     /// <param name="unobservableEvents">The unobservable event set.</param>
     /// <param name="kappa">The target fault repetition threshold (at least 1).</param>
@@ -1223,7 +1278,8 @@ partial class DeterministicFiniteAutomaton
         RepeatedFaultDiagnosisAlgorithms.BuildRepeatedFaultDiagnoser(this, faultEvent, unobservableEvents, kappa);
 
     /// <summary>Builds the <c>kappa</c>-diagnoser automaton for a repeated fault event class.</summary>
-    /// <param name="faultEvents">The fault events whose combined occurrences are counted.</param>
+    /// <remarks>No deadlock completion is performed. Observable faults are supported as an extension.</remarks>
+    /// <param name="faultEvents">Events counted jointly. For per-type analysis, use the single-event overload for each fault.</param>
     /// <param name="unobservableEvents">The unobservable event set.</param>
     /// <param name="kappa">The target fault repetition threshold (at least 1).</param>
     /// <returns>A <see cref="RepeatedFaultDiagnoser"/> supporting online diagnosis and uncertainty inspection.</returns>
@@ -1234,6 +1290,8 @@ partial class DeterministicFiniteAutomaton
         RepeatedFaultDiagnosisAlgorithms.BuildRepeatedFaultDiagnoser(this, faultEvents, unobservableEvents, kappa);
 
     /// <summary>Tests centralized <c>kappa</c>-diagnosability for a single fault event.</summary>
+    /// <remarks>Verification adds silent self-loops at deadlocks, hidden at every site and omitted from witnesses.
+    /// Observable faults are supported as an extension.</remarks>
     /// <param name="faultEvent">The fault event to diagnose.</param>
     /// <param name="unobservableEvents">The unobservable events.</param>
     /// <param name="kappa">The target fault repetition threshold (at least 1).</param>
@@ -1247,7 +1305,9 @@ partial class DeterministicFiniteAutomaton
         RepeatedFaultDiagnosisAlgorithms.IsRepeatedFaultDiagnosable(this, faultEvent, unobservableEvents, kappa, method);
 
     /// <summary>Tests centralized <c>kappa</c>-diagnosability for a fault event class.</summary>
-    /// <param name="faultEvents">The fault events whose combined occurrences are counted.</param>
+    /// <remarks>Verification adds silent self-loops at deadlocks, hidden at every site and omitted from witnesses.
+    /// Observable faults are supported as an extension.</remarks>
+    /// <param name="faultEvents">Events counted jointly. For per-type analysis, use the single-event overload for each fault.</param>
     /// <param name="unobservableEvents">The unobservable events.</param>
     /// <param name="kappa">The target fault repetition threshold (at least 1).</param>
     /// <param name="method">The verification method.</param>
@@ -1260,6 +1320,8 @@ partial class DeterministicFiniteAutomaton
         RepeatedFaultDiagnosisAlgorithms.IsRepeatedFaultDiagnosable(this, faultEvents, unobservableEvents, kappa, method);
 
     /// <summary>Alias for <see cref="IsRepeatedFaultDiagnosable(AbstractEvent, IEnumerable{AbstractEvent}, int, RepeatedFaultVerificationMethod)"/>.</summary>
+    /// <remarks>Verification adds silent self-loops at deadlocks, hidden at every site and omitted from witnesses.
+    /// Observable faults are supported as an extension.</remarks>
     /// <param name="faultEvent">The fault event to diagnose.</param>
     /// <param name="unobservableEvents">The unobservable events.</param>
     /// <param name="kappa">The target fault repetition threshold (at least 1).</param>
@@ -1273,7 +1335,9 @@ partial class DeterministicFiniteAutomaton
         RepeatedFaultDiagnosisAlgorithms.IsKappaDiagnosable(this, faultEvent, unobservableEvents, kappa, method);
 
     /// <summary>Alias for <see cref="IsRepeatedFaultDiagnosable(IEnumerable{AbstractEvent}, IEnumerable{AbstractEvent}, int, RepeatedFaultVerificationMethod)"/>.</summary>
-    /// <param name="faultEvents">The fault events whose combined occurrences are counted.</param>
+    /// <remarks>Verification adds silent self-loops at deadlocks, hidden at every site and omitted from witnesses.
+    /// Observable faults are supported as an extension.</remarks>
+    /// <param name="faultEvents">Events counted jointly. For per-type analysis, use the single-event overload for each fault.</param>
     /// <param name="unobservableEvents">The unobservable events.</param>
     /// <param name="kappa">The target fault repetition threshold (at least 1).</param>
     /// <param name="method">The verification method.</param>
@@ -1286,6 +1350,8 @@ partial class DeterministicFiniteAutomaton
         RepeatedFaultDiagnosisAlgorithms.IsKappaDiagnosable(this, faultEvents, unobservableEvents, kappa, method);
 
     /// <summary>Tests decentralized <c>kappa</c>-codiagnosability for a single fault event.</summary>
+    /// <remarks>Verification adds silent self-loops at deadlocks, hidden at every site and omitted from witnesses.
+    /// Observable faults are supported as an extension.</remarks>
     /// <param name="faultEvent">The fault event to codiagnose.</param>
     /// <param name="siteUnobservableEvents">One unobservable event set per local observation site.</param>
     /// <param name="kappa">The target fault repetition threshold (at least 1).</param>
@@ -1299,7 +1365,9 @@ partial class DeterministicFiniteAutomaton
         RepeatedFaultDiagnosisAlgorithms.IsRepeatedFaultCodiagnosable(this, faultEvent, siteUnobservableEvents, kappa, method);
 
     /// <summary>Tests decentralized <c>kappa</c>-codiagnosability for a fault event class.</summary>
-    /// <param name="faultEvents">The fault events whose combined occurrences are counted.</param>
+    /// <remarks>Verification adds silent self-loops at deadlocks, hidden at every site and omitted from witnesses.
+    /// Observable faults are supported as an extension.</remarks>
+    /// <param name="faultEvents">Events counted jointly. For per-type analysis, use the single-event overload for each fault.</param>
     /// <param name="siteUnobservableEvents">One unobservable event set per local observation site.</param>
     /// <param name="kappa">The target fault repetition threshold (at least 1).</param>
     /// <param name="method">The verification method.</param>
@@ -1312,6 +1380,8 @@ partial class DeterministicFiniteAutomaton
         RepeatedFaultDiagnosisAlgorithms.IsRepeatedFaultCodiagnosable(this, faultEvents, siteUnobservableEvents, kappa, method);
 
     /// <summary>Alias for <see cref="IsRepeatedFaultCodiagnosable(AbstractEvent, IReadOnlyList{IEnumerable{AbstractEvent}}, int, RepeatedFaultVerificationMethod)"/>.</summary>
+    /// <remarks>Verification adds silent self-loops at deadlocks, hidden at every site and omitted from witnesses.
+    /// Observable faults are supported as an extension.</remarks>
     /// <param name="faultEvent">The fault event to codiagnose.</param>
     /// <param name="siteUnobservableEvents">One unobservable event set per local observation site.</param>
     /// <param name="kappa">The target fault repetition threshold (at least 1).</param>
@@ -1325,7 +1395,9 @@ partial class DeterministicFiniteAutomaton
         RepeatedFaultDiagnosisAlgorithms.IsKappaCodiagnosable(this, faultEvent, siteUnobservableEvents, kappa, method);
 
     /// <summary>Alias for <see cref="IsRepeatedFaultCodiagnosable(IEnumerable{AbstractEvent}, IReadOnlyList{IEnumerable{AbstractEvent}}, int, RepeatedFaultVerificationMethod)"/>.</summary>
-    /// <param name="faultEvents">The fault events whose combined occurrences are counted.</param>
+    /// <remarks>Verification adds silent self-loops at deadlocks, hidden at every site and omitted from witnesses.
+    /// Observable faults are supported as an extension.</remarks>
+    /// <param name="faultEvents">Events counted jointly. For per-type analysis, use the single-event overload for each fault.</param>
     /// <param name="siteUnobservableEvents">One unobservable event set per local observation site.</param>
     /// <param name="kappa">The target fault repetition threshold (at least 1).</param>
     /// <param name="method">The verification method.</param>
