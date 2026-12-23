@@ -115,11 +115,50 @@ public class CompletelyReachableAndSyncGameTests
         Assert.Equal(shortest.SynchronizedState, img[0]);
     }
 
-    [Fact]
-    public void Cerny4_FindWordForSubset_ConstructsValidQuadraticBoundWord_ForAll15NonemptySubsets()
+    private static DFA BuildExtendedCerny(int[] extraLetter, out State[] states)
     {
-        var cerny = CompletelyReachableAutomataAlgorithms.CreateCernyAutomaton(4);
-        var states = cerny.States.ToArray();
+        int n = extraLetter.Length;
+        states = Enumerable.Range(0, n).Select(i => new State($"q{i}")).ToArray();
+        var a = new Event("a", Controllability.Controllable);
+        var b = new Event("b", Controllability.Controllable);
+        var c = new Event("c", Controllability.Controllable);
+        var transitions = new List<Transition>();
+        for (int i = 0; i < n; i++)
+        {
+            transitions.Add(new Transition(states[i], a, states[i == n - 1 ? 0 : i]));
+            transitions.Add(new Transition(states[i], b, states[(i + 1) % n]));
+            transitions.Add(new Transition(states[i], c, states[extraLetter[i]]));
+        }
+        return new DFA(transitions, states[0], "ExtendedCerny");
+    }
+
+    [Theory]
+    [InlineData(4)]
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(9)]
+    public void Cerny_FindWordForSubset_ReachesEveryNonemptySubsetWithinBound(int n)
+    {
+        AssertAllSubsetWords(CompletelyReachableAutomataAlgorithms.CreateCernyAutomaton(n));
+    }
+
+    [Fact]
+    public void FindWordForSubset_RandomCompletelyReachableAutomata_ReachEveryNonemptySubsetWithinBound()
+    {
+        // The Černý letters guarantee complete reachability regardless of the random third letter.
+        var random = new Random(220805956);
+        for (int n = 4; n <= 8; n++)
+        for (int sample = 0; sample < 8; sample++)
+        {
+            var extraLetter = Enumerable.Range(0, n).Select(_ => random.Next(n)).ToArray();
+            AssertAllSubsetWords(BuildExtendedCerny(extraLetter, out _));
+        }
+    }
+
+    private static void AssertAllSubsetWords(DFA dfa)
+    {
+        Assert.True(dfa.IsCompletelyReachable());
+        var states = dfa.States.ToArray();
         int n = states.Length;
 
         for (int mask = 1; mask < (1 << n); mask++)
@@ -131,16 +170,51 @@ public class CompletelyReachableAndSyncGameTests
                     target.Add(states[i]);
             }
 
-            var res = cerny.FindWordForSubset(target);
+            var res = dfa.FindWordForSubset(target, maxFallbackBfsStates: 1);
             Assert.True(res.IsReachable);
             Assert.True(SetEquals(target, res.TargetSubset));
             Assert.True(SetEquals(target, res.ReachedSubset));
-            Assert.True(SetEquals(target, cerny.ImageOfWord(res.Word)));
+            Assert.True(SetEquals(target, dfa.ImageOfWord(res.Word)));
             Assert.Equal(2 * n * (n - target.Count), res.QuadraticUpperBound);
             Assert.True(
                 res.Word.Count <= res.QuadraticUpperBound,
                 $"Word length {res.Word.Count} exceeded quadratic bound {res.QuadraticUpperBound} for mask {mask}.");
         }
+    }
+
+    [Theory]
+    [InlineData(5, 6, 8)]
+    [InlineData(5, 7, 8)]
+    public void FindWordForSubset_ReusesEarlierTraceEntriesAcrossRestarts(int i, int j, int k)
+    {
+        // Discarding earlier phases took 52 and 41 letters respectively on these targets.
+        var dfa = BuildExtendedCerny(new[] { 4, 7, 4, 5, 0, 8, 9, 6, 2, 4 }, out var q);
+        var target = new[] { q[i], q[j], q[k] };
+        var result = dfa.FindWordForSubset(target, maxFallbackBfsStates: 1);
+
+        Assert.True(result.IsReachable);
+        Assert.True(SetEquals(target, dfa.ImageOfWord(result.Word)));
+        Assert.Equal(ShortestReachingLength(dfa, target), result.Word.Count);
+    }
+
+    private static int ShortestReachingLength(DFA dfa, IEnumerable<AbstractState> target)
+    {
+        var full = dfa.States.ToHashSet();
+        var seen = new HashSet<HashSet<AbstractState>>(HashSet<AbstractState>.CreateSetComparer()) { full };
+        var queue = new Queue<(HashSet<AbstractState> Subset, int Length)>();
+        queue.Enqueue((full, 0));
+        while (queue.TryDequeue(out var node))
+        {
+            if (node.Subset.SetEquals(target))
+                return node.Length;
+            foreach (var letter in dfa.Events)
+            {
+                var next = dfa.ApplyWordToStates(node.Subset, new[] { letter }).ToHashSet();
+                if (seen.Add(next))
+                    queue.Enqueue((next, node.Length + 1));
+            }
+        }
+        throw new InvalidOperationException("Target is unreachable.");
     }
 
     [Fact]
@@ -258,7 +332,11 @@ public class CompletelyReachableAndSyncGameTests
         Assert.False(incomplete.CheckCompleteReachability().IsComplete);
         Assert.False(incomplete.FindSynchronizingWord().IsComplete);
         Assert.False(incomplete.FindHomingWord().IsComplete);
-        Assert.False(incomplete.SolveSynchronizationGame().IsComplete);
+        var incompleteGame = incomplete.SolveSynchronizationGame();
+        Assert.False(incompleteGame.IsComplete);
+        Assert.False(incompleteGame.ArenaLimitExceeded);
+        Assert.Equal(SynchronizationGamePlayer.Desynchronizer, incompleteGame.Winner);
+        Assert.Null(incompleteGame.WinningStrategy);
 
         var single = new DFA(new[] { new Transition(q0, a, q0) }, q0, "Single");
         Assert.True(single.IsCompleteAutomaton());
@@ -486,6 +564,20 @@ public class CompletelyReachableAndSyncGameTests
             optsPassWins);
         Assert.Equal(SynchronizationGamePlayer.Desynchronizer, sim3.Winner);
         Assert.True(sim3.ReachedCycle);
+    }
+
+    [Fact]
+    public void SynchronizationGame_ArenaLimitReportsPlaceholderEvenWhenSynchronizerCanWin()
+    {
+        var dfa = BuildConstantResetAutomaton(3);
+        var result = dfa.SolveSynchronizationGame(new SynchronizationGameOptions { MaxArenaStates = 1 });
+
+        Assert.True(result.IsComplete);
+        Assert.True(result.ArenaLimitExceeded);
+        Assert.Equal(SynchronizationGamePlayer.Desynchronizer, result.Winner);
+        Assert.Null(result.WinningStrategy);
+        Assert.Null(result.WorstCaseMovesToSynchronize);
+        Assert.Equal(SynchronizationGamePlayer.Synchronizer, dfa.SolveSynchronizationGame().Winner);
     }
 
     [Fact]

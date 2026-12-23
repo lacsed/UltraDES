@@ -30,9 +30,11 @@ When an automaton is complete but **not** completely reachable, `CheckCompleteRe
 ## Reset (Synchronizing) Words and Preset Homing Words
 
 - `IsSynchronizing` decides synchronizability in $O(|\Sigma| n^2)$ time via inverse pair-graph BFS.
-- `FindSynchronizingWord` implements Eppstein's $O(n^3 + |\Sigma| n^2)$ greedy reset-word algorithm (guaranteed length $\le (n^3 - n)/6$).
+- `FindSynchronizingWord` implements Eppstein's greedy variant of Natarajan's pair-merging algorithm in $O(n^3 + |\Sigma| n^2)$ time (Eppstein, 1990, Algorithm 1 and the discussion after Theorem 7). It chooses an active pair with a shortest merging word.
 - `FindShortestSynchronizingWord` computes a minimum-length reset word (the reset threshold) by bounded subset BFS.
-- `FindHomingWord` and `IsHomingWord` construct and verify preset homing words using state markings (`AbstractState.IsMarked`) as observable outputs—useful even for non-synchronizing automata.
+- `FindHomingWord` and `IsHomingWord` construct and verify preset homing words using state markings (`AbstractState.IsMarked`) as observable outputs. The initial marking and the markings after each letter identify the final state, even if the automaton is not synchronizing (E. F. Moore, “Gedanken-experiments on sequential machines”, *Automata Studies*, 1956).
+
+The **classical cubic bound** for greedy pair merging follows from the Frankl–Pin compression bound. With $k$ active states, a shortest word that shrinks the active set has length at most $\binom{n-k+2}{2}$. Such a word merges some active pair, so the greedy choice achieves that step bound. Summing over the possible sizes gives $|w| \le \sum_{k=2}^n \binom{n-k+2}{2} = (n^3-n)/6$. This does not guarantee a shortest reset word.
 
 ```csharp
 using System;
@@ -67,13 +69,19 @@ Console.WriteLine($"Cycle synchronizing: {cycle.IsSynchronizing()}, has homing w
 
 ## Two-Player Synchronization Games
 
-In the **synchronization game** (Fominykh, Martyugin, and Volkov, 2013; Fernau, Haase, Hoffmann, and Volkov, NCMA 2024), **Synchronizer** (Player 1) tries to drive the active state set $S \subseteq Q$ to a singleton $|S| = 1$, while **Desynchronizer** (Player 2 / Spoiler) tries to prevent synchronization indefinitely.
+In the **synchronization game**, the **Synchronizer** (Alice) tries to reduce the active state set from $Q$ to a singleton. The **Desynchronizer** (Bob) tries to prevent this indefinitely.
 
-UltraDES solves the game exactly by minimax backward-BFS attractor computation on the reachable subset-game arena (`SolveSynchronizationGame`), supporting:
+The defaults match both Fominykh, Martyugin, and Volkov (IJFCS 2013) and Fernau, Haase, Hoffmann, and Volkov (NCMA 2024). Alice moves first (`FirstPlayer = Synchronizer`), the players alternate (`AlternatingTurn`), and each must choose a letter from the full alphabet $\Sigma$ (both alphabet options are `null`).
 
-- **Alternating-turn games** (`SynchronizationGameMode.AlternatingTurn`) with shared or player-partitioned alphabets (`SynchronizerAlphabet`, `DesynchronizerAlphabet`).
-- **Adversarial-disturbance games** (`SynchronizationGameMode.AdversarialDisturbance`), where Desynchronizer may either apply a letter from its alphabet or pass (`null`).
-- **Winning strategy extraction** (`SynchronizationGameStrategy`), step-by-step **simulation** (`SimulateSynchronizationGame`), and **exhaustive verification** against all Spoiler moves (`VerifySynchronizerWinningStrategy`).
+The following **UltraDES extensions** are not defined in either paper:
+
+- `SynchronizationGameMode.AdversarialDisturbance` lets Bob pass (`null`). A pass counts as one move and leaves the active subset unchanged.
+- `SynchronizerAlphabet` and `DesynchronizerAlphabet` can restrict the players to different sets of letters.
+- `FirstPlayer = SynchronizationGamePlayer.Desynchronizer` lets Bob start.
+
+`SolveSynchronizationGame` computes the winning region by backward search on the reachable subset arena. **Check `result.IsComplete && !result.ArenaLimitExceeded` before using `result.Winner`.** If exploration would exceed `MaxArenaStates`, the game is undecided (`ArenaLimitExceeded = true`). An incomplete automaton (`IsComplete = false`) also gives no decision. In both cases `Winner = Desynchronizer` is a placeholder that says nothing about who wins, and `WinningStrategy` is `null`.
+
+For a decided game, `SimulateSynchronizationGame` plays out individual moves. When Alice wins, `VerifySynchronizerWinningStrategy` checks her strategy against all of Bob's replies.
 
 ```csharp
 using System;
@@ -96,6 +104,17 @@ var dfa = new DFA(
     "SyncGameExample");
 
 var result = dfa.SolveSynchronizationGame();
+if (!result.IsComplete || result.ArenaLimitExceeded)
+{
+    Console.WriteLine(result.IsComplete ? "Arena limit exceeded." : "Incomplete automaton.");
+    return;
+}
+if (result.Winner != SynchronizationGamePlayer.Synchronizer)
+{
+    Console.WriteLine("Desynchronizer wins.");
+    return;
+}
+
 bool verified = dfa.VerifySynchronizerWinningStrategy(
     result.WinningStrategy,
     result.Options,
@@ -118,10 +137,10 @@ Console.WriteLine($"Simulation moves: {sim.TotalMoves}, reached singleton: {sim.
 | `CheckCompleteReachability()` / `IsCompletelyReachable()` | $O(|\Sigma| n^2)$ time, $O(|\Sigma| n)$ space (Ferens–Szykuła reduction graph); returns maximal unreachable witnesses when false. |
 | `FindWordForSubset(targetSubset)` | Polynomial-time constructive word with $|w| \le 2n(n - |S|)$ on completely reachable DFAs; bounded subset BFS fallback otherwise. |
 | `IsSynchronizing()` | $O(|\Sigma| n^2)$ inverse pair-graph BFS. |
-| `FindSynchronizingWord()` | $O(n^3 + |\Sigma| n^2)$ Eppstein greedy reset word ($|w| \le (n^3 - n)/6$). |
+| `FindSynchronizingWord()` | $O(n^3 + |\Sigma| n^2)$ Eppstein variant of Natarajan's algorithm; classical cubic length bound $(n^3 - n)/6$. |
 | `FindShortestSynchronizingWord(maxSubsetStates)` | Exact minimum-length reset word via bounded subset BFS. |
 | `FindHomingWord()` / `IsHomingWord(word)` | $O(n^3 + |\Sigma| n^2)$ preset homing word with state markings as outputs. |
-| `SolveSynchronizationGame(options)` | Exact minimax reachability-game attractor on the subset arena (guarded by `MaxArenaStates`). |
+| `SolveSynchronizationGame(options)` | Exact minimax result only if `IsComplete && !ArenaLimitExceeded`. |
 | `SimulateSynchronizationGame(...)` / `VerifySynchronizerWinningStrategy(...)` | Policy simulation and exhaustive winning-strategy verification. |
 
 ## See Also

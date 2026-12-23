@@ -598,7 +598,8 @@ internal sealed class IndexedDfa
 /// </item>
 /// <item>
 /// <description>
-/// E. A. Bondar and M. V. Volkov, "Completely Reachable Automata", <em>DLT 2016</em>, LNCS 9840, 1–17.
+/// E. A. Bondar and M. V. Volkov, "Completely Reachable Automata", <em>Descriptional Complexity of Formal Systems
+/// (DCFS 2016)</em>, LNCS 9777, pp. 1–17, doi:10.1007/978-3-319-41114-9_1.
 /// </description>
 /// </item>
 /// <item>
@@ -1140,9 +1141,14 @@ public static class CompletelyReachableAutomataAlgorithms
     }
 
     /// <summary>
-    /// Ferens &amp; Szykuła (2023) Algorithm 6: finds a short properly extending word for <paramref name="subset"/>
-    /// in a completely reachable automaton.
+    /// Finds a short properly extending word for <paramref name="subset"/> in a completely reachable automaton
+    /// (Ferens and Szykuła, arXiv:2208.05956, Section 5.1, Algorithm 6).
     /// </summary>
+    /// <remarks>
+    /// Line 9 considers every key in Trace, including queued predecessors and sets discovered before a restart.
+    /// A union must strictly enlarge the current set and still omit a state of Q. Only the queue is reset;
+    /// the trace retains both operands so reconstruction can follow the one extended by the word built so far.
+    /// </remarks>
     private static List<int> FindShortProperlyExtendingWord(IndexedDfa dfa, StateSubset subset)
     {
         int n = dfa.StateCount;
@@ -1151,11 +1157,6 @@ public static class CompletelyReachableAutomataAlgorithms
         var trace = new Dictionary<StateSubset, TraceEntry>();
         var queue = new Queue<StateSubset>();
 
-        // absent[q] tracks a previously visited subset of the current BFS phase that omits state q.
-        var absent = new StateSubset[n];
-        var absentStamp = new int[n];
-        int phaseStamp = 1;
-
         trace[subset] = TraceEntry.Start();
         queue.Enqueue(subset);
 
@@ -1163,43 +1164,29 @@ public static class CompletelyReachableAutomataAlgorithms
         {
             var current = queue.Dequeue();
 
-            // Check if current shares a missing state with a previously processed set T' in this phase,
-            // which yields T' != current and current < current U T' < Q.
-            bool foundUnion = false;
+            // No proper intermediate union exists when only one state is missing.
+            var merged = current;
             StateSubset mate = default;
-            for (int q = 0; q < n; q++)
+            if (current.Count < n - 1)
             {
-                if (!current.Contains(q) && absentStamp[q] == phaseStamp)
+                foreach (var candidate in trace.Keys)
                 {
-                    var candidate = absent[q];
-                    if (candidate != current)
-                    {
-                        mate = candidate;
-                        foundUnion = true;
-                        break;
-                    }
+                    var union = current.Union(candidate);
+                    if (union == current || union.Count == n)
+                        continue;
+
+                    merged = union;
+                    mate = candidate;
+                    break;
                 }
             }
 
-            if (foundUnion)
+            if (merged != current)
             {
-                var merged = current.Union(mate);
-                if (!trace.ContainsKey(merged))
-                    trace[merged] = TraceEntry.FromUnion(current, mate);
+                trace[merged] = TraceEntry.FromUnion(current, mate);
                 queue.Clear();
-                phaseStamp++;
                 queue.Enqueue(merged);
                 continue;
-            }
-
-            // Record current in absent[] for all states missing from current.
-            for (int q = 0; q < n; q++)
-            {
-                if (!current.Contains(q))
-                {
-                    absent[q] = current;
-                    absentStamp[q] = phaseStamp;
-                }
             }
 
             for (int e = 0; e < m; e++)
@@ -1320,12 +1307,19 @@ public static class CompletelyReachableAutomataAlgorithms
     }
 
     /// <summary>
-    /// Computes a synchronizing (reset) word using Eppstein's <c>O(n^3 + |Sigma| * n^2)</c> greedy pair-merging algorithm.
+    /// Computes a synchronizing (reset) word using Eppstein's greedy variant of Natarajan's pair-merging
+    /// algorithm in <c>O(n^3 + |Sigma| * n^2)</c> time.
     /// </summary>
+    /// <remarks>
+    /// Eppstein (1990, "Reset Sequences for General Automata", Algorithm 1 and the discussion after Theorem 7)
+    /// chooses an active pair with a shortest merging word. This is a shortest word shrinking the active set.
+    /// With k active states, the classical Frankl–Pin compression bound gives at most <c>C(n - k + 2, 2)</c>
+    /// letters for that step. Summing over k from n down to 2 gives the classical cubic bound <c>(n^3 - n)/6</c>.
+    /// </remarks>
     /// <param name="automaton">The deterministic finite automaton.</param>
     /// <returns>
-    /// A <see cref="SynchronizingWordResult"/> with a reset word (guaranteed length at most <c>(n^3 - n)/6</c>)
-    /// if synchronizing, or an unmergeable witness pair otherwise.
+    /// A <see cref="SynchronizingWordResult"/> with a reset word if synchronizing, or an unmergeable witness
+    /// pair for a complete nonsynchronizing automaton. The reset word need not be shortest.
     /// </returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="automaton"/> is <c>null</c>.</exception>
     public static SynchronizingWordResult FindSynchronizingWord(this DFA automaton)
@@ -1485,6 +1479,10 @@ public static class CompletelyReachableAutomataAlgorithms
     /// Verifies whether <paramref name="word"/> is a preset homing word for <paramref name="automaton"/>
     /// with respect to state markings (<see cref="AbstractState.IsMarked"/>).
     /// </summary>
+    /// <remarks>
+    /// The observations include the initial marking and the marking after each letter. See E. F. Moore,
+    /// "Gedanken-experiments on sequential machines", <em>Automata Studies</em>, 1956, pp. 129–154.
+    /// </remarks>
     /// <param name="automaton">The deterministic finite automaton.</param>
     /// <param name="word">The candidate homing word.</param>
     /// <returns>
@@ -1541,6 +1539,10 @@ public static class CompletelyReachableAutomataAlgorithms
     /// Computes a preset homing word for <paramref name="automaton"/> (using state markings as observable outputs)
     /// in <c>O(n^3 + |Sigma| * n^2)</c> time.
     /// </summary>
+    /// <remarks>
+    /// In a preset experiment the entire input is fixed before observing any output. See E. F. Moore,
+    /// "Gedanken-experiments on sequential machines", <em>Automata Studies</em>, 1956, pp. 129–154.
+    /// </remarks>
     /// <param name="automaton">The deterministic finite automaton.</param>
     /// <returns>
     /// A <see cref="HomingWordResult"/> containing a preset homing word when one exists, or a witness pair of
