@@ -521,8 +521,10 @@ internal static class LegacyBinaryReader
             if (full.StartsWith("UltraDES.", StringComparison.Ordinal))
             {
                 var type = typeof(LegacyBinaryReader).Assembly.GetType(full, throwOnError: false, ignoreCase: false);
+#pragma warning disable SYSLIB0050 // Preserve the legacy format's Serializable metadata check, as in LegacyBinaryWriter.
                 if (type != null && (type.IsSerializable || type.IsEnum))
                     return type;
+#pragma warning restore SYSLIB0050
             }
 
             throw Rejected(name);

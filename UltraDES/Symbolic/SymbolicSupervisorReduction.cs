@@ -78,12 +78,13 @@ public sealed class SymbolicReductionOptions
 
     /// <summary>
     /// Gets or sets a value indicating whether the greedy BDD-block control-cover merging uses the pair-memoized
-    /// O(n^2) algorithm of Liu, Wu, Zhang, Cai and Cai (International Journal of Control 98(2), 2025) instead of the
+    /// backward-propagation engine with rollback union-find instead of the
     /// original Su-Wonham merging loop. Defaults to <c>false</c>, which preserves the historical behaviour exactly.
     /// </summary>
     /// <remarks>
     /// The fast mode keeps a non-mergeable table of block pairs and propagates incompatibilities backwards through
-    /// predecessor blocks, so that control-consistency checks are not repeated. It is ignored when
+    /// predecessor blocks. Inspired by Liu, Wu, Zhang, Cai and Cai (IJC 98(2), 481-491, 2025), this is
+    /// not FLA: repeated tentative closures can take O(|Sigma| n^3) time. It is ignored when
     /// <see cref="MaxMergeIterations"/> is set to a finite value, because the fast algorithm does not count merge
     /// iterations. Reference: doi:10.1080/00207179.2024.2332518
     /// </remarks>
@@ -284,7 +285,7 @@ public sealed class SymbolicLocalizationResult
 /// R. Su and W. M. Wonham, "Supervisor Reduction for Discrete-Event Systems",
 /// Discrete Event Dynamic Systems 14(1), 31-53, 2004. doi:10.1023/B:DISC.0000005009.40749.b6;
 /// K. Cai and W. M. Wonham, "Supervisor Localization: A Top-Down Approach to Distributed Control of Discrete-Event
-/// Systems", IEEE Transactions on Automatic Control 55(3), 605-618, 2010. doi:10.1109/TAC.2009.2039238;
+/// Systems", IEEE Transactions on Automatic Control 55(3), 605-618, 2010. doi:10.1109/TAC.2009.2039237;
 /// Z. Fei, S. Miremadi, K. Akesson and B. Lennartson, "Efficient Symbolic Supervisor Synthesis for Extended Finite
 /// Automata", IEEE Transactions on Control Systems Technology 22(6), 2368-2375, 2014. doi:10.1109/TCST.2014.2303134
 /// </para>
@@ -619,7 +620,7 @@ public static class SymbolicSupervisorReduction
     /// <para>
     /// Reference:
     /// K. Cai and W. M. Wonham, "Supervisor Localization: A Top-Down Approach to Distributed Control of Discrete-Event
-    /// Systems", IEEE Transactions on Automatic Control 55(3), 605-618, 2010. doi:10.1109/TAC.2009.2039238
+    /// Systems", IEEE Transactions on Automatic Control 55(3), 605-618, 2010. doi:10.1109/TAC.2009.2039237
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="supervisor"/> is <c>null</c>.</exception>
@@ -1112,8 +1113,8 @@ public static class SymbolicSupervisorReduction
     }
 
     /// <summary>
-    /// Greedy control-cover merging of symbolic blocks using the pair-memoized O(n^2) engine of
-    /// Liu, Wu, Zhang, Cai and Cai (2025).
+    /// Greedy control-cover merging of symbolic blocks using backward propagation and rollback union-find,
+    /// inspired by Liu et al. (2025), not their FLA. See <see cref="FastControlCoverEngine"/>.
     /// </summary>
     private static (int[] BlockToGroup, int GroupCount, int[][] GroupSucc, bool[] GroupMarked) MergeSymbolicBlocksFast(
         int m,

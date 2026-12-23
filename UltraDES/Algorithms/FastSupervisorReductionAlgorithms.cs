@@ -9,11 +9,39 @@ namespace UltraDES;
 using DFA = DeterministicFiniteAutomaton;
 
 /// <summary>
-/// Options controlling the pair-memoized O(n^2) supervisor reduction and localisation algorithm of
-/// Liu, Wu, Zhang, Cai and Cai (2025).
+/// Selects the control-cover construction for Su and Wonham (2004) reduction or Cai and Wonham (2010)
+/// localization. Bounds are per cover, excluding the matching product and quotient construction.
+/// </summary>
+public enum FastControlCoverAlgorithm
+{
+    /// <summary>
+    /// Default pair-memoized backward propagation with rollback union-find, inspired by Liu et al.
+    /// (IJC 98(2), 481-491, 2025, doi:10.1080/00207179.2024.2332518), not their FLA pseudocode.
+    /// The fixed-word cost without repeated rollback is O(|Sigma| n^2 / w + n^2); repeated tentative
+    /// closures can take O(|Sigma| n^3).
+    /// </summary>
+    BackwardPropagation = 0,
+
+    /// <summary>
+    /// Corrected Fast Localization Algorithm (Liu et al., 2025, Algorithm 1): test the transitive
+    /// waiting-list closure and commit only on complete success. O(|Sigma| n^2) worst-case time
+    /// and O(n^2) auxiliary space for n states, counting an empty alphabet as one.
+    /// </summary>
+    FastLocalizationAlgorithm = 1
+}
+
+/// <summary>
+/// Options for Su-Wonham (2004) reduction and Cai-Wonham (2010) localization with pair memoization.
 /// </summary>
 public sealed class FastSupervisorReductionOptions
 {
+    /// <summary>
+    /// Gets or sets the control-cover engine for every reduction run. Defaults to backward propagation;
+    /// select <see cref="FastControlCoverAlgorithm.FastLocalizationAlgorithm"/> for corrected Liu et al.
+    /// (2025) Algorithm 1. Both are greedy and may return different valid partitions.
+    /// </summary>
+    public FastControlCoverAlgorithm Algorithm { get; set; } = FastControlCoverAlgorithm.BackwardPropagation;
+
     /// <summary>
     /// Gets or sets a value indicating whether the reduced supervisor (or the localised controllers) must preserve the
     /// marked closed-loop language <c>L_m(G || S)</c> in addition to the generated closed-loop language
@@ -43,7 +71,8 @@ public sealed class FastSupervisorReductionOptions
 
     /// <summary>
     /// Gets or sets an optional subset of controllable events to localise when <see cref="LocalizeByEvent"/> is
-    /// <c>true</c>. When <c>null</c>, every controllable event of the supervisor alphabet is considered.
+    /// <c>true</c>. When <c>null</c>, all shared controllable events are considered.
+    /// Supervisor-only events are always handled together, even when explicitly selected.
     /// </summary>
     public IEnumerable<AbstractEvent> TargetEvents { get; set; }
 
@@ -56,10 +85,11 @@ public sealed class FastSupervisorReductionOptions
 }
 
 /// <summary>
-/// Statistics collected by the pair-memoized O(n^2) supervisor reduction and localisation algorithm.
+/// Statistics summed over the Su-Wonham (2004) control covers computed for this result.
 /// </summary>
 public sealed class FastSupervisorReductionStatistics
 {
+    /// <summary>Records the state totals, pair accounting and duration of the selected cover computations.</summary>
     internal FastSupervisorReductionStatistics(
         int originalStates,
         int reducedStates,
@@ -90,8 +120,8 @@ public sealed class FastSupervisorReductionStatistics
     public int ReducedStates { get; }
 
     /// <summary>
-    /// Gets the number of candidate class-pair mergeability queries. Every query is answered in constant time by a
-    /// lookup in the non-mergeable table, and at most O(n^2) queries are made per reduction run.
+    /// Counts candidate class queries for backward propagation or actual R_k tests for corrected FLA
+    /// (Liu et al., 2025). Both counts are bounded by n(n-1)/2 per cover.
     /// </summary>
     public long PairChecksPerformed { get; }
 
@@ -106,7 +136,7 @@ public sealed class FastSupervisorReductionStatistics
 
     /// <summary>
     /// Gets the number of class pairs recorded as non-mergeable by backward propagation of incompatibilities
-    /// through predecessor classes.
+    /// through predecessor classes, including rejected closures. Excludes speculative work and is zero for FLA.
     /// </summary>
     public long PropagatedIncompatibilities { get; }
 
@@ -127,6 +157,7 @@ public sealed class FastSupervisorReductionStatistics
 /// </summary>
 public sealed class FastSupervisorReductionResult
 {
+    /// <summary>Packages the Su-Wonham quotient, its statistics and the original members of its cells.</summary>
     internal FastSupervisorReductionResult(DFA reducedSupervisor, FastSupervisorReductionStatistics statistics, IReadOnlyList<IReadOnlyList<AbstractState>> classes)
     {
         ReducedSupervisor = reducedSupervisor;
@@ -152,6 +183,7 @@ public sealed class FastSupervisorReductionResult
 /// </summary>
 public sealed class FastSupervisorLocalizationResult
 {
+    /// <summary>Collects the Cai-Wonham controllers and the aggregate statistics of their covers.</summary>
     internal FastSupervisorLocalizationResult(
         IReadOnlyDictionary<AbstractEvent, DFA> controllers,
         DFA markingController,
@@ -167,7 +199,7 @@ public sealed class FastSupervisorLocalizationResult
     }
 
     /// <summary>
-    /// Gets the localised controller of every controllable event that is disabled in at least one reachable state.
+    /// Gets the localised controller of each selected shared controllable event that is disabled in at least one reachable state.
     /// Empty when localising per agent.
     /// </summary>
     public IReadOnlyDictionary<AbstractEvent, DFA> Controllers { get; }
@@ -183,7 +215,8 @@ public sealed class FastSupervisorLocalizationResult
 
     /// <summary>
     /// Gets all automata whose parallel composition with the plant reproduces the closed-loop behaviour of the
-    /// supervisor: the event controllers plus the marking controller, or the agent supervisors.
+    /// supervisor: the event controllers, optional marking controller and any controller for
+    /// supervisor-only events, or the agent supervisors. Equivalence requires complete target coverage.
     /// </summary>
     public IReadOnlyList<DFA> AllControllers { get; }
 
@@ -192,13 +225,12 @@ public sealed class FastSupervisorLocalizationResult
 }
 
 /// <summary>
-/// Pair-memoized O(n^2) supervisor reduction and localisation (Liu, Wu, Zhang, Cai and Cai, 2025).
+/// Pair-memoized supervisor reduction (Su and Wonham, 2004) and localization (Cai and Wonham, 2010).
 /// </summary>
 public static class FastSupervisorReductionAlgorithms
 {
     /// <summary>
-    /// Reduces <paramref name="supervisor"/> with respect to <paramref name="plant"/> using the O(n^2)
-    /// pair-memoized control-cover algorithm.
+    /// Reduces <paramref name="supervisor"/> with respect to <paramref name="plant"/> using the selected control-cover engine.
     /// </summary>
     /// <param name="plant">The plant automaton. Must not be <c>null</c> or empty.</param>
     /// <param name="supervisor">The supervisor automaton. Must not be <c>null</c> or empty.</param>
@@ -214,15 +246,11 @@ public static class FastSupervisorReductionAlgorithms
     /// The algorithm computes the same control data as the Su-Wonham reduction used by
     /// <see cref="DeterministicFiniteAutomaton.ReduceSupervisor"/>: enabled events, disabled controllable events
     /// (events enabled by the plant at a matching plant state but disabled by the supervisor), and marking
-    /// requirements. It then greedily merges control-consistent classes while maintaining a non-mergeable table of
-    /// class pairs that are known to be incompatible, together with backward propagation of incompatibilities along
-    /// predecessor classes. Because a pair is entered in that table at most once, no control-consistency test is
-    /// repeated and the running time is quadratic in the number <c>n</c> of supervisor states.
-    /// </para>
-    /// <para>
-    /// Unlike <see cref="DeterministicFiniteAutomaton.ReduceSupervisor"/>, a merge is rejected only when it violates
-    /// control consistency or the congruence condition, so the reduced supervisor may have fewer states; closed-loop
-    /// equivalence is preserved in either case. Neither input is mutated.
+    /// requirements. The default rollback engine propagates incompatibilities backwards; it is inspired by
+    /// Liu et al. (2025), not an implementation of their FLA. The alternative corrects Algorithm 1 by
+    /// checking full tentative classes and committing only successful closures. See
+    /// <see cref="FastControlCoverAlgorithm"/> for bounds. Neither greedy method guarantees minimality.
+    /// Neither input is mutated.
     /// </para>
     /// <para>
     /// Reference: Y. Liu, L. Wu, R. Zhang, Z. Cai and K. Cai, "A new algorithm for supervisor reduction/localisation
@@ -235,7 +263,7 @@ public static class FastSupervisorReductionAlgorithms
         var model = ReductionModel.Build(plant, supervisor);
         options ??= new FastSupervisorReductionOptions();
         var sw = Stopwatch.StartNew();
-        var run = model.Reduce(null, enforceMarking: options.PreserveMarking, localizeAlphabet: false,
+        var run = model.Reduce(options.Algorithm, null, enforceMarking: options.PreserveMarking, localizeAlphabet: false,
             primaryEvent: null, name: $"REDF({supervisor.Name})", keepUnused: options.KeepUnusedSupervisorEvents);
         sw.Stop();
         var stats = new FastSupervisorReductionStatistics(model.StateCount, (int)run.Automaton.Size, run.PairChecks,
@@ -244,9 +272,8 @@ public static class FastSupervisorReductionAlgorithms
     }
 
     /// <summary>
-    /// Localises <paramref name="supervisor"/> with respect to <paramref name="plant"/> using the O(n^2)
-    /// pair-memoized control-cover algorithm, producing one controller per controllable event (default) or one
-    /// localised supervisor per agent.
+    /// Localises <paramref name="supervisor"/> with respect to <paramref name="plant"/> using the selected control-cover engine,
+    /// producing controllers per shared controllable event (default) or one localised supervisor per agent.
     /// </summary>
     /// <param name="plant">The global plant automaton. Must not be <c>null</c> or empty.</param>
     /// <param name="supervisor">The supervisor automaton. Must not be <c>null</c> or empty.</param>
@@ -260,8 +287,8 @@ public static class FastSupervisorReductionAlgorithms
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="plant"/> or <paramref name="supervisor"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">
-    /// Per-agent localisation was requested without agents, an agent is <c>null</c>, or a target event is not a
-    /// controllable event of the supervisor alphabet.
+    /// Per-agent localisation was requested without agents, an agent is <c>null</c>, or a target is neither
+    /// a shared controllable event nor a supervisor-only event.
     /// </exception>
     /// <exception cref="InvalidOperationException"><paramref name="plant"/> or <paramref name="supervisor"/> is empty.</exception>
     /// <remarks>
@@ -271,12 +298,18 @@ public static class FastSupervisorReductionAlgorithms
     /// <c>e</c> and the communication events that label a non-self-loop transition. When marking is preserved and
     /// some reachable state is marked in the plant but not in the supervisor, a marking controller is computed from
     /// the marking requirements alone. This is the supervisor localisation of Cai and Wonham (2010), accelerated by
-    /// the pair memoization of Liu et al. (2025).
+    /// the selected pair-memoized engine.
+    /// </para>
+    /// <para>
+    /// Standard SCT assumes Sigma_S is a subset of Sigma_G. Otherwise all supervisor-only events,
+    /// including uncontrollable events and pure self-loops, are retained by one extra controller in
+    /// AllControllers or by the first supplied agent. The plant stutters on these events, so absence
+    /// of a supervisor transition is a disablement. Equivalence assumes coverage of all restrictions.
     /// </para>
     /// <para>
     /// References: K. Cai and W. M. Wonham, "Supervisor Localization: A Top-Down Approach to Distributed Control of
     /// Discrete-Event Systems", IEEE Transactions on Automatic Control 55(3), 605-618, 2010.
-    /// doi:10.1109/TAC.2009.2039238; Y. Liu, L. Wu, R. Zhang, Z. Cai and K. Cai, "A new algorithm for supervisor
+    /// doi:10.1109/TAC.2009.2039237; Y. Liu, L. Wu, R. Zhang, Z. Cai and K. Cai, "A new algorithm for supervisor
     /// reduction/localisation of discrete-event systems", International Journal of Control 98(2), 481-491, 2025.
     /// doi:10.1080/00207179.2024.2332518
     /// </para>
@@ -290,6 +323,7 @@ public static class FastSupervisorReductionAlgorithms
         var runs = 0;
         var total = 0;
 
+        var extraEvents = model.SupervisorEvents.Except(plant.Events).ToHashSet();
         if (!options.LocalizeByEvent)
         {
             if (options.Agents == null)
@@ -299,7 +333,8 @@ public static class FastSupervisorReductionAlgorithms
             {
                 if (agent == null) throw new ArgumentException("Agents cannot contain null elements.", nameof(options));
                 var target = new HashSet<AbstractEvent>(agent.Events);
-                var run = model.Reduce(target, options.PreserveMarking, localizeAlphabet: true, primaryEvent: null,
+                if (agents.Count == 0) target.UnionWith(extraEvents);
+                var run = model.Reduce(options.Algorithm, target, options.PreserveMarking, localizeAlphabet: true, primaryEvent: null,
                     name: $"LOCF({supervisor.Name}, ({agent.Name}))", keepUnused: false, agentAlphabet: target);
                 agents.Add(run.Automaton);
                 checks += run.PairChecks; hits += run.CacheHits; direct += run.DirectConflicts; prop += run.Propagated;
@@ -324,7 +359,7 @@ public static class FastSupervisorReductionAlgorithms
             foreach (var e in options.TargetEvents)
             {
                 if (e == null) throw new ArgumentException("Target events cannot contain null elements.", nameof(options));
-                if (!e.IsControllable || !model.SupervisorEvents.Contains(e))
+                if (!extraEvents.Contains(e) && (!e.IsControllable || !model.SupervisorEvents.Contains(e)))
                     throw new ArgumentException($"Event '{e}' is not a controllable event of the supervisor.", nameof(options));
                 if (!targets.Contains(e)) targets.Add(e);
             }
@@ -334,10 +369,21 @@ public static class FastSupervisorReductionAlgorithms
         var all = new List<DFA>();
         foreach (var e in targets)
         {
-            if (!model.IsDisabledSomewhere(e)) continue;
-            var run = model.Reduce(new HashSet<AbstractEvent> { e }, enforceMarking: false, localizeAlphabet: true,
+            if (extraEvents.Contains(e) || !model.IsDisabledSomewhere(e)) continue;
+            var run = model.Reduce(options.Algorithm, new HashSet<AbstractEvent> { e }, enforceMarking: false, localizeAlphabet: true,
                 primaryEvent: e, name: $"LOCF({supervisor.Name}, {e})", keepUnused: false);
             controllers[e] = run.Automaton;
+            all.Add(run.Automaton);
+            checks += run.PairChecks; hits += run.CacheHits; direct += run.DirectConflicts; prop += run.Propagated;
+            runs++;
+            total += (int)run.Automaton.Size;
+        }
+
+        if (extraEvents.Count != 0)
+        {
+            var run = model.Reduce(options.Algorithm, extraEvents, enforceMarking: false, localizeAlphabet: true,
+                primaryEvent: null, name: $"LOCF({supervisor.Name}, SupervisorOnly)", keepUnused: false,
+                agentAlphabet: extraEvents);
             all.Add(run.Automaton);
             checks += run.PairChecks; hits += run.CacheHits; direct += run.DirectConflicts; prop += run.Propagated;
             runs++;
@@ -347,7 +393,7 @@ public static class FastSupervisorReductionAlgorithms
         DFA marking = null;
         if (options.PreserveMarking && model.HasMarkingRestriction)
         {
-            var run = model.Reduce(new HashSet<AbstractEvent>(), enforceMarking: true, localizeAlphabet: true,
+            var run = model.Reduce(options.Algorithm, new HashSet<AbstractEvent>(), enforceMarking: true, localizeAlphabet: true,
                 primaryEvent: null, name: $"LOCF({supervisor.Name}, Marking)", keepUnused: false);
             marking = run.Automaton;
             all.Add(marking);
@@ -544,7 +590,12 @@ public static class FastSupervisorReductionAlgorithms
             return m;
         }
 
-        public RunResult Reduce(HashSet<AbstractEvent> targetEvents, bool enforceMarking, bool localizeAlphabet,
+        /// <summary>
+        /// Builds a Su-Wonham cover for the selected targets and emits its quotient. For Cai-Wonham
+        /// localization, retain the local alphabet and state-changing communication events.
+        /// </summary>
+        public RunResult Reduce(FastControlCoverAlgorithm algorithm, HashSet<AbstractEvent> targetEvents,
+            bool enforceMarking, bool localizeAlphabet,
             AbstractEvent primaryEvent, string name, bool keepUnused, HashSet<AbstractEvent> agentAlphabet = null)
         {
             var n = _states.Length;
@@ -568,8 +619,6 @@ public static class FastSupervisorReductionAlgorithms
 
             var enables = new bool[n][];
             var disables = new bool[n][];
-            var mustMark = new bool[n];
-            var mustNotMark = new bool[n];
             var disCount = new int[n];
             var enCount = new int[n];
             for (var s = 0; s < n; s++)
@@ -579,23 +628,11 @@ public static class FastSupervisorReductionAlgorithms
                 for (var t = 0; t < targets.Length; t++)
                 {
                     enables[s][t] = _enabled[s].Contains(targets[t]);
-                    disables[s][t] = _disabledFor[targets[t]][s];
+                    disables[s][t] = _plantEvents.Contains(targets[t]) ? _disabledFor[targets[t]][s] : !enables[s][t];
                     if (enables[s][t]) enCount[s]++;
                     if (disables[s][t]) disCount[s]++;
                 }
-
-                // Marking convention of DFA.ReduceSupervisor: states with equal plant-marking flag must agree on marking.
-                mustMark[s] = _supMarked[s];
-                mustNotMark[s] = !_supMarked[s];
             }
-
-            // The convention compares marking only between states with the same T flag, so encode it as two groups.
-            var flags = new bool[n][];
-            for (var s = 0; s < n; s++)
-                flags[s] = new[] { _plantMarked[s] && _supMarked[s], _plantMarked[s] && !_supMarked[s], !_plantMarked[s] && _supMarked[s], !_plantMarked[s] && !_supMarked[s] };
-
-            var engine = new FastControlCoverEngine(n, _events.Length, _succ, enables, disables, mustMark, mustNotMark, false);
-            engine.SetMarkingGroups(flags, enforceMarking);
 
             var order = Enumerable.Range(0, n).ToArray();
             Array.Sort(order, (a, b) =>
@@ -607,7 +644,42 @@ public static class FastSupervisorReductionAlgorithms
                 return a.CompareTo(b);
             });
 
-            var nodeToClass = engine.Compute(order, out var classCount);
+            int[] nodeToClass;
+            int[][] classSucc;
+            int classCount;
+            var run = new RunResult();
+            if (algorithm == FastControlCoverAlgorithm.FastLocalizationAlgorithm)
+            {
+                var fla = new FastLocalizationAlgorithmEngine(_succ, enables, disables, _supMarked, _plantMarked, enforceMarking);
+                nodeToClass = fla.Compute(order, out classCount);
+                classSucc = new int[classCount][];
+                for (var c = 0; c < classCount; c++)
+                {
+                    classSucc[c] = new int[_events.Length];
+                    Array.Fill(classSucc[c], -1);
+                }
+                for (var s = 0; s < n; s++)
+                for (var e = 0; e < _events.Length; e++)
+                    if (_succ[s][e] >= 0) classSucc[nodeToClass[s]][e] = nodeToClass[_succ[s][e]];
+                run.PairChecks = fla.PairChecks;
+                run.CacheHits = fla.NonMergeableCacheHits;
+                run.DirectConflicts = fla.DirectConflicts;
+            }
+            else
+            {
+                var flags = new bool[n][];
+                for (var s = 0; s < n; s++)
+                    flags[s] = new[] { _plantMarked[s] && _supMarked[s], _plantMarked[s] && !_supMarked[s],
+                        !_plantMarked[s] && _supMarked[s], !_plantMarked[s] && !_supMarked[s] };
+                var engine = new FastControlCoverEngine(n, _events.Length, _succ, enables, disables, null, null, false);
+                engine.SetMarkingGroups(flags, enforceMarking);
+                nodeToClass = engine.Compute(order, out classCount);
+                classSucc = engine.ClassSucc;
+                run.PairChecks = engine.PairChecks;
+                run.CacheHits = engine.NonMergeableCacheHits;
+                run.DirectConflicts = engine.DirectConflicts;
+                run.Propagated = engine.PropagatedIncompatibilities;
+            }
 
             // Number classes: initial class first.
             var initClass = nodeToClass[_initial];
@@ -620,23 +692,24 @@ public static class FastSupervisorReductionAlgorithms
 
             var members = new List<AbstractState>[classCount];
             var anyMarked = new bool[classCount];
+            // A mark from T=false must not override an unmarked supervisor decision at T=true.
+            var forbidMark = new bool[classCount];
             for (var k = 0; k < classCount; k++) members[k] = new List<AbstractState>();
             for (var s = 0; s < n; s++)
             {
                 var k = classToState[nodeToClass[s]];
                 members[k].Add(_states[s]);
                 if (_supMarked[s]) anyMarked[k] = true;
+                else if (enforceMarking && _plantMarked[s]) forbidMark[k] = true;
             }
 
             var states = new State[classCount];
             for (var k = 0; k < classCount; k++)
-                states[k] = new State(k.ToString(), anyMarked[k] ? Marking.Marked : Marking.Unmarked);
+                states[k] = new State(k.ToString(), anyMarked[k] && !forbidMark[k] ? Marking.Marked : Marking.Unmarked);
 
             var transitions = new List<Transition>();
-            var seen = new HashSet<(int, int, int)>();
             var nonSelf = new bool[_events.Length];
             var used = new HashSet<int>();
-            var classSucc = engine.ClassSucc;
             for (var c = 0; c < classCount; c++)
             {
                 var k = classToState[c];
@@ -647,7 +720,7 @@ public static class FastSupervisorReductionAlgorithms
                     var kd = classToState[d];
                     if (kd != k) nonSelf[e] = true;
                     used.Add(e);
-                    if (seen.Add((k, e, kd))) transitions.Add(new Transition(states[k], _events[e], states[kd]));
+                    transitions.Add(new Transition(states[k], _events[e], states[kd]));
                 }
             }
 
@@ -680,15 +753,9 @@ public static class FastSupervisorReductionAlgorithms
             var dfa = new DFA(transitions, states[0], name, alphabet);
             var classes = new IReadOnlyList<AbstractState>[classCount];
             for (var k = 0; k < classCount; k++) classes[k] = members[k];
-            return new RunResult
-            {
-                Automaton = dfa,
-                PairChecks = engine.PairChecks,
-                CacheHits = engine.NonMergeableCacheHits,
-                DirectConflicts = engine.DirectConflicts,
-                Propagated = engine.PropagatedIncompatibilities,
-                Classes = classes
-            };
+            run.Automaton = dfa;
+            run.Classes = classes;
+            return run;
         }
     }
 }

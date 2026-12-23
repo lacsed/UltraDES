@@ -124,6 +124,12 @@ Console.WriteLine($"Site1 weakly prognosable={site1Weak}; Disjunctive decision a
 
 When an uncontrolled plant fails diagnosability or prognosability, `ActiveDiagnosisPrognosisAlgorithms` synthesizes a **controllable**, **normal** (partial-observation), and optionally **nonblocking** supervisor `S` (for either monolithic or modular plants) that enforces the desired property in closed loop.
 
+Both modular overloads first combine the plant components by parallel composition and do the same separately for any specification components. They then run the monolithic algorithm on the composed automata. They do not implement the decentralized local-supervisor construction in Section VI of [Hu et al. (2025)](https://arxiv.org/abs/2512.10684).
+
+**Active prognosis.** At a fault boundary, every fault-free state consistent with the observation must inevitably reach a fault. The supervisor can make this true by disabling a later controllable loop or a path to a deadlock. A nested fixed point identifies safe estimates and assigns ranks. In the graph of safe states with pending obligations, the policy keeps all edges between strongly connected components (SCCs) because they cannot form a cycle. Within each SCC, it keeps only edges that strictly decrease rank. With `nonBlocking: false`, the result is empty exactly when no nonempty controllable, normal, prognosable solution exists. A controllable cycle may admit arbitrarily many finite repetitions but not infinite repetition, so a supremal language need not exist. Nonblocking synthesis also checks the result after trimming and prefers avoiding controllable entries that would force faults when an alternative retains all reachable fault labels.
+
+**Active diagnosis.** An already diagnosable legal plant is preserved. Otherwise the bounded observer counts observable steps after a fault, with a bound equal to the number of fault-labeled observer estimates. Observations that only precede a new fault do not consume the bound. An uncertain estimate with a hidden faulted cycle is forbidden regardless of the counter (Hu et al., Algorithm 1, Theorem 2 and Propositions 2 and 5).
+
 ```csharp
 using System;
 using UltraDES;
@@ -165,5 +171,5 @@ Console.WriteLine($"Supervisor prognosable:   {sup.IsPredictable(faults, observa
 
 - S. Genc and S. Lafortune, "Predictability of event occurrences in partially-observed discrete-event systems", *Automatica* 45(2), 301–311, 2009. doi:10.1016/j.automatica.2008.06.022
 - R. J. Barcelos and J. C. Basilio, "Disjunctive fault prediction of decentralized discrete event systems: Verification, predictor design and K-copredictability", *Automatica* 148, 110769, 2023. doi:10.1016/j.automatica.2022.110769
-- S. Miao, P. Jancar, J. Komenda, T. Masopust, A. Lai and Y. Ji, "Weak Prognosability of Discrete Event Systems", *WODES*, 2026.
+- S. Miao, P. Jancar, J. Komenda, T. Masopust, A. Lai and Y. Ji, "Weak Prognosability of Discrete Event Systems", *WODES*, 2026, pp. 217-222, doi:10.1109/WODES69290.2026.11598042.
 - S. Hu, S. Miao, J. Komenda and Z. Li, "Active prognosis and diagnosis of modular discrete-event systems", *arXiv:2512.10684*, 2025.

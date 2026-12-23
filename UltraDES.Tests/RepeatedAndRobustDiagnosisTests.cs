@@ -27,6 +27,59 @@ public class RepeatedAndRobustDiagnosisTests
     // 1. Kappa-Diagnosability of Repeated Faults (Basilio & Silva, TAC 2025)
     // -----------------------------------------------------------------------
 
+    [Theory]
+    [InlineData(RepeatedFaultVerificationMethod.Diagnoser, false)]
+    [InlineData(RepeatedFaultVerificationMethod.Diagnoser, true)]
+    [InlineData(RepeatedFaultVerificationMethod.Verifier, false)]
+    [InlineData(RepeatedFaultVerificationMethod.Verifier, true)]
+    public void AmbiguousFaultDeadlock_EndsWitnessAtDeadlock(RepeatedFaultVerificationMethod method, bool normalLoop)
+    {
+        var a = new Event("a", Controllability.Controllable);
+        var f = new Event("f", Controllability.Uncontrollable);
+        var start = new State("0");
+        var plant = new DFA(new Transition[]
+        {
+            (start, f, new State("1")), (start, a, normalLoop ? start : new State("2"))
+        }, start, "Deadlock");
+        var hidden = new[] { f };
+        var sites = new[] { hidden, new[] { f, a } };
+
+        foreach (var result in new[]
+        {
+            plant.IsKappaDiagnosable(f, hidden, 1, method),
+            plant.IsRepeatedFaultDiagnosable(hidden, hidden, 1, method),
+            plant.IsKappaCodiagnosable(f, sites, 1, method),
+            plant.IsRepeatedFaultCodiagnosable(hidden, sites, 1, method)
+        })
+        {
+            Assert.False(result.IsDiagnosable);
+            Assert.Equal(hidden, result.WitnessPrefix);
+            Assert.Empty(result.WitnessCycle);
+            Assert.Equal(hidden, result.WitnessTrace);
+            if (result.Diagnoser != null) Assert.Equal(hidden, result.Diagnoser.UnobservableEvents);
+        }
+
+        Assert.Equal(2, plant.Transitions.Count());
+        Assert.Equal(hidden, plant.BuildRepeatedFaultDiagnoser(f, hidden, 1).UnobservableEvents);
+        Assert.True(plant.IsKappaDiagnosable(f, hidden, 2, method).IsDiagnosable);
+    }
+
+    [Theory]
+    [InlineData(RepeatedFaultVerificationMethod.Diagnoser)]
+    [InlineData(RepeatedFaultVerificationMethod.Verifier)]
+    public void LivePlant_PreservesRealHiddenCycle(RepeatedFaultVerificationMethod method)
+    {
+        var f = new Event("f", Controllability.Uncontrollable);
+        var u = new Event("u_dead", Controllability.Uncontrollable);
+        var start = new State("0");
+        var end = new State("1");
+        var plant = new DFA(new Transition[] { (start, f, end), (end, u, end) }, start, "Live");
+        var result = plant.IsKappaDiagnosable(f, new[] { f, u }, 1, method);
+        Assert.False(result.IsDiagnosable);
+        Assert.Equal(new[] { f }, result.WitnessPrefix);
+        Assert.Equal(new[] { u }, result.WitnessCycle);
+    }
+
     [Fact]
     public void BuildKappaLabelAutomaton_SaturatesAtKappa()
     {
@@ -538,6 +591,198 @@ public class RepeatedAndRobustDiagnosisTests
     // -----------------------------------------------------------------------
     // 5. Diagnosability of Intermittent Sensor Faults (Carvalho et al., Automatica 2017)
     // -----------------------------------------------------------------------
+
+    [Fact]
+    public void RobustDeadlock_AllLossChecksEndAtThePlantDeadlock()
+    {
+        var a = new Event("a", Controllability.Controllable);
+        var f = new Event("f", Controllability.Uncontrollable);
+        var start = new State("0");
+        var plant = new DFA(new Transition[] { (start, f, new State("1")), (start, a, start) }, start, "Dead");
+        var hidden = new[] { f };
+        var vulnerable = new[] { a };
+        var modes = new[] { Array.Empty<AbstractEvent>(), vulnerable };
+        var intermittent = plant.IsRobustlyDiagnosableAgainstIntermittentLoss(hidden, hidden, vulnerable);
+        var permanent = plant.IsRobustlyDiagnosableAgainstPermanentLoss(hidden, hidden, vulnerable);
+        var explicitModes = plant.IsRobustlyDiagnosableAgainstPermanentLoss(hidden, hidden, modes);
+        foreach (var result in new[] { intermittent, permanent, explicitModes })
+        {
+            Assert.False(result.IsDiagnosable);
+            Assert.Equal(hidden, result.WitnessPrefix);
+            Assert.Empty(result.WitnessCycle);
+        }
+        Assert.Equal(a, Assert.Single(intermittent.ReverseShadowEventMap!).Value);
+        Assert.Null(permanent.ReverseShadowEventMap);
+        Assert.Equal(vulnerable, permanent.ConflictingFaultyMode);
+        Assert.Equal(vulnerable, permanent.ConflictingNormalMode);
+        Assert.Empty(explicitModes.ConflictingNormalMode!);
+        Assert.Empty(explicitModes.ConflictingFaultyMode!);
+        Assert.Equal(2, plant.BuildRobustIntermittentDiagnoser(hidden, hidden, vulnerable).UnobservableEvents.Count);
+        Assert.Equal(hidden, plant.BuildPermanentLossDiagnoserBank(hidden, hidden, modes).PartialDiagnosers[0].UnobservableEvents);
+    }
+
+    [Fact]
+    public void SensorDeadlock_LossAndRecoveryCanRemainAmbiguous()
+    {
+        var b = new Event("b", Controllability.Controllable);
+        var q = Enumerable.Range(0, 3).Select(i => new State(i.ToString())).ToArray();
+        var plant = new DFA(new Transition[] { (q[0], b, q[1]), (q[1], b, q[2]) }, q[0], "TwoReports");
+        var hidden = Array.Empty<AbstractEvent>();
+        var sensors = new[] { b };
+        foreach (var result in new[]
+        {
+            plant.IsIntermittentSensorFaultDiagnosable(hidden, sensors),
+            plant.IsIntermittentSensorFaultDiagnosable(hidden, sensors, RepeatedFaultVerificationMethod.Diagnoser),
+            plant.IsIntermittentSensorFaultFDiagnosable(hidden, sensors),
+            plant.IsIntermittentSensorFaultRDiagnosable(hidden, sensors),
+            plant.IsRobustlyDiagnosableAgainstIntermittentLoss(sensors, hidden, sensors)
+        })
+        {
+            Assert.False(result.IsDiagnosable);
+            Assert.Empty(result.WitnessCycle);
+            Assert.Equal(2, result.WitnessTrace.Count);
+            Assert.Contains(Assert.Single(result.ReverseShadowEventMap!).Key, result.WitnessPrefix);
+            Assert.True(IsValidPlantTrace(result.DilatedAutomaton!, result.WitnessTrace));
+        }
+        Assert.Single(plant.BuildIntermittentSensorFaultDiagnoser(hidden, sensors).UnobservableEvents);
+    }
+
+    [Fact]
+    public void ObservedCycle_CanIdentifyPastLossButNotCurrentStatus()
+    {
+        // On b x^omega, b' b and b b' are indistinguishable. Both contain a miss.
+        var b = new Event("b", Controllability.Controllable);
+        var x = new Event("x", Controllability.Controllable);
+        var q = Enumerable.Range(0, 3).Select(i => new State(i.ToString())).ToArray();
+        var plant = new DFA(new Transition[] { (q[0], b, q[1]), (q[1], b, q[2]), (q[2], x, q[2]) }, q[0], "Observed");
+        var hidden = Array.Empty<AbstractEvent>();
+        var sensors = new[] { b };
+        Assert.True(plant.IsIntermittentSensorFaultDiagnosable(hidden, sensors).IsDiagnosable);
+        foreach (var result in new[] { plant.IsIntermittentSensorFaultFDiagnosable(hidden, sensors),
+                     plant.IsIntermittentSensorFaultRDiagnosable(hidden, sensors) })
+        {
+            Assert.False(result.IsDiagnosable);
+            Assert.Equal(new[] { x }, result.WitnessCycle);
+            Assert.Equal(b, result.ConflictingSensorEvent);
+        }
+    }
+
+    [Fact]
+    public void RecoveryCycle_CompetingRunMayAlternateBetweenFailedAndRecovered()
+    {
+        // b' x (b y)* stays recovered after the first observed b. The competing
+        // u x (b b' y)* repeatedly recovers on b and fails before y.
+        var b = new Event("b", Controllability.Controllable);
+        var x = new Event("x", Controllability.Controllable);
+        var y = new Event("y", Controllability.Controllable);
+        var u = new Event("u", Controllability.Uncontrollable);
+        var q = Enumerable.Range(0, 8).Select(i => new State(i.ToString())).ToArray();
+        var plant = new DFA(new Transition[]
+        {
+            (q[0], b, q[1]), (q[1], x, q[2]), (q[2], b, q[3]), (q[3], y, q[2]),
+            (q[0], u, q[4]), (q[4], x, q[5]), (q[5], b, q[6]), (q[6], b, q[7]), (q[7], y, q[5])
+        }, q[0], "Alternating");
+        var hidden = new[] { u };
+        var sensors = new[] { b };
+        Assert.True(plant.IsIntermittentSensorFaultFDiagnosable(hidden, sensors).IsDiagnosable);
+        var recovery = plant.IsIntermittentSensorFaultRDiagnosable(hidden, sensors);
+        Assert.False(recovery.IsDiagnosable);
+        Assert.Contains(b, recovery.WitnessCycle);
+        Assert.Contains(y, recovery.WitnessCycle);
+        var online = plant.BuildIntermittentSensorFaultStatusDiagnoser(hidden, sensors);
+        Assert.Equal(new[] { IntermittentSensorStatus.F, IntermittentSensorStatus.R },
+            online.Diagnose(new[] { x, b, y, b, y })![b]);
+    }
+
+    [Fact]
+    public void MultipleSensors_OtherShadowsAreSilentAndDoNotChangeTheTrackedLabel()
+    {
+        var a = new Event("a", Controllability.Controllable);
+        var b = new Event("b", Controllability.Controllable);
+        var x = new Event("x", Controllability.Controllable);
+        var q = Enumerable.Range(0, 5).Select(i => new State(i.ToString())).ToArray();
+        var plant = new DFA(new Transition[]
+        {
+            (q[0], a, q[1]), (q[1], x, q[2]), (q[2], b, q[3]), (q[3], b, q[4]), (q[4], x, q[4])
+        }, q[0], "TwoSensors");
+        var hidden = Array.Empty<AbstractEvent>();
+        var sensors = new[] { a, b };
+        Assert.Equal(b, plant.IsIntermittentSensorFaultFDiagnosable(hidden, sensors).ConflictingSensorEvent);
+        Assert.Equal(b, plant.IsIntermittentSensorFaultRDiagnosable(hidden, sensors).ConflictingSensorEvent);
+        var online = plant.BuildIntermittentSensorFaultStatusDiagnoser(hidden, sensors);
+        var statuses = online.Diagnose(new[] { x, b, x })!;
+        Assert.Equal(IntermittentSensorStatus.F, Assert.Single(statuses[a]));
+        Assert.Equal(new[] { IntermittentSensorStatus.F, IntermittentSensorStatus.R }, statuses[b]);
+        Assert.Equal(IntermittentSensorStatus.N, Assert.Single(online.Diagnose(new[] { a, x, x })![a]));
+    }
+
+    [Fact]
+    public void Automatica2017_G1_DiagnosesFailureAndRecovery()
+    {
+        var a = new Event("a", Controllability.Controllable);
+        var b = new Event("b", Controllability.Controllable);
+        var c = new Event("c", Controllability.Controllable);
+        var q = Enumerable.Range(0, 7).Select(i => new State(i.ToString())).ToArray();
+        var plant = new DFA(new Transition[]
+        {
+            (q[0], a, q[1]), (q[1], c, q[2]), (q[2], b, q[3]), (q[3], a, q[3]),
+            (q[0], b, q[4]), (q[4], c, q[5]), (q[5], b, q[6]), (q[6], a, q[6])
+        }, q[0], "G1");
+        var hidden = Array.Empty<AbstractEvent>();
+        var sensors = new[] { b };
+        var failed = plant.IsIntermittentSensorFaultFDiagnosable(hidden, sensors);
+        Assert.True(failed.IsDiagnosable);
+        Assert.Null(failed.ConflictingSensorEvent);
+        Assert.Equal(b, Assert.Single(failed.ReverseShadowEventMap!).Value);
+        Assert.True(plant.IsIntermittentSensorFaultRDiagnosable(hidden, sensors).IsDiagnosable);
+        Assert.True(plant.IsIntermittentSensorFaultDiagnosable(hidden, sensors).IsDiagnosable);
+
+        var online = plant.BuildIntermittentSensorFaultStatusDiagnoser(hidden, sensors);
+        Assert.Equal(new[] { IntermittentSensorStatus.N, IntermittentSensorStatus.F }, online.Diagnose(hidden)![b]);
+        Assert.Equal(IntermittentSensorStatus.N, Assert.Single(online.Diagnose(new[] { a })![b]));
+        Assert.Equal(IntermittentSensorStatus.F, Assert.Single(online.Diagnose(new[] { c })![b]));
+        Assert.Equal(IntermittentSensorStatus.R, Assert.Single(online.Diagnose(new[] { c, b })![b]));
+        Assert.Null(online.Diagnose(new[] { a, a }));
+        Assert.Throws<ArgumentNullException>(() => online.Diagnose(null!));
+        Assert.Throws<ArgumentException>(() => online.Diagnose(new AbstractEvent[] { null! }));
+        Assert.Throws<ArgumentException>(() => plant.BuildIntermittentSensorFaultStatusDiagnoser(hidden, hidden));
+        Assert.Throws<ArgumentException>(() => plant.IsIntermittentSensorFaultRDiagnosable(sensors, sensors));
+    }
+
+    [Fact]
+    public void Automatica2017_G2_HiddenCyclesViolateAllThreeProperties()
+    {
+        var a = new Event("a", Controllability.Controllable);
+        var b = new Event("b", Controllability.Controllable);
+        var c = new Event("c", Controllability.Controllable);
+        var q = Enumerable.Range(0, 9).Select(i => new State(i.ToString())).ToArray();
+        var plant = new DFA(new Transition[]
+        {
+            (q[0], a, q[1]), (q[1], c, q[2]), (q[2], b, q[3]), (q[3], b, q[4]), (q[4], a, q[4]),
+            (q[0], b, q[5]), (q[5], c, q[6]), (q[6], b, q[7]), (q[7], b, q[8]), (q[8], a, q[8])
+        }, q[0], "G2");
+        var hidden = new[] { a };
+        var sensors = new[] { b };
+        foreach (var result in new[]
+        {
+            plant.IsIntermittentSensorFaultFDiagnosable(hidden, sensors),
+            plant.IsIntermittentSensorFaultRDiagnosable(hidden, sensors),
+            plant.IsIntermittentSensorFaultDiagnosable(hidden, sensors),
+            plant.IsIntermittentSensorFaultDiagnosable(hidden, sensors, RepeatedFaultVerificationMethod.Diagnoser)
+        })
+        {
+            Assert.False(result.IsDiagnosable);
+            Assert.Equal(hidden, result.WitnessCycle);
+            var shadow = Assert.Single(result.ReverseShadowEventMap!);
+            Assert.Equal(b, shadow.Value);
+            Assert.Contains(shadow.Key, result.WitnessPrefix);
+            Assert.True(IsValidPlantTrace(result.DilatedAutomaton!, result.WitnessTrace));
+            Assert.True(IsValidPlantTrace(plant, result.WitnessTrace.Select(e => e == shadow.Key ? b : e).ToArray()));
+        }
+        var online = plant.BuildIntermittentSensorFaultStatusDiagnoser(hidden, sensors);
+        Assert.Equal(new[] { IntermittentSensorStatus.N, IntermittentSensorStatus.F, IntermittentSensorStatus.R },
+            online.Diagnose(new[] { c, b })![b]);
+    }
 
     [Fact]
     public void IntermittentSensorFault_DiagnosableCase_VerifierAndDiagnoserAgree()

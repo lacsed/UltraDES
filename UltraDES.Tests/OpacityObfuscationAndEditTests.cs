@@ -10,6 +10,9 @@ namespace UltraDES.Tests;
 
 public class OpacityObfuscationAndEditTests
 {
+    private static State[] States(int count) => Enumerable.Range(0, count).Select(i => new State($"x{i}", Marking.Marked)).ToArray();
+    private static Event Signal(string name) => new(name, Controllability.Controllable);
+
     private static List<List<AbstractEvent>> EnumeratePlantTraces(DFA plant, int maxLength)
     {
         var adj = plant.Transitions.ToLookup(t => t.Origin);
@@ -111,9 +114,106 @@ public class OpacityObfuscationAndEditTests
 
         var output = enforcer.Apply(new AbstractEvent[] { a, b });
         Assert.Equal(new AbstractEvent[] { b, a }, output);
+        Assert.Empty(enforcer.Simulate(new[] { a, b }).Last().BufferAfter);
 
         foreach (var trace in EnumeratePlantTraces(plant, 5))
             Assert.True(enforcer.VerifyOutputTraceOpacity(trace));
+    }
+
+    [Fact]
+    public void ShuffleDeletion_TwoBranchCannotHoldSecretForever()
+    {
+        var x = States(3);
+        var a = Signal("a");
+        var b = Signal("b");
+        var plant = new DFA(new Transition[] { (x[0], a, x[1]), (x[0], b, x[2]) }, x[0], "TwoBranch");
+        Assert.False(plant.SynthesizeShuffleDeletionOpacityEnforcer(new[] { x[1] }, Array.Empty<AbstractEvent>(),
+            out _, new ShuffleDeletionEnforcerOptions { AllowDeletion = false }));
+    }
+
+    [Fact]
+    public void ShuffleDeletion_MustDeferDeletionUntilBranchIsKnown()
+    {
+        // d cannot be released immediately. Deleting it immediately would make the
+        // useful visit on da unreportable, but db has no safe release for d.
+        var x = States(7);
+        var d = Signal("d");
+        var a = Signal("a");
+        var b = Signal("b");
+        var plant = new DFA(new Transition[]
+        {
+            (x[0], d, x[1]), (x[1], a, x[2]), (x[1], b, x[3]),
+            (x[0], a, x[4]), (x[4], d, x[5]), (x[0], b, x[6])
+        }, x[0], "DeferredDeletion");
+        var options = new ShuffleDeletionEnforcerOptions
+        {
+            DeletableEvents = new[] { d }, MaxBufferSize = 0,
+            Utility = new ShuffleDeletionUtilitySpec(new[] { new[] { x[2], x[5] } })
+        };
+        var secrets = new[] { x[1] };
+        Assert.False(plant.SynthesizeShuffleDeletionOpacityEnforcer(secrets, Array.Empty<AbstractEvent>(), out _, options));
+        options.MaxBufferSize = 1;
+        Assert.True(plant.SynthesizeShuffleDeletionOpacityEnforcer(secrets, Array.Empty<AbstractEvent>(), out var policy, options));
+        Assert.True(policy.UsesDeletions);
+        Assert.Equal(new[] { a, d }, policy.Apply(new[] { d, a }));
+        var steps = policy.Simulate(new[] { d, b });
+        Assert.Equal(d, Assert.Single(steps[0].BufferAfter));
+        Assert.Equal(d, Assert.Single(steps[1].DeletedEvents));
+        Assert.False(steps[1].WasDeleted);
+        Assert.Equal(b, Assert.Single(steps[1].EmittedEvents));
+        Assert.Empty(steps[1].BufferAfter);
+        foreach (var trace in EnumeratePlantTraces(plant, 2)) Assert.True(policy.VerifyOutputTraceOpacity(trace));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void ShuffleDeletion_Ifac2023Example2_DrainsAndPreservesUtility(int capacity)
+    {
+        var x = States(9);
+        var a = Signal("a");
+        var b = Signal("b");
+        var c = Signal("c");
+        var plant = new DFA(new Transition[]
+        {
+            (x[0], a, x[1]), (x[1], b, x[2]), (x[2], c, x[3]), (x[1], c, x[4]),
+            (x[4], b, x[5]), (x[0], b, x[6]), (x[6], c, x[7]), (x[7], a, x[8])
+        }, x[0], "Figure2");
+        Assert.True(plant.SynthesizeShuffleDeletionOpacityEnforcer(new[] { x[3] }, Array.Empty<AbstractEvent>(),
+            out var policy, new ShuffleDeletionEnforcerOptions
+            {
+                MaxBufferSize = capacity, AllowDeletion = false,
+                Utility = new ShuffleDeletionUtilitySpec(new[] { new[] { x[4] } })
+            }));
+        var trace = new[] { a, b, c };
+        Assert.Equal(new[] { b, c, a }, policy.Apply(trace));
+        Assert.Empty(policy.Simulate(trace).Last().BufferAfter);
+        Assert.Equal(new[] { a, c }, policy.Apply(new[] { a, c }));
+        Assert.False(policy.VerifyOutputTraceOpacity(trace, new[] { Array.Empty<Event>(), Array.Empty<Event>(), new[] { a, c, b } }));
+        foreach (var t in EnumeratePlantTraces(plant, 3)) Assert.True(policy.VerifyOutputTraceOpacity(t));
+    }
+
+    [Fact]
+    public void ShuffleDeletion_FalseUtilityReportRejectedOnRelease()
+    {
+        var x = States(5);
+        var a = Signal("a");
+        var b = Signal("b");
+        var plant = new DFA(new Transition[]
+        {
+            (x[0], a, x[1]), (x[1], b, x[2]), (x[0], b, x[3]), (x[3], a, x[4])
+        }, x[0], "ShufflePlant");
+        var options = new ShuffleDeletionEnforcerOptions
+        {
+            MaxBufferSize = 1, AllowDeletion = false, Utility = new ShuffleDeletionUtilitySpec(new[] { new[] { x[4] } })
+        };
+        Assert.False(plant.SynthesizeShuffleDeletionOpacityEnforcer(new[] { x[1] }, Array.Empty<AbstractEvent>(), out _, options));
+        // Allow deletion to obtain a policy with the same utility monitor and check the rejected schedule directly.
+        options.AllowDeletion = true;
+        Assert.True(plant.SynthesizeShuffleDeletionOpacityEnforcer(new[] { x[1] }, Array.Empty<AbstractEvent>(), out var policy, options));
+        var trace = new[] { a, b };
+        Assert.False(policy.VerifyOutputTraceOpacity(trace, new[] { Array.Empty<Event>(), new[] { b, a } }));
+        Assert.True(policy.VerifyOutputTraceOpacity(trace));
     }
 
     [Fact]
@@ -269,9 +369,247 @@ public class OpacityObfuscationAndEditTests
             Assert.True(feasible.VerifyOutputTraceOpacity(trace));
     }
 
+    private static (DFA Plant, State[] Secrets, Event[][] Channels) NavalFleet()
+    {
+        // Reis, Carvalho and Moreira (IFAC 2024), Fig. 4, with the state numbering from Table 1.
+        var x = States(8);
+        var b1 = Signal("b1");
+        var r1 = Signal("r1");
+        var b2 = Signal("b2");
+        var r2 = Signal("r2");
+        var b3 = Signal("b3");
+        var r3 = Signal("r3");
+        var fleet = new DFA(new Transition[]
+        {
+            (x[0], b1, x[1]), (x[0], b2, x[4]), (x[0], b3, x[6]),
+            (x[1], r1, x[0]), (x[1], b2, x[5]), (x[1], b3, x[7]),
+            (x[2], r1, x[3]), (x[2], r2, x[7]), (x[2], r3, x[5]),
+            (x[3], r2, x[6]), (x[3], r3, x[4]), (x[3], b1, x[2]),
+            (x[4], r2, x[0]), (x[4], b1, x[5]), (x[4], b3, x[3]),
+            (x[5], r1, x[4]), (x[5], r2, x[1]), (x[5], b3, x[2]),
+            (x[6], r3, x[0]), (x[6], b1, x[7]), (x[6], b2, x[3]),
+            (x[7], r1, x[6]), (x[7], r3, x[1]), (x[7], b2, x[2])
+        }, x[0], "Fleet");
+        return (fleet, new[] { x[1], x[2], x[5], x[7] }, new[] { new[] { b1, r1 }, new[] { b2, r2 }, new[] { b3, r3 } });
+    }
+
+    [Fact]
+    public void MultiChannelOper_Ifac2024Example5_ReproducesBothAutomata()
+    {
+        var (fleet, secrets, channels) = NavalFleet();
+        Assert.True(fleet.SynthesizeMultiChannelEventReplacementOpacityEnforcer(secrets, channels,
+            new Dictionary<int, int> { [0] = 1 }, out var oper));
+        Assert.Equal(160, oper.CombinedAutomaton.Size);
+        Assert.Equal(424, oper.CombinedAutomaton.Transitions.Count());
+        Assert.Same(oper.ObfuscationMapAutomaton, oper.AllEnforcementAutomaton);
+        Assert.Equal(96, oper.ObfuscationMapAutomaton.Size);
+        Assert.Equal(216, oper.ObfuscationMapAutomaton.Transitions.Count());
+        Assert.Equal(0, Assert.Single(oper.AttackedChannels));
+        Assert.Equal(1, oper.SilenceBounds[0]);
+        Assert.Equal(12, oper.CombinedAutomaton.Events.Count());
+        Assert.Empty(fleet.Events.Intersect(oper.ReportEvents.Values));
+
+        // A1: r1 is possible from the attacker's all-states start, even before the first breakdown.
+        var gm = oper.CombinedAutomaton;
+        var pending = gm.Transitions.Single(t => t.Origin == gm.InitialState && t.Trigger == channels[0][0]).Destination;
+        Assert.Contains(gm.Transitions, t => t.Origin == pending && t.Trigger == oper.ReportEvents[channels[0][1]]);
+    }
+
+    [Fact]
+    public void MultiChannelOper_FleetPolicy_SatisfiesAllObjectivesAtEveryPrefix()
+    {
+        var (fleet, secrets, channels) = NavalFleet();
+        Assert.True(fleet.SynthesizeMultiChannelEventReplacementOpacityEnforcer(secrets, channels,
+            new Dictionary<int, int> { [0] = 1 }, out var oper));
+        var b1 = channels[0][0];
+        var r1 = channels[0][1];
+        var b2 = channels[1][0];
+        Assert.Equal(b2, oper.GetReplacement(oper.EnforcerAutomaton.InitialState, b1));
+        Assert.Equal(new[] { b2, b1, r1 }, oper.Apply(new[] { b1, r1, b1 }));
+
+        var next = fleet.Transitions.ToDictionary(t => (t.Origin, t.Trigger), t => t.Destination);
+        foreach (var trace in EnumeratePlantTraces(fleet, 5))
+        {
+            var steps = oper.Simulate(trace);
+            Assert.Equal(trace, steps.Select(s => s.InputEvent));
+            Assert.Equal(oper.Apply(trace), steps.Select(s => s.ReportedEvent));
+            Assert.True(oper.VerifyOutputTraceOpacity(trace));
+            var actual = fleet.InitialState;
+            var silent = 0;
+            var expectsBreakdown = true;
+            foreach (var step in steps)
+            {
+                actual = next[(actual, step.InputEvent)];
+                Assert.Contains(step.InputEvent, channels[step.InputChannel]);
+                Assert.Contains(step.ReportedEvent, oper.Channels[step.ReportedChannel]);
+                if (step.ReportedChannel == 0)
+                {
+                    // O2: P_a(L(G)) consists of prefixes of (b1 r1)*, starting with b1.
+                    Assert.Equal(expectsBreakdown ? b1 : r1, step.ReportedEvent);
+                    expectsBreakdown = !expectsBreakdown;
+                }
+                // O1: by Fig. 5 exactly the estimate after b1 is secret-only.
+                if (secrets.Contains(actual)) Assert.True(expectsBreakdown);
+                if (step.InputChannel == 0) silent = step.ReportedChannel == 0 ? 0 : silent + 1;
+                Assert.InRange(silent, 0, 1); // O3, even across intervening events from other ships.
+            }
+        }
+    }
+
+    [Fact]
+    public void MultiChannelOper_FleetVerifier_RejectsEachViolationIndependently()
+    {
+        var (fleet, secrets, channels) = NavalFleet();
+        Assert.True(fleet.SynthesizeMultiChannelEventReplacementOpacityEnforcer(secrets, channels,
+            new Dictionary<int, int> { [0] = 1 }, out var oper));
+        var b1 = channels[0][0];
+        var r1 = channels[0][1];
+        var b2 = channels[1][0];
+        var b3 = channels[2][0];
+        Assert.False(oper.VerifyOutputTraceOpacity(new[] { b1 }, new[] { b1 })); // O1
+        Assert.True(oper.VerifyOutputTraceOpacity(new[] { b2 }, new[] { b1 })); // actual state public
+        Assert.False(oper.VerifyOutputTraceOpacity(new[] { b2, b1 }, new[] { b1, b2 })); // O1 after invisible report
+        Assert.False(oper.VerifyOutputTraceOpacity(new[] { b1 }, new[] { r1 })); // O2, despite A1
+        Assert.False(oper.VerifyOutputTraceOpacity(new[] { b1, b2, r1 }, new[] { b2, b2, b3 })); // O3
+        Assert.False(oper.VerifyOutputTraceOpacity(new[] { b2 }, new[] { b3 })); // Algorithm 1
+        Assert.False(oper.VerifyOutputTraceOpacity(new[] { r1 }, new[] { b2 })); // infeasible input
+        Assert.False(oper.VerifyOutputTraceOpacity(new[] { b1 }, Array.Empty<Event>()));
+        Assert.False(oper.VerifyOutputTraceOpacity(Array.Empty<Event>(), new[] { b1 }));
+        Assert.Throws<InvalidOperationException>(() => oper.Apply(new[] { r1 }));
+    }
+
+    [Fact]
+    public void MultiChannelOper_FleetWithoutSilence_CannotReportFirstBreakdown()
+    {
+        var (fleet, secrets, channels) = NavalFleet();
+        Assert.False(fleet.SynthesizeMultiChannelEventReplacementOpacityEnforcer(secrets, channels,
+            new Dictionary<int, int> { [0] = 0 }, out var oper));
+        Assert.Null(oper);
+    }
+
+    [Fact]
+    public void MultiChannelOper_TwoAttackedChannels_CountOnlyTheirOwnOccurrences()
+    {
+        var x = States(1)[0];
+        var a = Signal("a");
+        var b = Signal("b");
+        var c = Signal("a_r"); // A plant event must never collide with a report label.
+        var plant = new DFA(new Transition[] { (x, a, x), (x, b, x), (x, c, x) }, x, "Counters");
+        var bounds = new Dictionary<int, int> { [0] = 1, [1] = 2 };
+        var channels = new[] { new[] { a }, new[] { b }, new[] { c } };
+        Assert.True(plant.SynthesizeMultiChannelEventReplacementOpacityEnforcer(Array.Empty<State>(), channels, bounds, out var oper));
+        Assert.Equal(24, oper.CombinedAutomaton.Size); // 2 x 3 counter vectors, four reporter phases
+        Assert.Equal(62, oper.ObfuscationMapAutomaton.Transitions.Count());
+        Assert.Empty(plant.Events.Intersect(oper.ReportEvents.Values));
+        var trace = new[] { a, b, b, a, b };
+        Assert.Equal(trace, oper.Apply(trace));
+        Assert.True(oper.VerifyOutputTraceOpacity(trace, new[] { b, a, c, a, b }));
+        // Reporting b as a does not reset the pending diversion count of a (Algorithm 2, line 6).
+        Assert.False(oper.VerifyOutputTraceOpacity(trace, new[] { b, a, c, c, b }));
+        Assert.False(oper.VerifyOutputTraceOpacity(trace, new[] { b, a, c, a, c }));
+    }
+
+    [Fact]
+    public void MultiChannelOper_AllStatesStart_CanConcealAnInitiallySecretState()
+    {
+        var x = States(2);
+        var a = Signal("a");
+        var plant = new DFA(new Transition[] { (x[0], a, x[1]) }, x[0], "SecretStart");
+        var channels = new[] { new[] { a } };
+        var bounds = new Dictionary<int, int> { [0] = 0 };
+        Assert.True(plant.SynthesizeMultiChannelEventReplacementOpacityEnforcer(new[] { x[0] }, channels, bounds, out var oper));
+        Assert.True(oper.VerifyOutputTraceOpacity(Array.Empty<Event>()));
+        Assert.Equal(a, Assert.Single(oper.Apply(new[] { a })));
+        Assert.False(plant.SynthesizeMultiChannelEventReplacementOpacityEnforcer(x, channels, bounds, out _));
+    }
+
+    [Fact]
+    public void MultiChannelOper_UnavoidableDisclosureAfterTwoInputs_RemovesInitialState()
+    {
+        var x = States(3);
+        var a = Signal("a");
+        var plant = new DFA(new Transition[] { (x[0], a, x[1]), (x[1], a, x[2]) }, x[0], "TwoSteps");
+        Assert.False(plant.SynthesizeMultiChannelEventReplacementOpacityEnforcer(new[] { x[2] },
+            new[] { new[] { a } }, new Dictionary<int, int> { [0] = 0 }, out var oper));
+        Assert.Null(oper);
+    }
+
+    [Fact]
+    public void MultiChannelOper_RequiresPartitionAndValidSilenceBounds()
+    {
+        var (fleet, secrets, channels) = NavalFleet();
+        var bounds = new Dictionary<int, int> { [0] = 1 };
+        Assert.Throws<ArgumentException>(() => fleet.SynthesizeMultiChannelEventReplacementOpacityEnforcer(
+            secrets, channels.Take(2), bounds, out _));
+        Assert.Throws<ArgumentException>(() => fleet.SynthesizeMultiChannelEventReplacementOpacityEnforcer(
+            secrets, channels.Append(channels[0]), bounds, out _));
+        Assert.Throws<ArgumentException>(() => fleet.SynthesizeMultiChannelEventReplacementOpacityEnforcer(
+            secrets, channels.Append(Array.Empty<Event>()), bounds, out _));
+        Assert.Throws<ArgumentException>(() => fleet.SynthesizeMultiChannelEventReplacementOpacityEnforcer(
+            secrets, channels, new Dictionary<int, int> { [3] = 1 }, out _));
+        Assert.Throws<ArgumentException>(() => fleet.SynthesizeMultiChannelEventReplacementOpacityEnforcer(
+            secrets, channels, new Dictionary<int, int> { [0] = -1 }, out _));
+        Assert.Throws<ArgumentNullException>(() => fleet.SynthesizeMultiChannelEventReplacementOpacityEnforcer(
+            secrets, channels, null!, out _));
+    }
+
     #endregion
 
     #region 3. Edit Functions with Incomparable Observations
+
+    [Fact]
+    public void EditFunction_CannotInsertIntruderOnlyEvent()
+    {
+        var q = States(7);
+        var a = Signal("a");
+        var b = Signal("b");
+        var d = Signal("d");
+        var i = Signal("i");
+        var plant = new DFA(new Transition[]
+        {
+            (q[0], a, q[6]), (q[0], d, q[1]), (q[1], b, q[2]), (q[2], i, q[5]),
+            (q[0], i, q[3]), (q[3], b, q[4]), (q[4], i, q[4])
+        }, q[0], "InsertionAlphabet");
+        Assert.False(plant.SynthesizeEditFunctionOpacityEnforcer(new[] { q[2], q[5] }, new[] { a, d, b },
+            new[] { i, b }, out _, new EditFunctionOptions { AllowDeletion = false }));
+    }
+
+    [Fact]
+    public void EditFunction_CannotAppendInsertionAfterKeptEvent()
+    {
+        var q = States(5);
+        var a = Signal("a");
+        var b = Signal("b");
+        var i = Signal("i");
+        // Only the forbidden suffix a -> ab would disguise the subsequent intruder-only i.
+        var plant = new DFA(new Transition[]
+        {
+            (q[0], a, q[1]), (q[1], i, q[2]), (q[1], b, q[3]), (q[3], i, q[4])
+        }, q[0], "NoSuffix");
+        Assert.False(plant.SynthesizeEditFunctionOpacityEnforcer(new[] { q[2] }, new[] { a, b }, new[] { a, b, i },
+            out _, new EditFunctionOptions { AllowDeletion = false, AllowSubstitution = false }));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EditFunction_SecretOnlyEstimateAllowedWhenActualStateIsPublic(bool substitutionOnly)
+    {
+        var q = States(6);
+        var a = Signal("a");
+        var b = Signal("b");
+        var i = Signal("i");
+        var plant = new DFA(new Transition[]
+        {
+            (q[0], a, q[1]), (q[1], i, q[3]), (q[0], b, q[2]), (q[2], i, q[5])
+        }, q[0], "Confidentiality");
+        var options = substitutionOnly ? new EditFunctionOptions { AllowInsertion = false, AllowDeletion = false } : null;
+        Assert.True(plant.SynthesizeEditFunctionOpacityEnforcer(new[] { q[2], q[3] }, new[] { a, b },
+            new[] { a, b, i }, out var edit, options));
+        Assert.Equal(new[] { b, i }, edit.Apply(new[] { a, i }));
+        Assert.Equal(new[] { a, i }, edit.Apply(new[] { b, i }));
+        foreach (var trace in EnumeratePlantTraces(plant, 2)) Assert.True(edit.VerifyOutputTraceOpacity(trace));
+    }
 
     [Fact]
     public void EditFunction_IncomparableAlphabets_EnforcesCSOByInsertingOnDefenderOnlyEvent()
@@ -456,12 +794,62 @@ public class OpacityObfuscationAndEditTests
         Assert.Equal(2, res.LocalSupervisors.Count);
         Assert.NotNull(res.ClosedLoopAutomaton);
 
+        Assert.All(res.LocalSupervisors.Values, s => Assert.True(plant.Events.ToHashSet().SetEquals(s.Events)));
+        var composed = DFA.ParallelComposition(plant, res.LocalSupervisors["A1"], res.LocalSupervisors["A2"]);
+        Assert.Equal(5, composed.Size);
+        Assert.Equal(4, composed.Transitions.Count());
+        Assert.DoesNotContain(composed.Transitions, t => t.Trigger == c1 || t.Trigger == c2);
+        var productSecrets = composed.States.Where(s => secrets.Contains(s.S[0])).ToHashSet();
+        Assert.Empty(productSecrets);
+        Assert.True(OpacityAlgorithms.CurrentStepOpacity(composed, new(), productSecrets, out _));
+
         // Verify closed-loop automaton is CSO, controllable, and coobservable for {A1, A2}
         Assert.True(OpacityAlgorithms.CurrentStepOpacity(
             res.ClosedLoopAutomaton, new HashSet<AbstractEvent>(), secrets, out _));
         Assert.True(DistributedSecretSecuringAlgorithms.VerifyDistributedSecretSecuring(
             plant, res.ClosedLoopAutomaton, secrets, intruderObs, new[] { agent1, agent2 }, out var reason));
         Assert.Null(reason);
+    }
+
+    [Fact]
+    public void DistributedSecretSecuring_BlindAgentBlocksOnlyEventInComposition()
+    {
+        var start = new State("start");
+        var secret = new State("secret");
+        var c = new Event("c", Controllability.Controllable);
+        var plant = new DFA(new Transition[] { (start, c, secret) }, start, "Blind");
+        var agent = new DecentralizedControlSite("A", Array.Empty<AbstractEvent>(), new[] { c });
+        Assert.True(plant.SynthesizeDistributedSecretSecuring(new[] { secret }, new[] { c }, new[] { agent }, out var result));
+        var supervisor = result.LocalSupervisors["A"];
+        Assert.Equal(c, Assert.Single(supervisor.Events));
+        Assert.Empty(supervisor.Transitions);
+        var composed = DFA.ParallelComposition(plant, supervisor);
+        Assert.Equal(start, Assert.Single(composed.States).S[0]);
+        Assert.Empty(composed.Transitions);
+        Assert.True(OpacityAlgorithms.CurrentStepOpacity(composed, new(), new() { new CompoundState(new[] { secret, supervisor.InitialState }) }, out _));
+    }
+
+    [Fact]
+    public void DistributedSecretSecuring_RepeatedSecretIsRecognizedUnderStrongerObservation()
+    {
+        var start = new State("start");
+        var secret = new State("secret");
+        var bad = new State("bad");
+        var h = new Event("h", Controllability.Uncontrollable);
+        var a = new Event("a", Controllability.Controllable);
+        var c = new Event("c", Controllability.Controllable);
+        var plant = new DFA(new Transition[] { (start, h, secret), (start, a, secret), (start, c, bad) }, start, "Copies");
+        var agents = new[] { new DecentralizedControlSite("A", new[] { a, c }, new[] { c }) };
+        var secrets = new HashSet<AbstractState> { secret, bad };
+        Assert.True(plant.SynthesizeDistributedSecretSecuring(secrets, new[] { c }, agents, out var result));
+        var loop = result.ClosedLoopAutomaton;
+        Assert.Equal(3, loop.Size);
+        Assert.NotEqual(secret, loop.Transitions.Single(t => t.Trigger == a).Destination);
+        Assert.True(OpacityAlgorithms.CurrentStepOpacity(loop, new() { a, h }, secrets, out _));
+        Assert.False(OpacityAlgorithms.CurrentStepOpacity(loop, new() { h }, secrets, out _));
+        Assert.False(DistributedSecretSecuringAlgorithms.VerifyDistributedSecretSecuring(
+            plant, loop, secrets, new[] { a, c }, agents, out var reason));
+        Assert.Contains("opacity", reason);
     }
 
     [Fact]

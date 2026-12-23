@@ -1,41 +1,54 @@
-# Fast Supervisor Reduction and Localization (O(n²))
+# Fast Supervisor Reduction and Localization
 
-Supervisor reduction and supervisor localization replace a supervisor by a smaller automaton, or by a set of small local controllers, that enforce exactly the same closed-loop behaviour on the plant. The classical Su–Wonham reduction (`ReduceSupervisor`) and Cai–Wonham localization (`LocalizeSupervisor`) repeatedly test whether two states, or two groups of states, are *control consistent*, and the same pair may be re-examined many times after other merges. Liu, Wu, Zhang, Cai and Cai (International Journal of Control, 2025) observed that these repeated tests dominate the running time and proposed a **pair-memoized** algorithm that never repeats a control-consistency test, giving a running time quadratic in the number (n) of supervisor states.
+A control cover groups supervisor states so that a smaller controller can make the same decisions on the plant. For each target event the Su–Wonham test rejects a pair if one state enables it and the other disables it where the plant can execute it. With marking preservation, two states with equal plant-marking flag T must agree on supervisor marking M. Every event defined at both states must lead to a single successor cell. Both engines build disjoint cells greedily; neither guarantees a smallest supervisor.
 
-UltraDES exposes this algorithm as an additive option: the existing `ReduceSupervisor`, `LocalizeSupervisor` and symbolic reduction methods keep their signatures and behaviour, and the fast variants are new methods and one new symbolic option.
+## Choosing the control-cover engine
 
-## Idea of the algorithm
+Set `FastSupervisorReductionOptions.Algorithm` for reduction or localization. Each localization run builds its own cover. The bounds below are per cover, excluding the reachable plant–supervisor product, input tables and output automata. Here n is the number of supervisor states, |Σ| is the alphabet size (at least one for complexity accounting), and w is the fixed machine word size.
 
-For every supervisor state the algorithm records the events it enables, the controllable events it disables (enabled by the plant at a matching plant state but disabled by the supervisor) and its marking requirements. Two classes of states conflict directly when one enables a target event that the other disables, or when their marking requirements disagree.
+### BackwardPropagation (default, 0)
 
-The fast algorithm maintains, over the *current* classes:
+This pair-memoized backward-propagation and rollback union-find engine is inspired by Liu, Wu, Zhang, Cai and Cai (2025), **not** an implementation of their FLA pseudocode. It seeds a symmetric table with direct conflicts and propagates them backwards: if two destinations are incompatible, their predecessors under a common event are incompatible too. A candidate absent from the table still needs a tentative successor closure. A failure rolls back the unions before recording the rejected pair. A success extends the table to the merged cells and propagates new entries once. No speculative conflict is counted.
 
-- a **non-mergeable table** of class pairs known to be incompatible, either directly or because merging them would force, through the congruence condition, the merge of an incompatible pair of successors;
-- the **predecessor lists** of every class under every event, used to push incompatibilities backwards: if (X) and (Y) are non-mergeable, then for every event (e) every predecessor of (X) under (e) is non-mergeable with every predecessor of (Y) under (e).
+Without repeated rollbacks, the fixed-word cost is O(|Σ| n² / w + n²). Each original pair is queued at most once, and for each event the predecessor products over distinct destination pairs total at most n². The bit table uses 64-bit words; scalar event scans still cost O(|Σ| n²), so the fixed-w expression does not promise a 64-fold speedup. Repeated failed closures can force up to n − 1 tentative unions on each of O(n²) attempts, giving **O(|Σ| n³)** worst-case time. A quadratic number of candidate queries does not bound the work inside them.
 
-The table is initialized with the direct conflicts and closed under backward propagation. Candidate pairs are then considered greedily (states that disable fewer events first, then states that enable more events). A pair already present in the table is rejected by a single lookup. Otherwise the merge and all the successor merges it forces (its congruence closure) are applied tentatively; if any forced union is incompatible, the tentative changes are rolled back, the pair is added to the table and the new incompatibility is propagated. If the closure is compatible it is committed, and newly created conflicts of the merged classes are recorded and propagated. Every pair enters the non-mergeable table at most once, so all table updates cost (O(|\Sigma| n^2)) bit operations in total and, together with the (O(n^2)) cost of redirecting absorbed identifiers, the algorithm runs in time quadratic in (n).
+### FastLocalizationAlgorithm (opt-in, 1)
 
-The greedy order and the merge rules follow the control-cover construction, so the reduced supervisor is closed-loop equivalent to the original one: (L(G \parallel S_{red}) = L(G \parallel S)) and, when marking is preserved, (L_m(G \parallel S_{red}) = L_m(G \parallel S)). Because a merge is rejected only when it violates control consistency or the congruence condition, the fast reduction may return fewer states than `ReduceSupervisor`; neither method guarantees a minimum-state supervisor.
+This is a corrected version of Liu et al. (2025), Algorithm 1 (MAIN and CHECK_MERGE). Two changes address the interaction of lines 11–13, 15–16 and 37:
 
-To make the result reproducible, the fast algorithm orders supervisor states by name before indexing them, so the result does not depend on the internal enumeration order of `States`.
+1. Use the full transitive closure of the waiting list W, not just one-hop neighbors. Rollback union-find with singly linked member lists (head, tail, next) enumerates every cross-pair for the control-consistency test R_k. An explicit stack follows common-event successors without recursive calls.
+2. Commit W **only** if the entire CHECK_MERGE(i, j) succeeds. Otherwise undo every splice and record W, the candidate and the failing pair in the non-mergeable bit table x_list. This is conservative: a pair from a failed attempt may be valid in isolation. Rejecting it can affect size, not the validity of an accepted cell.
+
+**Four-state counterexample.** With just event a, the only inconsistent pair is (1,2):
+
+| State | M | T | Successor on a |
+| --- | --- | --- | --- |
+| 0 | 1 | 0 | 3 |
+| 1 | 1 | 1 | — |
+| 2 | 0 | 1 | 0 |
+| 3 | 1 | 0 | — |
+
+In the published pseudocode, iteration (0,1) merges {0,1}. Iteration (0,2) adds (0,2) to W and calls CHECK_MERGE(3,0,W,0). Expanding x_q via W gives {0,1,2}, so line 37 prematurely puts (3,0), (3,1) and (3,2) in ok_list. CHECK_MERGE(0,2) then fails on (1,2). Despite the failure, MAIN line 13 merges the intersection of W and ok_list, uniting {0,1,2,3} and placing 1 and 2 in the same cell.
+
+**Bound.** Each unordered pair enters W at most once across the run: success permanently unites it, and failure permanently excludes it. A direct failure also excludes the failing pair; a cache hit ends the attempt. The number of R_k tests is therefore at most n(n − 1)/2. Each tested pair costs at most two alphabet scans. List splice and undo take O(1) per union. Flat tentative representative labels are updated while visiting cross-pairs, and generation tags invalidate them together, so lookup is constant-time and structural rollback costs O(number of unions). Recording the failed W costs O(|W|), charged to those pairs. MAIN considers O(n²) candidates. The result is **O(|Σ| n²) worst-case time and O(n²) auxiliary space**: the stack stores at most one continuation per waiting pair, and the bit table replaces the paper's O(n⁴) dynamic-list storage.
 
 ## API
 
 | Task | API |
 | --- | --- |
-| Reduce a supervisor with the O(n²) algorithm | `DFA.ReduceSupervisorFast(plant, supervisor, options)` or `FastSupervisorReductionAlgorithms.ReduceSupervisorFast(...)` |
+| Reduce a supervisor | `DFA.ReduceSupervisorFast(plant, supervisor, options)` or `FastSupervisorReductionAlgorithms.ReduceSupervisorFast(...)` |
 | Localize a supervisor per controllable event (default) or per agent | `DFA.LocalizeSupervisorFast(plant, supervisor, options)` or `FastSupervisorReductionAlgorithms.LocalizeSupervisorFast(...)` |
-| Configure marking preservation, per-event vs per-agent localization, agents and target events | `FastSupervisorReductionOptions` (`PreserveMarking`, `LocalizeByEvent`, `Agents`, `TargetEvents`, `KeepUnusedSupervisorEvents`) |
+| Configure marking preservation, per-event vs per-agent localization, agents and target events | `FastSupervisorReductionOptions` (`Algorithm`, `PreserveMarking`, `LocalizeByEvent`, `Agents`, `TargetEvents`, `KeepUnusedSupervisorEvents`) |
 | Inspect the reduced supervisor and the merged classes | `FastSupervisorReductionResult.ReducedSupervisor`, `FastSupervisorReductionResult.Classes` |
 | Inspect the localized controllers | `FastSupervisorLocalizationResult.Controllers`, `.MarkingController`, `.AgentSupervisors`, `.AllControllers` |
 | Inspect memoization statistics | `FastSupervisorReductionStatistics` (`PairChecksPerformed`, `NonMergeableCacheHits`, `DirectConflicts`, `PropagatedIncompatibilities`, `Elapsed`) |
 | Use the fast merging inside symbolic-to-DFA reduction and symbolic localization | `new SymbolicReductionOptions { UseFastPairMemoization = true }` |
 
-`ReduceSupervisorFast` returns a `FastSupervisorReductionResult`. `LocalizeSupervisorFast` returns a `FastSupervisorLocalizationResult`; by default it builds one controller per controllable event that is disabled somewhere, plus a marking controller when marking is preserved and some reachable state is marked in the plant but not in the supervisor. Set `LocalizeByEvent = false` and supply `Agents` to obtain one localized supervisor per agent, as `LocalizeSupervisor` does. The parallel composition of the plant with `AllControllers` reproduces the closed loop.
+For complete target coverage, composing the plant with the reduced supervisor or all local controllers preserves L(G ∥ S) and, with marking preservation, L_m(G ∥ S). The engines consider states that disable fewer events first, then those enabling more, with deterministic breadth-first tie-breaking. `PairChecksPerformed` counts candidate class queries for backward propagation and actual R_k tests for FLA. `PropagatedIncompatibilities` includes permanent backward deductions and rejected closures in the default engine; FLA reports zero. Localization statistics sum all controller runs.
 
 ## Quick example: reduction
 
-This example uses the two-machine mutual-exclusion system from the Supervisory Control page, reduces its supervisor with both algorithms and checks closed-loop equivalence.
+This example uses the two-machine mutual-exclusion system from the Supervisory Control page, compares legacy reduction with both fast engines and checks closed-loop equivalence.
 
 ```csharp
 using System;
@@ -61,6 +74,10 @@ var sup = DFA.MonolithicSupervisor(agents, new[] { power });
 
 var legacy = DFA.ReduceSupervisor(plant, sup);
 var fast = DFA.ReduceSupervisorFast(plant, sup);
+var fla = DFA.ReduceSupervisorFast(plant, sup, new FastSupervisorReductionOptions
+{
+    Algorithm = FastControlCoverAlgorithm.FastLocalizationAlgorithm
+});
 
 var reference = DFA.ParallelComposition(plant, sup).Minimal;
 Console.WriteLine($"Supervisor: {sup.Size} states");
@@ -68,13 +85,17 @@ Console.WriteLine($"ReduceSupervisor: {legacy.Size} states");
 Console.WriteLine($"ReduceSupervisorFast: {fast.ReducedSupervisor.Size} states");
 Console.WriteLine($"Closed loop preserved: {DFA.Isomorphism(reference, DFA.ParallelComposition(plant, fast.ReducedSupervisor).Minimal)}");
 Console.WriteLine(fast.Statistics);
+Console.WriteLine($"FLA closed loop preserved: {DFA.Isomorphism(reference, DFA.ParallelComposition(plant, fla.ReducedSupervisor).Minimal)}");
+Console.WriteLine(fla.Statistics);
 foreach (var cls in fast.Classes)
     Console.WriteLine($"  class: {string.Join(", ", cls.Select(s => s.ToString()))}");
 ```
 
 ## Localization
 
-Per-event localization produces one controller for each controllable event that the supervisor disables in at least one reachable state. Per-agent localization produces one localized supervisor for each supplied agent.
+Standard SCT assumes Σ_S ⊆ Σ_G. By default, per-event localization builds one controller for each shared controllable event disabled somewhere, plus a marking controller if a reachable supervisor state restricts plant marking. Selecting only some targets need not reproduce the whole closed loop. Per-agent localization requires agents covering the relevant plant events.
+
+If Σ_S contains events outside Σ_G, the plant stutters on them. Each such event is enabled in G ∥ S exactly where S enables it. A missing transition is a disablement even for an uncontrollable event. In per-event mode one additional controller in `AllControllers` retains **all** these events, even pure self-loops. They are handled together even if explicitly selected in `TargetEvents`; `Controllers` remains keyed by shared controllable events. In per-agent mode both fast and legacy localization assign these events to the first input agent, when present, preserving the number of controllers. An empty agent list still returns no controllers.
 
 ```csharp
 using System;
@@ -118,7 +139,7 @@ Console.WriteLine($"Per-agent localization preserves the closed loop: {DFA.Isomo
 
 ## Symbolic reduction with fast pair memoization
 
-When a supervisor is synthesized symbolically with binary decision diagrams, `SymbolicSupervisor.ReduceToDeterministicFiniteAutomaton` and `LocalizeByEvent` first compute a control-congruence quotient of BDD blocks and then greedily merge compatible blocks. Setting `UseFastPairMemoization = true` performs that block merging with the same pair-memoized O(n²) engine. The option defaults to `false`, which keeps the historical behaviour, and it is ignored when `MaxMergeIterations` is set to a finite value, because the fast algorithm does not count merge iterations.
+When a supervisor is synthesized symbolically with binary decision diagrams, `SymbolicSupervisor.ReduceToDeterministicFiniteAutomaton` and `LocalizeByEvent` first compute a control-congruence quotient of BDD blocks and then greedily merge compatible blocks. Setting `UseFastPairMemoization = true` performs that block merging with the default backward-propagation engine, not FLA. The option defaults to `false`, which keeps the historical behaviour, and it is ignored when `MaxMergeIterations` is set to a finite value, because the fast algorithm does not count merge iterations.
 
 ```csharp
 using System;
@@ -160,7 +181,7 @@ Console.WriteLine($"Fast localization matches monolithic: {DFA.Isomorphism(mono.
 
 ## Benchmarks
 
-Measured on the transfer-line family (Release build, .NET 8). Times are medians of three runs and vary with the machine; the legacy `ReduceSupervisor` is itself sensitive to the internal state order, so its state count and time vary between processes.
+Historical measurements of the default backward-propagation engine on the transfer-line family (Release build, .NET 8). Times are medians of three runs and vary with the machine; the legacy `ReduceSupervisor` is itself sensitive to the internal state order, so its state count and time vary between processes.
 
 | Model | Supervisor states | `ReduceSupervisor` states | `ReduceSupervisorFast` states | Legacy time | Fast time | Pair checks | Non-mergeable hits |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -173,4 +194,4 @@ The column "Non-mergeable hits" counts mergeability queries answered directly fr
 
 - Y. Liu, L. Wu, R. Zhang, Z. Cai and K. Cai (2025). "A new algorithm for supervisor reduction/localisation of discrete-event systems." *International Journal of Control* 98(2), 481–491. doi:10.1080/00207179.2024.2332518
 - R. Su and W. M. Wonham (2004). "Supervisor Reduction for Discrete-Event Systems." *Discrete Event Dynamic Systems* 14(1), 31–53.
-- K. Cai and W. M. Wonham (2010). "Supervisor Localization: A Top-Down Approach to Distributed Control of Discrete-Event Systems." *IEEE Transactions on Automatic Control* 55(3), 605–618.
+- K. Cai and W. M. Wonham (2010). "Supervisor Localization: A Top-Down Approach to Distributed Control of Discrete-Event Systems." *IEEE Transactions on Automatic Control* 55(3), 605–618. doi:10.1109/TAC.2009.2039237
