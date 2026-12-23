@@ -3,8 +3,8 @@
 UltraDES provides modeling, verification, and synthesis algorithms for discrete-event systems operating under cyber-attacks on sensor and actuator channels:
 
 1. **Attack modeling, online intrusion detection, and GF-safe controllability** (Carvalho, Wu, Kwong & Lafortune, *Automatica* 2018).
-2. **NA-Security verification and Security Supervisor synthesis against Man-in-the-Middle (MITM) attacks** (Lima, Alves, Carvalho & Moreira, *IEEE TASE* 2022).
-3. **Stealthy sensor/actuator attack synthesis and attack-resilient supervisor synthesis** (Lin, Tai & Su, *WODES* 2026; Wang, Komenda & Lin, 2023/2026).
+2. **NA-Security verification and security supervisor synthesis** for a given MITM capability model.
+3. **Stealthy attack analysis and resilient supervisor synthesis** for a single supervisor.
 
 See also [Observers, Diagnosability, and Detectability](Observer-Diagnosability-and-Detectability), [Opacity Analysis and Enforcement](Opacity-Analysis-and-Enforcement), and [Supervisory Control](Supervisory-Control).
 
@@ -12,9 +12,9 @@ See also [Observers, Diagnosability, and Detectability](Observer-Diagnosability-
 
 ## 1. Attack Detection & GF-Safe Controllability
 
-When an attacker can compromise actuator enablement (`VulnerableActuators`), sensor erasure (`ErasableSensors`), or sensor insertion (`InsertableSensors`), the nominal closed-loop observer detects any observation sequence outside `P_o(L(S / G))`. Upon detection, the mitigation controller disables all controllable events.
+UltraDES combines actuator enablement, sensor erasure, and sensor insertion (Carvalho et al., Section 8.3). An observation, whether real or inserted, triggers detection if the supervisor rejects it or if no nominal closed-loop run can produce the observation history. Erased events do not advance that history.
 
-A supervised system `(G, S)` is **GF-safe controllable** if no attack can drive the plant into `Q_unsafe` before detection or via uncontrollable events after detection. UltraDES verifies this using either:
+A supervised system `(G, S)` is **GF-safe controllable** if no attack can reach `Q_unsafe` before or at detection, or afterwards through uncontrollable events or forced vulnerable actuators (Algorithms 2 and 6). UltraDES provides two checks:
 
 - `GfSafeVerificationMethod.Verifier` — polynomial-time twin-plant verifier (default).
 - `GfSafeVerificationMethod.Diagnoser` — explicit subset-construction diagnoser.
@@ -56,14 +56,16 @@ foreach (var step in result.CounterexampleTrace)
 
 To inspect the full attacked closed-loop automaton or deploy online detection directly:
 
-- `plant.BuildAttackedSystemModel(supervisor, unsafeStates, capabilities)` returns the attacked DFA, attack events, unsafe states, detected states, and nominal observer.
-- `plant.CreateOnlineAttackDetector(supervisor, unobservableEvents)` returns a stateful `OnlineAttackDetector` whose `Observe(ev)` triggers detection and switches `CurrentEnabledEvents` to uncontrollable events only.
+- `plant.BuildAttackedSystemModel(supervisor, unsafeStates, capabilities)` returns the attacked DFA and its nominal observer. After detection, a state `(p,D)` records the plant state only. Uncontrollable moves keep their original labels; forced controllable moves use the existing `e_a` attack labels. Sensor changes are omitted after detection because they do not affect plant reachability.
+- `plant.CreateOnlineAttackDetector(supervisor, unobservableEvents)` returns a stateful detector. After detection, `CurrentEnabledEvents` contains only uncontrollable events: this is the defense command, not a prediction of what the plant can do. Vulnerable actuators can override it.
 
 ---
 
 ## 2. NA-Security & Security Supervisor Synthesis (MITM)
 
-Against Man-in-the-Middle (MITM) attacks on sensor and actuator channels (`MitmAttackCapabilities`), UltraDES verifies **NA-Security** (`IsNaSecure`) and synthesizes a **Security Supervisor** (`SynthesizeSecuritySupervisor`) that disables non-compromised controllable events whenever an undetectable MITM attack could reach `Q_unsafe`.
+`IsNaSecure` checks a **given** plant and supervisor: can any stealthy MITM attack reach an unsafe state? `SynthesizeSecuritySupervisor` searches for a supervisor that prevents this. Lima et al. (*IEEE TASE* 2022) is related work; equivalence to its algorithm has not been established.
+
+The synthesis need not preserve the nominal closed-loop language. In Examples 5–6 of Lima, Carvalho & Moreira (*IFAC-PapersOnLine* 2018), with `d` unobservable, the synthesized supervisor disables `b` after `a` even though a secure supervisor can preserve that continuation. The safety objective does not require the least restrictive supervisor.
 
 ```csharp
 using System;
@@ -108,10 +110,12 @@ Console.WriteLine($"Secured NA-secure: {plant.IsNaSecure(synth.SecuritySuperviso
 
 ## 3. Stealthy Attack Synthesis & Attack-Resilient Supervisors
 
-Given sensor insertion, deletion, replacement, and actuator compromise capabilities (`StealthyAttackCapabilities`):
+UltraDES uses per-event capabilities (`StealthyAttackCapabilities`) and a single-supervisor search. Lin, Tai & Su study ALTER attack languages; Wang, Komenda & Lin study coordination control with local supervisors. These are related models, not sources for the algorithms below.
 
 - `plant.SynthesizeStealthyAttack(supervisor, unsafeStates, capabilities, mode)` constructs the attacker–supervisor arena and synthesizes a stealthy damaging attacker (`StealthyAttackMode.Possibilistic` for existential stealthy reachability or `StealthyAttackMode.Guaranteed` for a game-theoretic winning strategy), returning a witness trace and `AttackerAutomaton`.
 - `plant.SynthesizeAttackResilientSupervisor(unsafeStates, capabilities, specification)` computes a resilient supervisor via a belief-state safety game so that no stealthy attack can reach `Q_unsafe`.
+
+Both supervisor synthesis methods test all subsets of up to six active optional controllable events at each belief state. Above six they try only selected subsets. Randomized checks found no unsafe successful result, but a failed search is not proof that no safe supervisor exists.
 
 ```csharp
 using System;
@@ -184,5 +188,6 @@ Console.WriteLine($"Stealthy attack on resilient supervisor: {attackAfter.Attack
 
 - L. K. Carvalho, Y.-C. Wu, R. Kwong and S. Lafortune, ["Detection and mitigation of classes of attacks in supervisory control systems"](https://doi.org/10.1016/j.automatica.2018.07.017), *Automatica* 97, 121–133, 2018.
 - P. M. Lima, M. V. S. Alves, L. K. Carvalho and M. V. Moreira, ["Security of Cyber-Physical Systems: Design of a Security Supervisor to Thwart Attacks"](https://doi.org/10.1109/TASE.2021.3076697), *IEEE Transactions on Automation Science and Engineering* 19(3), 2030–2041, 2022.
-- L. Lin, R. Tai and R. Su, "Attack Synthesis in Supervisory Control of Discrete Event Systems", *WODES* 2026.
-- D. Wang, J. Komenda and F. Lin, ["Coordination Control of Discrete Event Systems under Cyber Attacks"](https://arxiv.org/abs/2309.11965), arXiv:2309.11965, 2023/2026.
+- P. M. Lima, L. K. Carvalho and M. V. Moreira, ["Detectable and Undetectable Network Attack Security of Cyber-physical Systems"](https://doi.org/10.1016/j.ifacol.2018.06.298), IFAC-PapersOnLine 51(7), 179–185, 2018.
+- F. Lin, R. Tai and R. Su, ["Attack Synthesis in Supervisory Control of Discrete Event Systems"](https://doi.org/10.1109/WODES69290.2026.11598314), *WODES* 2026, 319–324. Related work on ALTER attack languages.
+- F. Wang, J. Komenda and F. Lin, ["Coordination Control of Discrete Event Systems under Cyber Attacks"](https://arxiv.org/abs/2309.11965), arXiv:2309.11965, 2023/2026. Related work on coordination control with local supervisors.

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using DFA = UltraDES.DeterministicFiniteAutomaton;
 
 namespace UltraDES;
@@ -10,7 +9,7 @@ namespace UltraDES;
 /// and security supervisor synthesis.
 /// </summary>
 /// <remarks>
-/// Reference: P. M. Lima, M. V. S. Alves, L. K. Carvalho and M. V. Moreira,
+/// Related work on security supervisors: P. M. Lima, M. V. S. Alves, L. K. Carvalho and M. V. Moreira,
 /// "Security of Cyber-Physical Systems: Design of a Security Supervisor to Thwart Attacks",
 /// IEEE Transactions on Automation Science and Engineering 19(3), 2030-2041, 2022.
 /// doi:10.1109/TASE.2021.3076697.
@@ -116,7 +115,7 @@ public sealed class SecuritySupervisorSynthesisResult
         Message = message;
     }
 
-    /// <summary>Gets a value indicating whether a safe security supervisor exists and was synthesized.</summary>
+    /// <summary>Gets a value indicating whether the search found a security supervisor.</summary>
     public bool Success { get; }
 
     /// <summary>Gets the synthesized security supervisor automaton, or <c>null</c> if synthesis failed.</summary>
@@ -137,7 +136,7 @@ public sealed class SecuritySupervisorSynthesisResult
 /// sensor and actuator attacks.
 /// </summary>
 /// <remarks>
-/// Reference: P. M. Lima, M. V. S. Alves, L. K. Carvalho and M. V. Moreira,
+/// Background on security supervisors (not an algorithm attribution): P. M. Lima, M. V. S. Alves, L. K. Carvalho and M. V. Moreira,
 /// "Security of Cyber-Physical Systems: Design of a Security Supervisor to Thwart Attacks",
 /// IEEE Transactions on Automation Science and Engineering 19(3), 2030-2041, 2022.
 /// doi:10.1109/TASE.2021.3076697.
@@ -184,8 +183,7 @@ public static class SecuritySupervisorAlgorithms
     }
 
     /// <summary>
-    /// Synthesizes a Security Supervisor that disables non-compromised controllable events whenever an undetectable
-    /// MITM attack could drive the plant into <paramref name="unsafeStates"/>.
+    /// Searches for a security supervisor that prevents stealthy MITM attacks from reaching <paramref name="unsafeStates"/>.
     /// </summary>
     /// <param name="plant">The uncontrolled plant automaton <c>G</c>.</param>
     /// <param name="unsafeStates">The set of unsafe plant states <c>Q_unsafe</c>.</param>
@@ -195,7 +193,15 @@ public static class SecuritySupervisorAlgorithms
     /// MITM safety, or <c>null</c> to synthesize directly over <paramref name="plant"/>.
     /// </param>
     /// <param name="maxBeliefStates">Maximum number of belief states to explore before aborting (default 50,000).</param>
-    /// <returns>A <see cref="SecuritySupervisorSynthesisResult"/> containing the synthesized security supervisor when one exists.</returns>
+    /// <returns>A <see cref="SecuritySupervisorSynthesisResult"/> containing the synthesized supervisor on success.</returns>
+    /// <remarks>
+    /// Uses the resilient belief-state search. With more than six active optional controllable events at a
+    /// belief state it tries only a heuristic subset of decisions, so failure need not mean nonexistence.
+    /// Successful results passed randomized safety checks, but safety does not imply preservation of the
+    /// nominal closed-loop language or maximal permissiveness. For example, with unobservable d in the
+    /// Lima, Carvalho and Moreira example (IFAC-PapersOnLine 51(7), 179–185, 2018, Examples 5–6), this
+    /// search disables b after a even though a safe supervisor can retain that nominal continuation.
+    /// </remarks>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="plant"/>, <paramref name="unsafeStates"/>, or <paramref name="capabilities"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="maxBeliefStates"/> is not positive.</exception>
     public static SecuritySupervisorSynthesisResult SynthesizeSecuritySupervisor(
@@ -227,18 +233,6 @@ public static class SecuritySupervisorAlgorithms
             res.Message);
     }
 
-    internal static StealthyAttackCapabilities ToStealthyCapabilities(MitmAttackCapabilities cap)
-    {
-        var repl = new Dictionary<AbstractEvent, IEnumerable<AbstractEvent>>();
-        foreach (var kv in cap.VulnerableSensorReplacements)
-            repl[kv.Key] = kv.Value;
-
-        return new StealthyAttackCapabilities(
-            unobservableEvents: cap.UnobservableEvents,
-            compromisedSensorInsertions: cap.VulnerableSensorInsertion,
-            compromisedSensorDeletions: cap.VulnerableSensorErasure,
-            compromisedSensorReplacements: repl,
-            compromisedActuators: cap.VulnerableActuatorEnablement,
-            canDisableCompromisedActuators: cap.VulnerableActuatorDisablement.Count > 0);
-    }
+    internal static StealthyAttackCapabilities ToStealthyCapabilities(MitmAttackCapabilities cap) =>
+        new StealthyAttackCapabilities(cap);
 }

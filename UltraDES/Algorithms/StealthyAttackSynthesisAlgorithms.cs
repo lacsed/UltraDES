@@ -28,9 +28,8 @@ public enum StealthyAttackMode
 /// attack-resilient supervisor synthesis.
 /// </summary>
 /// <remarks>
-/// References:
-/// L. Lin, R. Tai and R. Su, "Attack Synthesis in Supervisory Control of Discrete Event Systems", WODES 2026;
-/// D. Wang, J. Komenda and F. Lin, "Coordination Control of Discrete Event Systems under Cyber Attacks", arXiv:2309.11965, 2023/2026.
+/// Per-event capability sets for a single supervisor. For the distinction from the ALTER and
+/// coordination-control models in the literature, see <see cref="StealthyAttackSynthesisAlgorithms"/>.
 /// </remarks>
 public sealed class StealthyAttackCapabilities
 {
@@ -58,6 +57,19 @@ public sealed class StealthyAttackCapabilities
         CompromisedSensorReplacements = CyberAttackInternalHelpers.ToReadOnlyReplacementMap(compromisedSensorReplacements, nameof(compromisedSensorReplacements));
         CompromisedActuators = CyberAttackInternalHelpers.ToReadOnlyEventSet(compromisedActuators, nameof(compromisedActuators));
         CanDisableCompromisedActuators = canDisableCompromisedActuators;
+        DisableableActuators = canDisableCompromisedActuators ? CompromisedActuators : Array.Empty<AbstractEvent>();
+    }
+
+    // MITM capabilities already contain immutable, independently validated event sets.
+    internal StealthyAttackCapabilities(MitmAttackCapabilities capabilities)
+    {
+        UnobservableEvents = capabilities.UnobservableEvents;
+        CompromisedSensorInsertions = capabilities.VulnerableSensorInsertion;
+        CompromisedSensorDeletions = capabilities.VulnerableSensorErasure;
+        CompromisedSensorReplacements = capabilities.VulnerableSensorReplacements;
+        CompromisedActuators = capabilities.VulnerableActuatorEnablement;
+        DisableableActuators = capabilities.VulnerableActuatorDisablement;
+        CanDisableCompromisedActuators = DisableableActuators.Count != 0;
     }
 
     /// <summary>Gets the events unobservable to the supervisor.</summary>
@@ -77,6 +89,8 @@ public sealed class StealthyAttackCapabilities
 
     /// <summary>Gets a value indicating whether the attacker can also forcibly disable compromised actuators.</summary>
     public bool CanDisableCompromisedActuators { get; }
+
+    internal IReadOnlyCollection<AbstractEvent> DisableableActuators { get; }
 }
 
 /// <summary>
@@ -138,7 +152,7 @@ public sealed class ResilientSupervisorSynthesisResult
         Message = message;
     }
 
-    /// <summary>Gets a value indicating whether an attack-resilient supervisor exists and was synthesized.</summary>
+    /// <summary>Gets a value indicating whether the search found an attack-resilient supervisor.</summary>
     public bool Success { get; }
 
     /// <summary>Gets the synthesized resilient supervisor automaton, or <c>null</c> if synthesis failed.</summary>
@@ -158,9 +172,12 @@ public sealed class ResilientSupervisorSynthesisResult
 /// Implements stealthy sensor/actuator attack synthesis and game-based attack-resilient supervisor synthesis.
 /// </summary>
 /// <remarks>
-/// References:
-/// L. Lin, R. Tai and R. Su, "Attack Synthesis in Supervisory Control of Discrete Event Systems", WODES 2026;
-/// D. Wang, J. Komenda and F. Lin, "Coordination Control of Discrete Event Systems under Cyber Attacks", arXiv:2309.11965, 2023/2026.
+/// The single-supervisor searches here use event capabilities and an arena or belief states.
+/// Related work: F. Lin, R. Tai and R. Su, "Attack Synthesis in Supervisory Control of Discrete Event
+/// Systems", WODES 2026, pp. 319–324, doi:10.1109/WODES69290.2026.11598314, describes ALTER attack
+/// languages; F. Wang, J. Komenda and F. Lin, "Coordination Control of Discrete Event Systems under Cyber
+/// Attacks", arXiv:2309.11965 (2023, revised 2026), studies local supervisors in coordination control.
+/// Neither is cited as the source of this implementation.
 /// </remarks>
 public static class StealthyAttackSynthesisAlgorithms
 {
@@ -227,7 +244,8 @@ public static class StealthyAttackSynthesisAlgorithms
         var replMap = BuildReplacementIndexMap(sys, capabilities.CompromisedSensorReplacements);
 
         return mode == StealthyAttackMode.Guaranteed
-            ? SynthesizeGuaranteedAttack(sys, obs, insMask, delMask, actMask, replMap, capabilities.CanDisableCompromisedActuators)
+            ? SynthesizeGuaranteedAttack(sys, obs, insMask, delMask, actMask, replMap,
+                CyberAttackInternalHelpers.BuildEventMask(sys, capabilities.DisableableActuators))
             : SynthesizePossibilisticAttack(sys, obs, insMask, delMask, actMask, replMap);
     }
 
@@ -244,10 +262,16 @@ public static class StealthyAttackSynthesisAlgorithms
     /// </param>
     /// <param name="maxBeliefStates">Maximum number of belief states to explore before aborting (default 50,000).</param>
     /// <returns>
-    /// A <see cref="ResilientSupervisorSynthesisResult"/> containing the synthesized resilient supervisor when one exists.
+    /// A <see cref="ResilientSupervisorSynthesisResult"/> containing the synthesized supervisor on success.
     /// </returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="plant"/>, <paramref name="unsafeStates"/>, or <paramref name="capabilities"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="maxBeliefStates"/> is not positive.</exception>
+    /// <remarks>
+    /// At a belief state with at most six active optional controllable events, the search considers all
+    /// subsets. Above six, it tests only a heuristic subset of control decisions; synthesis is not
+    /// complete in that case. Failure does not establish that no resilient supervisor exists.
+    /// Randomized safety checks found no unsafe successful result; this is not a proof of soundness.
+    /// </remarks>
     public static ResilientSupervisorSynthesisResult SynthesizeAttackResilientSupervisor(
         this DFA plant,
         IEnumerable<AbstractState> unsafeStates,
@@ -438,7 +462,7 @@ public static class StealthyAttackSynthesisAlgorithms
         bool[] delMask,
         bool[] actMask,
         List<int>[] replMap,
-        bool canDisableCompromisedActuators)
+        bool[] disableMask)
     {
         // Build reachable stealthy arena
         var init = new ArenaState(0, 0, 0);
@@ -533,7 +557,7 @@ public static class StealthyAttackSynthesisAlgorithms
                     int nextP = kv.Value;
                     var ev = sys.Events[eIdx];
                     bool enabledBySup = sys.IsEnabledBySupervisor(cur.S, eIdx);
-                    bool canDisable = enabledBySup && ev.IsControllable && actMask[eIdx] && canDisableCompromisedActuators;
+                    bool canDisable = enabledBySup && ev.IsControllable && disableMask[eIdx];
                     bool canForceEnable = !enabledBySup && ev.IsControllable && actMask[eIdx];
 
                     if (!enabledBySup && !canForceEnable) continue;
