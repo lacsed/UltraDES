@@ -109,7 +109,7 @@ Zhong and Wonham introduced vocalization and Output Control Consistency (OCC); W
 - W. Qiu and R. Kumar, “Decentralized Failure Diagnosis of Discrete Event Systems”, IEEE Transactions on Automatic Control 51, 2006.
 - S. Genc and S. Lafortune, [“Predictability of event occurrences in partially-observed discrete-event systems”](https://doi.org/10.1016/j.automatica.2008.06.022), Automatica 45(2), 301–311, 2009.
 - L. K. Carvalho, J. C. Basilio and M. V. Moreira, [“Robust diagnosis of discrete event systems against intermittent loss of observations”](https://doi.org/10.1016/j.automatica.2012.06.042), Automatica 48(9), 2068–2078, 2012.
-- L. K. Carvalho, M. V. Moreira, J. C. Basilio and S. Lafortune, [“Robust diagnosis of discrete event systems against permanent loss of observations”](https://doi.org/10.1016/j.automatica.2012.09.017), Automatica 49(1), 223–231, 2013.
+- L. K. Carvalho, M. V. Moreira, J. C. Basilio and S. Lafortune, [“Robust diagnosis of discrete-event systems against permanent loss of observations”](https://doi.org/10.1016/j.automatica.2012.09.017), Automatica 49(1), 223–231, 2013.
 - L. K. Carvalho, M. V. Moreira and J. C. Basilio, [“Diagnosability of intermittent sensor faults in discrete event systems”](https://doi.org/10.1016/j.automatica.2017.01.017), Automatica 79, 315–325, 2017.
 - J. C. Basilio and G. M. O. Silva, [“A Diagnoser-Based Approach to Diagnosis and Diagnosability of Repeated Faults of Discrete-Event Systems”](https://doi.org/10.1109/TAC.2025.3546163), IEEE Transactions on Automatic Control 70(8), 5491–5498, 2025.
 - G. M. O. Silva and J. C. Basilio, [“Codiagnosability of Repeated Faults of Discrete Event Systems”](https://doi.org/10.1109/TCYB.2026.3756888), IEEE Transactions on Cybernetics, 2026.
