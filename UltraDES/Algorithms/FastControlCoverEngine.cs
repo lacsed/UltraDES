@@ -4,38 +4,26 @@ using System.Collections.Generic;
 namespace UltraDES;
 
 /// <summary>
-/// Pair-memoized control-cover engine implementing the O(n^2) supervisor reduction and localisation algorithm of
-/// Liu, Wu, Zhang, Cai and Cai (International Journal of Control 98(2), 2025).
+/// Pair-memoized backward propagation with rollback union-find for Su-Wonham (2004) control covers.
+/// Inspired by Liu, Wu, Zhang, Cai and Cai (International Journal of Control 98(2), 481-491, 2025,
+/// doi:10.1080/00207179.2024.2332518), not an implementation of their FLA pseudocode.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The engine receives a deterministic transition system whose nodes are supervisor states (or symbolic blocks) and,
-/// for every node, the set of target events it enables, the set of target events it disables, and optional marking
-/// requirements. It computes a control congruence by greedily merging classes, exactly as in the Su-Wonham control
-/// cover procedure, but it never repeats a control-consistency test.
+/// Direct conflicts seed a symmetric bit table. If two states cannot merge, neither can any two
+/// predecessors under a common event. Propagation uses immutable predecessor lists and queues a
+/// permanent state pair only once. Tentative roots aggregate decisions and force shared successors
+/// to agree. The cache is only an early rejection test: a missed inherited entry during speculation
+/// cannot hide a conflict because the entire successor closure is checked before commit.
 /// </para>
 /// <para>
-/// Two symmetric tables over the <em>current</em> classes are maintained:
-/// <list type="bullet">
-///   <item><description>
-///     a <b>non-mergeable</b> table storing class pairs that are known to be incompatible, either because they
-///     conflict directly (one enables a target event that the other disables, or their marking requirements differ)
-///     or because merging them would, through the congruence requirement, force an incompatible pair of successors;
-///   </description></item>
-///   <item><description>
-///     the predecessor lists of every class and event, which allow a newly discovered incompatibility to be pushed
-///     backwards: if <c>X</c> and <c>Y</c> are non-mergeable, then for every event <c>e</c> every predecessor of
-///     <c>X</c> under <c>e</c> is non-mergeable with every predecessor of <c>Y</c> under <c>e</c>.
-///   </description></item>
-/// </list>
-/// Incompatibilities are propagated backwards as soon as they are discovered (initially from the direct conflicts,
-/// later whenever a merge creates a new incompatibility between successor classes), so every class pair is declared
-/// non-mergeable at most once and a mergeability query is a single table lookup. Every pair of elements of the
-/// non-mergeable table is therefore examined a constant number of times over the whole run. All tables are bit sets
-/// indexed by node identifiers; when two classes are united, the absorbed identifier is redirected to the surviving
-/// one in every bit set, which costs O(n) per union and O(n^2) in total. With bit-parallel set operations the total
-/// running time is O(|Sigma| n^2 / w + n^2) for machine word size <c>w</c>, that is, quadratic in the number of
-/// nodes <c>n</c>, instead of the O(n^3) to O(n^4) behaviour of repeatedly re-exploring mergeability.
+/// With fixed machine words (w = 64), the non-repeated-rollback regime costs O(|Sigma| n^2 / w + n^2).
+/// This is a fixed-word bound, not a w-fold speedup of scalar event scans: each event has at most n^2
+/// predecessor products over all distinct destination pairs. At most n-1 committed unions scan n
+/// cache entries each, and inherited bits are inserted only once. Repeated rollback can instead
+/// require O(|Sigma| n^3) time: O(n^2) attempts, each forcing up to n-1 unions with alphabet-sized
+/// work and bounded rank on integer indices. See <see cref="FastLocalizationAlgorithmEngine"/> for
+/// the alternative with a quadratic worst-case bound in n.
 /// </para>
 /// </remarks>
 internal sealed class FastControlCoverEngine
@@ -54,7 +42,7 @@ internal sealed class FastControlCoverEngine
 
     private readonly int[] _parent;
     private readonly int[] _rank;
-    private readonly bool[] _alive;
+    private readonly List<int>[] _members;
 
     private readonly bool[][] _gEnables;
     private readonly bool[][] _gDisables;
@@ -62,14 +50,19 @@ internal sealed class FastControlCoverEngine
     private readonly bool[] _gMustNotMark;
     private bool[][] _gGroups;
     private readonly int[][] _gSucc;
-    private readonly ulong[][][] _pred;      // [root][event] bit set of predecessor roots
-    private readonly ulong[][] _nonMergeable; // [root] bit set of roots non-mergeable with root
+    private readonly List<int>[][] _pred;  // [state][event] original predecessors
+    private readonly ulong[][] _nonMergeable; // Permanent incompatibilities between original states
 
     private long _pairChecks;
     private long _cacheHits;
     private long _directConflicts;
     private long _propagated;
 
+    /// <summary>
+    /// Creates a Su-Wonham control-cover engine for supervisor states or symbolic blocks. Successor rows
+    /// use -1 for absent transitions. Decision columns describe localization targets. Optional marking
+    /// obligations are used by symbolic reduction; explicit reduction supplies M/T groups instead.
+    /// </summary>
     public FastControlCoverEngine(
         int nodeCount,
         int eventCount,
@@ -92,13 +85,13 @@ internal sealed class FastControlCoverEngine
 
         _parent = new int[_n];
         _rank = new int[_n];
-        _alive = new bool[_n];
+        _members = new List<int>[_n];
         _gEnables = new bool[_n][];
         _gDisables = new bool[_n][];
         _gMustMark = new bool[_n];
         _gMustNotMark = new bool[_n];
         _gSucc = new int[_n][];
-        _pred = new ulong[_n][][];
+        _pred = new List<int>[_n][];
         _nonMergeable = new ulong[_n][];
     }
 
@@ -136,23 +129,12 @@ internal sealed class FastControlCoverEngine
 
     private static void Set(ulong[] bits, int i) => bits[i >> 6] |= 1UL << (i & 63);
 
-    private static void Clear(ulong[] bits, int i) => bits[i >> 6] &= ~(1UL << (i & 63));
-
     // Undo log for tentative merges. Entry kinds:
     // 0 union (x = survivor, y = absorbed, z = 1 if rank[x] was incremented)
     // 1 enables[x][y] changed, 2 disables[x][y] changed, 3 mustMark[x], 4 mustNotMark[x], 5 group flag [x][y]
-    // 6 succ[x][y] changed from z, 7 bit y newly set in nonMergeable[x], 8 bit y newly set in pred[x][z]
+    // 6 succ[x][y] changed from z. No cache or propagation work is done speculatively.
     private readonly List<(byte Kind, int X, int Y, int Z)> _log = new List<(byte, int, int, int)>();
     private bool _logging;
-
-    private void SetLogged(ulong[] bits, int i, byte kind, int x, int z)
-    {
-        if (!Get(bits, i))
-        {
-            Set(bits, i);
-            if (_logging) _log.Add((kind, x, i, z));
-        }
-    }
 
     private void Rollback(int mark)
     {
@@ -163,7 +145,6 @@ internal sealed class FastControlCoverEngine
             {
                 case 0:
                     _parent[y] = y;
-                    _alive[y] = true;
                     if (z == 1) _rank[x]--;
                     break;
                 case 1: _gEnables[x][y] = false; break;
@@ -172,102 +153,48 @@ internal sealed class FastControlCoverEngine
                 case 4: _gMustNotMark[x] = false; break;
                 case 5: _gGroups[x][y] = false; break;
                 case 6: _gSucc[x][y] = z; break;
-                case 7: Clear(_nonMergeable[x], y); break;
-                case 8: Clear(_pred[x][z], y); break;
             }
         }
 
         _log.RemoveRange(mark, _log.Count - mark);
-        _queue.Clear();
     }
 
-    private readonly Queue<int> _queue = new Queue<int>();
+    private readonly Queue<(int X, int Y)> _queue = new();
 
-    /// <summary>Declares two distinct live roots non-mergeable and schedules backward propagation.</summary>
+    private void RecordPair(int x, int y)
+    {
+        Set(_nonMergeable[x], y);
+        Set(_nonMergeable[y], x);
+        _queue.Enqueue((x, y));
+    }
+
+    // Only called on a settled partition. Each class rectangle is either entirely set or entirely clear.
     private void MarkNonMergeable(int a, int b, bool direct)
     {
         a = Find(a);
         b = Find(b);
-        if (a == b) return;
-        if (Get(_nonMergeable[a], b)) return;
-        SetLogged(_nonMergeable[a], b, 7, a, 0);
-        SetLogged(_nonMergeable[b], a, 7, b, 0);
+        if (a == b || Get(_nonMergeable[a], b)) return;
         if (direct) _directConflicts++; else _propagated++;
-        _queue.Enqueue(a);
-        _queue.Enqueue(b);
+        foreach (var x in _members[a])
+        foreach (var y in _members[b])
+            RecordPair(x, y);
     }
 
     private void Propagate()
     {
         while (_queue.Count > 0)
         {
-            var x = Find(_queue.Dequeue());
-            var y = Find(_queue.Dequeue());
-            if (x == y) continue;
-
+            var (x, y) = _queue.Dequeue();
             for (var e = 0; e < _eventCount; e++)
             {
                 var px = _pred[x][e];
                 var py = _pred[y][e];
-                if (IsZero(px) || IsZero(py)) continue;
-
-                for (var w = 0; w < _words; w++)
-                {
-                    var bits = px[w];
-                    while (bits != 0)
-                    {
-                        var bit = TrailingZeroCount(bits);
-                        bits &= bits - 1;
-                        var p = Find((w << 6) + bit);
-                        MarkPredecessorsNonMergeable(p, py);
-                    }
-                }
+                if (px == null || py == null) continue;
+                foreach (var p in px)
+                foreach (var q in py)
+                    MarkNonMergeable(p, q, false);
             }
         }
-    }
-
-    private void MarkPredecessorsNonMergeable(int p, ulong[] predecessors)
-    {
-        for (var w = 0; w < _words; w++)
-        {
-            var bits = predecessors[w];
-            while (bits != 0)
-            {
-                var bit = TrailingZeroCount(bits);
-                bits &= bits - 1;
-                var q = Find((w << 6) + bit);
-                if (p == q) continue;
-                if (Get(_nonMergeable[p], q)) continue;
-                SetLogged(_nonMergeable[p], q, 7, p, 0);
-                SetLogged(_nonMergeable[q], p, 7, q, 0);
-                _propagated++;
-                _queue.Enqueue(p);
-                _queue.Enqueue(q);
-            }
-        }
-    }
-
-    private bool IsZero(ulong[] bits)
-    {
-        for (var w = 0; w < _words; w++)
-            if (bits[w] != 0) return false;
-        return true;
-    }
-
-    private static int TrailingZeroCount(ulong value)
-    {
-#if NET8_0_OR_GREATER
-        return System.Numerics.BitOperations.TrailingZeroCount(value);
-#else
-        var count = 0;
-        if ((value & 0xFFFFFFFFUL) == 0) { value >>= 32; count += 32; }
-        if ((value & 0xFFFFUL) == 0) { value >>= 16; count += 16; }
-        if ((value & 0xFFUL) == 0) { value >>= 8; count += 8; }
-        if ((value & 0xFUL) == 0) { value >>= 4; count += 4; }
-        if ((value & 0x3UL) == 0) { value >>= 2; count += 2; }
-        if ((value & 0x1UL) == 0) { count += 1; }
-        return count;
-#endif
     }
 
     private bool DirectConflict(int a, int b)
@@ -296,10 +223,10 @@ internal sealed class FastControlCoverEngine
     }
 
     /// <summary>
-    /// Unites root <paramref name="b"/> into root <paramref name="a"/> (union by rank) and redirects the absorbed
-    /// identifier to the survivor in every bit set and successor entry.
+    /// Tentatively combines control, marking and successor rows by rank. Defer cache inheritance and
+    /// predecessor propagation until commit, so failed unions cost only one scan of the alphabet.
     /// </summary>
-    private int Unite(int a, int b)
+    private void Unite(int a, int b)
     {
         if (_rank[a] < _rank[b]) (a, b) = (b, a);
 
@@ -347,7 +274,7 @@ internal sealed class FastControlCoverEngine
             }
         }
 
-        // Successors and predecessors.
+        // Successors are resolved through Find when used, not redirected across the entire graph.
         for (var e = 0; e < _eventCount; e++)
         {
             if (_gSucc[a][e] < 0 && _gSucc[b][e] >= 0)
@@ -355,147 +282,40 @@ internal sealed class FastControlCoverEngine
                 if (_logging) _log.Add((6, a, e, -1));
                 _gSucc[a][e] = _gSucc[b][e];
             }
-
-            var pa = _pred[a][e];
-            var pb = _pred[b][e];
-            for (var w = 0; w < _words; w++)
-            {
-                var add = pb[w] & ~pa[w];
-                if (add == 0) continue;
-                pa[w] |= add;
-                if (_logging)
-                {
-                    var bits = add;
-                    while (bits != 0)
-                    {
-                        var bit = TrailingZeroCount(bits);
-                        bits &= bits - 1;
-                        _log.Add((8, a, (w << 6) + bit, e));
-                    }
-                }
-            }
-        }
-
-        // Non-mergeable entries of the absorbed class are inherited.
-        var na = _nonMergeable[a];
-        var nb = _nonMergeable[b];
-        for (var w = 0; w < _words; w++)
-        {
-            var add = nb[w] & ~na[w];
-            if (add == 0) continue;
-            na[w] |= add;
-            if (_logging)
-            {
-                var bits = add;
-                while (bits != 0)
-                {
-                    var bit = TrailingZeroCount(bits);
-                    bits &= bits - 1;
-                    _log.Add((7, a, (w << 6) + bit, 0));
-                }
-            }
         }
 
         _parent[b] = a;
-        _alive[b] = false;
         var rankIncreased = _rank[a] == _rank[b];
         if (rankIncreased) _rank[a]++;
         if (_logging) _log.Add((0, a, b, rankIncreased ? 1 : 0));
 
-        // Redirect b -> a everywhere, and keep successors canonical.
-        for (var i = 0; i < _n; i++)
-        {
-            if (!_alive[i]) continue;
-            var row = _nonMergeable[i];
-            if (Get(row, b)) SetLogged(row, a, 7, i, 0);
-            var succ = _gSucc[i];
-            for (var e = 0; e < _eventCount; e++)
-            {
-                var s = succ[e];
-                if (s >= 0)
-                {
-                    s = Find(s);
-                    if (s != succ[e])
-                    {
-                        if (_logging) _log.Add((6, i, e, succ[e]));
-                        succ[e] = s;
-                    }
-                }
-
-                var pred = _pred[i][e];
-                if (Get(pred, b)) SetLogged(pred, a, 8, i, e);
-            }
-        }
-
-        // Incompatibilities inherited from the absorbed class are new for the survivor: schedule
-        // their backward propagation to predecessor classes.
-        for (var z = 0; z < _n; z++)
-        {
-            if (!_alive[z] || z == a) continue;
-            if (Get(_nonMergeable[a], z))
-            {
-                _queue.Enqueue(a);
-                _queue.Enqueue(z);
-            }
-        }
-
-        // Successors of the new class may themselves have been united earlier in the same closure.
-        for (var e = 0; e < _eventCount; e++)
-        {
-            var s = _gSucc[a][e];
-            if (s >= 0)
-            {
-                var f = Find(s);
-                if (f != s)
-                {
-                    if (_logging) _log.Add((6, a, e, s));
-                    _gSucc[a][e] = f;
-                }
-            }
-        }
-
-        return a;
+        _touched.Add((a, b));
     }
+
+    private readonly List<(int Kept, int Absorbed)> _touched = new();
 
     /// <summary>
-    /// After classes were united, checks the surviving roots touched by the unions against all other classes for
-    /// newly created direct conflicts or successor incompatibilities.
+    /// Replays committed unions in order. At each step rows are uniform on the current member lists.
+    /// Expand only the missing side of a conflict, including all its original predecessors. Direct
+    /// conflicts distribute over union, so no additional direct conflict scan is needed.
     /// </summary>
-    private void RefreshAfterMerge(List<int> touched)
+    private void RefreshAfterMerge(List<(int Kept, int Absorbed)> touched)
     {
-        foreach (var t0 in touched)
+        foreach (var (a, b) in touched)
         {
-            var a = Find(t0);
-            if (!_alive[a]) continue;
             for (var z = 0; z < _n; z++)
             {
-                if (!_alive[z] || z == a) continue;
-                if (Get(_nonMergeable[a], z)) continue;
-
-                var conflict = DirectConflict(a, z);
-                if (!conflict)
-                {
-                    for (var e = 0; e < _eventCount; e++)
-                    {
-                        var sa = _gSucc[a][e];
-                        var sz = _gSucc[z][e];
-                        if (sa < 0 || sz < 0 || sa == sz) continue;
-                        if (Get(_nonMergeable[sa], sz))
-                        {
-                            conflict = true;
-                            break;
-                        }
-                    }
-                }
-
-                if (conflict) MarkNonMergeable(a, z, false);
+                var left = Get(_nonMergeable[a], z);
+                if (left == Get(_nonMergeable[b], z)) continue;
+                foreach (var x in _members[left ? b : a]) RecordPair(x, z);
             }
+            _members[a].AddRange(_members[b]);
+            _members[b].Clear();
         }
 
+        for (var i = 0; i < _n; i++) _parent[i] = Find(i);
         Propagate();
     }
-
-    private readonly List<int> _touched = new List<int>();
 
     /// <summary>
     /// Evaluates the congruence closure of merging roots <paramref name="a"/> and <paramref name="b"/> tentatively.
@@ -534,11 +354,7 @@ internal sealed class FastControlCoverEngine
                 if (du >= 0 && dv >= 0 && du != dv) stack.Push((du, dv));
             }
 
-            var kept = Unite(ru, rv);
-            _touched.Add(kept);
-
-            // Newly inherited incompatibilities of the united class may make it directly incompatible with others.
-            RefreshTouchedClass(kept);
+            Unite(ru, rv);
         }
 
         _logging = false;
@@ -556,24 +372,7 @@ internal sealed class FastControlCoverEngine
     }
 
     /// <summary>
-    /// Checks the class <paramref name="kept"/> against all other live classes for direct conflicts created by the
-    /// union, recording and scheduling them for backward propagation.
-    /// </summary>
-    private void RefreshTouchedClass(int kept)
-    {
-        var a = Find(kept);
-        for (var z = 0; z < _n; z++)
-        {
-            if (!_alive[z] || z == a) continue;
-            if (Get(_nonMergeable[a], z)) continue;
-            if (DirectConflict(a, z)) MarkNonMergeable(a, z, false);
-        }
-
-        Propagate();
-    }
-
-    /// <summary>
-    /// Computes the control cover.
+    /// Computes the Su-Wonham (2004) control cover.
     /// </summary>
     /// <param name="order">Order in which candidate classes are considered.</param>
     /// <param name="classCount">Receives the number of classes in the computed cover.</param>
@@ -584,7 +383,7 @@ internal sealed class FastControlCoverEngine
         {
             _parent[i] = i;
             _rank[i] = 0;
-            _alive[i] = true;
+            _members[i] = new List<int> { i };
             _gEnables[i] = (bool[])_enables[i].Clone();
             _gDisables[i] = (bool[])_disables[i].Clone();
             _gMustMark[i] = _enforceMarking && _mustMark[i];
@@ -596,8 +395,7 @@ internal sealed class FastControlCoverEngine
                 _gGroups ??= new bool[_n][];
                 _gGroups[i] = (bool[])_markingGroups[i].Clone();
             }
-            _pred[i] = new ulong[_eventCount][];
-            for (var e = 0; e < _eventCount; e++) _pred[i][e] = new ulong[_words];
+            _pred[i] = new List<int>[_eventCount];
         }
 
         for (var i = 0; i < _n; i++)
@@ -605,7 +403,7 @@ internal sealed class FastControlCoverEngine
             for (var e = 0; e < _eventCount; e++)
             {
                 var d = _succ[i][e];
-                if (d >= 0) Set(_pred[d][e], i);
+                if (d >= 0) (_pred[d][e] ??= new List<int>()).Add(i);
             }
         }
 

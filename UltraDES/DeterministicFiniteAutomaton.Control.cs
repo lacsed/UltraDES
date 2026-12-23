@@ -1255,6 +1255,11 @@ partial class DeterministicFiniteAutomaton
     /// </exception>
     /// <remarks>
     /// <para>
+    /// Standard SCT assumes Sigma_S is a subset of Sigma_G. If not, the first input agent (if any)
+    /// also retains all supervisor-only events, even pure self-loops. The plant stutters on them,
+    /// so they are disabled exactly where the supervisor has no transition (Cai and Wonham, 2010).
+    /// </para>
+    /// <para>
     /// For each agent G_k in <paramref name="agents"/> (processed in parallel with concurrency controlled by
     /// <see cref="Multicore"/>), runs the control-cover reduction algorithm of
     /// <see cref="ReduceSupervisor(DeterministicFiniteAutomaton, DeterministicFiniteAutomaton, long)"/> with the
@@ -1277,11 +1282,20 @@ partial class DeterministicFiniteAutomaton
     /// </remarks>
     public static IEnumerable<DFA> LocalizeSupervisor(DFA globalPlant, DFA supervisor, IEnumerable<DFA> agents, long maxIt = long.MaxValue)
     {
-        return agents.AsParallel().WithDegreeOfParallelism(NumberOfThreads).Select(Gk =>
+        var extras = supervisor.Events.Except(globalPlant.Events).ToArray();
+        DFA Localize(DFA agent, bool includeExtras)
         {
-            var (trans, initial, alphabet) = Reduction(globalPlant, supervisor, Gk.Events.ToSet(), maxIt);
-            return new DFA(trans, initial, $"LOC({supervisor.Name}, ({Gk.Name}))", alphabet);
-        }).ToArray();
+            var targets = agent.Events.ToSet();
+            if (includeExtras) targets.UnionWith(extras);
+            var (trans, initial, alphabet) = Reduction(globalPlant, supervisor, targets, maxIt);
+            return new DFA(trans, initial, $"LOC({supervisor.Name}, ({agent.Name}))", alphabet);
+        }
+
+        if (extras.Length == 0)
+            return agents.AsParallel().WithDegreeOfParallelism(NumberOfThreads).Select(agent => Localize(agent, false)).ToArray();
+
+        return agents.Select((agent, index) => (agent, index)).AsParallel().WithDegreeOfParallelism(NumberOfThreads)
+            .Select(item => Localize(item.agent, item.index == 0)).ToArray();
     }
 
     /// <summary>
@@ -1535,7 +1549,8 @@ partial class DeterministicFiniteAutomaton
         foreach (var q in transS.Keys) pairs.TryAdd(q, Array.Empty<AbstractState>());
 
         var E = transS.ToDictionary(k => k.Key, k => new HashSet<AbstractEvent>(k.Value.Select(t => t.Trigger)));
-        var D = transS.ToDictionary(k => k.Key, k => events.Where(e => k.Value.All(t => t.Trigger != e) && pairs[k.Key].Any(qp => transP[qp].Any(t => t.Trigger == e))).ToSet());
+        var D = transS.ToDictionary(k => k.Key, k => events.Where(e => k.Value.All(t => t.Trigger != e) &&
+            (eventsS.Contains(e) || pairs[k.Key].Any(qp => transP[qp].Any(t => t.Trigger == e)))).ToSet());
         var M = transS.ToDictionary(k => k.Key, k => k.Key.IsMarked);
         var T = pairs.ToDictionary(k => k.Key, k => k.Value.Any(qp => qp.IsMarked));
 
@@ -1632,7 +1647,9 @@ partial class DeterministicFiniteAutomaton
         var cover = C.Distinct().ToArray();
         var snum = 0;
         var cover2state = cover.OrderBy(x => x.Contains(stateIdx[S.InitialState]) ? 0 : 1)
-            .ToDictionary(set => set, set => new State($"{snum++}", set.Any(q => states[q].IsMarked) ? Marking.Marked : Marking.Unmarked));
+            .ToDictionary(set => set, set => new State($"{snum++}", set.Any(q => states[q].IsMarked) &&
+                (!localizing || eventsS.Length == 0 || !set.Any(q => T[states[q]] && !M[states[q]]))
+                ? Marking.Marked : Marking.Unmarked));
 
         var trans = transS.SelectMany(k => k.Value)
             .Select(t => new Transition(cover2state[C[stateIdx[t.Origin]]], t.Trigger, cover2state[C[stateIdx[t.Destination]]]))

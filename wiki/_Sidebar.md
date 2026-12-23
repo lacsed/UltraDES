@@ -30,7 +30,7 @@
 - [CIF Models](CIF-Models)
 - [Symbolic BDD Synthesis](Symbolic-BDD-Synthesis)
 - [Symbolic Supervisor Reduction](Symbolic-Supervisor-Reduction)
-- [Fast Supervisor Reduction (O(n²))](Fast-Supervisor-Reduction)
+- [Fast Supervisor Reduction](Fast-Supervisor-Reduction)
 
 ### Petri Nets & Stochastic Models
 

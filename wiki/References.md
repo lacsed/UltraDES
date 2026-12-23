@@ -24,7 +24,7 @@ For a first course, start with Cassandras and Lafortune. For the question of how
 - W. M. Wonham and P. J. Ramadge, [“Modular supervisory control of discrete-event systems”](https://doi.org/10.1007/BF02551233), Mathematics of Control, Signals, and Systems 1(1), 13–30, 1988.
 - M. H. de Queiroz and J. E. R. Cury, [“Modular Supervisory Control of Large Scale Discrete Event Systems”](https://doi.org/10.1007/978-1-4615-4493-7_10), in Discrete Event Systems: Analysis and Control (WODES 2000), Kluwer, 103–110, 2000.
 - R. Su and W. M. Wonham, [“Supervisor Reduction for Discrete-Event Systems”](https://doi.org/10.1023/B:DISC.0000005009.40749.b6), Discrete Event Dynamic Systems 14(1), 31–53, 2004.
-- K. Cai and W. M. Wonham, [“Supervisor Localization: A Top-Down Approach to Distributed Control of Discrete-Event Systems”](https://doi.org/10.1109/TAC.2009.2039238), IEEE Transactions on Automatic Control 55(3), 605–618, 2010.
+- K. Cai and W. M. Wonham, [“Supervisor Localization: A Top-Down Approach to Distributed Control of Discrete-Event Systems”](https://doi.org/10.1109/TAC.2009.2039237), IEEE Transactions on Automatic Control 55(3), 605–618, 2010.
 - R. Su, J. H. van Schuppen and J. E. Rooda, [“Aggregative Synthesis of Distributed Supervisors Based on Automaton Abstraction”](https://doi.org/10.1109/TAC.2010.2042342), IEEE Transactions on Automatic Control 55(7), 1627–1640, 2010.
 - Y. Liu, L. Wu, R. Zhang, Z. Cai and K. Cai, [“A new algorithm for supervisor reduction/localisation of discrete-event systems”](https://doi.org/10.1080/00207179.2024.2332518), International Journal of Control 98(2), 481–491, 2025.
 
