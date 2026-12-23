@@ -7,8 +7,7 @@ using DFA = DeterministicFiniteAutomaton;
 public partial class DeterministicFiniteAutomaton
 {
     /// <summary>
-    /// Reduces <paramref name="supervisor"/> with respect to <paramref name="plant"/> using the pair-memoized O(n^2)
-    /// control-cover algorithm of Liu, Wu, Zhang, Cai and Cai (International Journal of Control 98(2), 2025).
+    /// Reduces <paramref name="supervisor"/> with respect to <paramref name="plant"/> using a Su-Wonham (2004) control cover.
     /// </summary>
     /// <param name="plant">The plant automaton. Must not be <c>null</c> or empty.</param>
     /// <param name="supervisor">The supervisor automaton. Must not be <c>null</c> or empty.</param>
@@ -21,18 +20,18 @@ public partial class DeterministicFiniteAutomaton
     /// <exception cref="System.ArgumentNullException"><paramref name="plant"/> or <paramref name="supervisor"/> is <c>null</c>.</exception>
     /// <exception cref="System.InvalidOperationException"><paramref name="plant"/> or <paramref name="supervisor"/> is empty.</exception>
     /// <remarks>
-    /// Unlike <see cref="ReduceSupervisor(DeterministicFiniteAutomaton, DeterministicFiniteAutomaton, long)"/>, whose
-    /// signature and behaviour are unchanged, this method never repeats a control-consistency test: confirmed
-    /// non-mergeable class pairs are stored in a table and propagated backwards through predecessor classes.
+    /// The default is backward propagation with rollback union-find, inspired by Liu, Wu, Zhang, Cai and Cai
+    /// (IJC 98(2), 481-491, 2025, doi:10.1080/00207179.2024.2332518), not their FLA pseudocode. Select
+    /// <see cref="FastControlCoverAlgorithm.FastLocalizationAlgorithm"/> for corrected Algorithm 1 with
+    /// O(|Sigma| n^2) worst-case cover time; repeated rollback can cost O(|Sigma| n^3) by default.
     /// See <see cref="FastSupervisorReductionAlgorithms.ReduceSupervisorFast"/>.
     /// </remarks>
     public static FastSupervisorReductionResult ReduceSupervisorFast(DFA plant, DFA supervisor, FastSupervisorReductionOptions options = null) =>
         FastSupervisorReductionAlgorithms.ReduceSupervisorFast(plant, supervisor, options);
 
     /// <summary>
-    /// Localises <paramref name="supervisor"/> with respect to <paramref name="plant"/> using the pair-memoized O(n^2)
-    /// control-cover algorithm, producing one controller per controllable event by default (Cai and Wonham, 2010,
-    /// accelerated by Liu, Wu, Zhang, Cai and Cai, 2025).
+    /// Localises <paramref name="supervisor"/> with respect to <paramref name="plant"/> using the selected control cover,
+    /// by default per controllable event as in Cai and Wonham (2010).
     /// </summary>
     /// <param name="plant">The global plant automaton. Must not be <c>null</c> or empty.</param>
     /// <param name="supervisor">The supervisor automaton. Must not be <c>null</c> or empty.</param>
@@ -48,7 +47,11 @@ public partial class DeterministicFiniteAutomaton
     /// <exception cref="System.ArgumentNullException"><paramref name="plant"/> or <paramref name="supervisor"/> is <c>null</c>.</exception>
     /// <exception cref="System.ArgumentException">Per-agent localisation was requested without agents, or a target event is invalid.</exception>
     /// <exception cref="System.InvalidOperationException"><paramref name="plant"/> or <paramref name="supervisor"/> is empty.</exception>
-    /// <remarks>See <see cref="FastSupervisorReductionAlgorithms.LocalizeSupervisorFast"/>.</remarks>
+    /// <remarks>
+    /// Standard SCT assumes Sigma_S is a subset of Sigma_G. Supervisor-only events are retained by
+    /// one additional controller in AllControllers or folded into the first agent, when present.
+    /// See <see cref="FastSupervisorReductionAlgorithms.LocalizeSupervisorFast"/>.
+    /// </remarks>
     public static FastSupervisorLocalizationResult LocalizeSupervisorFast(DFA plant, DFA supervisor, FastSupervisorReductionOptions options = null) =>
         FastSupervisorReductionAlgorithms.LocalizeSupervisorFast(plant, supervisor, options);
 }
