@@ -10,6 +10,249 @@ namespace UltraDES.Tests;
 [Trait("Area", "PrognosisAndActiveDiagnosis")]
 public class FaultPrognosisAndActiveDiagnosisTests
 {
+    private static State[] MarkedStates(int count) =>
+        Enumerable.Range(0, count).Select(i => new State($"q{i}", Marking.Marked)).ToArray();
+
+    private static DFA CheckPrognosis(DFA plant, AbstractEvent fault, AbstractEvent[] observable, bool nonBlocking = false)
+    {
+        var faults = new[] { fault };
+        Assert.False(plant.IsPredictable(faults, observable, out _));
+        var supervisor = plant.SynthesizeActivePrognosableSupervisor(faults, observable, nonBlocking);
+        Assert.True(supervisor.Size > 0);
+        Assert.True(supervisor.IsControllable(plant));
+        Assert.True(plant.IsNormal(supervisor, observable, out _));
+        Assert.True(supervisor.IsPredictable(faults, observable, out _));
+        return supervisor;
+    }
+
+    [Fact]
+    public void ActivePrognosis_CE1_DisablesDeadlockInsteadOfRejectingInitialEstimate()
+    {
+        var b = new Event("b", Controllability.Controllable);
+        var f = new Event("f", Controllability.Uncontrollable);
+        var q = MarkedStates(2);
+        var plant = new DFA(new Transition[] { (q[0], b, q[1]), (q[0], f, q[1]) }, q[0], "CE1");
+
+        var sup = CheckPrognosis(plant, f, new[] { b });
+
+        Assert.True(sup.TryExecute(new[] { f }, out _));
+        Assert.False(sup.TryExecute(new[] { b }, out _));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ActivePrognosis_CE2_DrainsObligationAcrossUncontrollableSteps(bool live)
+    {
+        var a = new Event("a", Controllability.Controllable);
+        var c = new Event("c", Controllability.Uncontrollable);
+        var u = new Event("u", Controllability.Uncontrollable);
+        var f = new Event("f", Controllability.Uncontrollable);
+        var q = MarkedStates(5);
+        var edges = new List<Transition>
+        {
+            (q[0], c, q[2]), (q[0], u, q[3]), (q[2], a, q[2]), (q[2], c, q[3]),
+            (q[3], f, live ? q[4] : q[3])
+        };
+        if (live) edges.Add((q[4], c, q[4]));
+        var plant = new DFA(edges, q[0], live ? "G_2live" : "CE2");
+
+        var sup = CheckPrognosis(plant, f, new[] { a, c }, nonBlocking: live);
+
+        Assert.True(sup.TryExecute(new[] { u, f }, out _));
+        Assert.True(sup.TryExecute(new[] { c, c, f }, out _));
+        // Only in the live plant can c also follow u f. The first a then rules out
+        // faulted q4, crossing SCCs; another a would loop on the pending estimate.
+        Assert.Equal(live, sup.TryExecute(new[] { c, a }, out _));
+        Assert.False(sup.TryExecute(new[] { c, a, a }, out _));
+        Assert.True(sup.TryExecute(new[] { u, f, live ? c : f }, out _));
+    }
+
+    [Fact]
+    public void ActivePrognosis_CE3_KeepsEntryAndDisablesReturnToDeadlockRisk()
+    {
+        var a = new Event("a", Controllability.Uncontrollable);
+        var b = new Event("b", Controllability.Controllable);
+        var c = new Event("c", Controllability.Controllable);
+        var u = new Event("u", Controllability.Uncontrollable);
+        var f = new Event("f", Controllability.Uncontrollable);
+        var q = MarkedStates(4);
+        var plant = new DFA(new Transition[]
+        {
+            (q[0], a, q[3]), (q[0], b, q[1]), (q[0], c, q[2]), (q[0], u, q[2]),
+            (q[1], b, q[0]), (q[1], f, q[2]), (q[2], a, q[0])
+        }, q[0], "CE3");
+
+        var sup = CheckPrognosis(plant, f, new[] { a, b, c });
+
+        Assert.True(sup.TryExecute(new[] { b, f }, out _));
+        Assert.False(sup.TryExecute(new[] { b, b }, out _));
+    }
+
+    [Fact]
+    public void ActivePrognosis_CE4_KeepsPreBoundaryLoopAndFaultEntry()
+    {
+        var a = new Event("a", Controllability.Controllable);
+        var c = new Event("c", Controllability.Controllable);
+        var u = new Event("u", Controllability.Uncontrollable);
+        var f = new Event("f", Controllability.Uncontrollable);
+        var q = MarkedStates(3);
+        var plant = new DFA(new Transition[]
+        {
+            (q[0], a, q[1]), (q[0], c, q[0]), (q[0], u, q[2]), (q[1], c, q[1]), (q[1], f, q[0])
+        }, q[0], "CE4");
+
+        var sup = CheckPrognosis(plant, f, new[] { a, c }, nonBlocking: true);
+
+        Assert.True(sup.TryExecute(new[] { a, f }, out _));
+        Assert.True(sup.TryExecute(new[] { c, c, a, f }, out _));
+        Assert.False(sup.TryExecute(new[] { a, c }, out _));
+    }
+
+    [Fact]
+    public void ActivePrognosis_EqualRankPendingStates_KeepsCrossSccEdgeAndDisablesLoops()
+    {
+        var a = new Event("a", Controllability.Controllable);
+        var b = new Event("b", Controllability.Controllable);
+        var c = new Event("c", Controllability.Controllable);
+        var f = new Event("f", Controllability.Uncontrollable);
+        var q = MarkedStates(2);
+        var plant = new DFA(new Transition[]
+        {
+            (q[0], a, q[1]), (q[0], c, q[0]), (q[0], f, q[0]), (q[1], b, q[1]), (q[1], f, q[1])
+        }, q[0], "EqualRank");
+
+        var sup = CheckPrognosis(plant, f, new[] { a, b, c });
+
+        Assert.True(sup.TryExecute(new[] { a }, out var afterA));
+        Assert.True(sup.TryExecute(new[] { a, f }, out var afterFault));
+        Assert.Equal(afterA, afterFault);
+        Assert.False(sup.TryExecute(new[] { c }, out _));
+        Assert.False(sup.TryExecute(new[] { a, b }, out _));
+    }
+
+    [Fact]
+    public void ActiveDiagnosis_D1_PreservesExitUntilPostFaultBound()
+    {
+        var a = new Event("a", Controllability.Controllable);
+        var b = new Event("b", Controllability.Controllable);
+        var c = new Event("c", Controllability.Uncontrollable);
+        var u = new Event("u", Controllability.Uncontrollable);
+        var f = new Event("f", Controllability.Uncontrollable);
+        var q = MarkedStates(7);
+        var plant = new DFA(new Transition[]
+        {
+            (q[0], u, q[1]), (q[0], f, q[2]), (q[1], a, q[3]), (q[3], b, q[1]),
+            (q[2], a, q[4]), (q[4], b, q[2]), (q[3], c, q[5]), (q[4], c, q[6])
+        }, q[0], "D1");
+        var obs = new[] { a, b, c };
+        var hidden = new[] { u, f };
+        var faults = new[] { f };
+        Assert.Null(plant.ComputeDiagnosisDelay(faults, hidden, out _));
+
+        var sup = plant.SynthesizeActiveDiagnosableSupervisor(faults, obs, nonBlocking: false);
+
+        Assert.True(sup.Size > 0);
+        Assert.True(sup.IsControllable(plant));
+        Assert.True(plant.IsNormal(sup, obs, out _));
+        Assert.NotNull(sup.ComputeDiagnosisDelay(faults, hidden, out _));
+        Assert.True(sup.TryExecute(new[] { u, a, c }, out _));
+        // The four estimates are initial, after a, after ab, and after ac. After aba,
+        // uncontrollable c would keep the estimate uncertain at the fourth step.
+        Assert.True(sup.TryExecute(new[] { f, a, b }, out _));
+        Assert.False(sup.TryExecute(new[] { f, a, b, a }, out _));
+    }
+
+    [Fact]
+    public void ActiveDiagnosis_FreshFaultAfterNormalLoop_ResetsDelayDuringSynthesis()
+    {
+        var a = new Event("a", Controllability.Uncontrollable);
+        var b = new Event("b", Controllability.Controllable);
+        var f = new Event("f", Controllability.Uncontrollable);
+        var q = MarkedStates(4);
+        var plant = new DFA(new Transition[]
+        {
+            (q[0], a, q[0]), (q[0], f, q[1]), (q[0], b, q[2]), (q[1], b, q[3]),
+            (q[2], b, q[2]), (q[3], b, q[3])
+        }, q[0], "FreshFault");
+
+        var sup = plant.SynthesizeActiveDiagnosableSupervisor(new[] { f }, new[] { a, b }, false);
+
+        // With two estimates, only the second ambiguous post-fault b is forbidden.
+        Assert.True(sup.TryExecute(new[] { a, a, a, f, b }, out _));
+        Assert.False(sup.TryExecute(new[] { f, b, b }, out _));
+        Assert.NotNull(sup.ComputeDiagnosisDelay(new[] { f }, new[] { f }, out _));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ActivePrognosis_ObservableFault_RequiresWinningFullEstimate(bool controllable)
+    {
+        var a = new Event("a", Controllability.Uncontrollable);
+        var f = new Event("f", controllable ? Controllability.Controllable : Controllability.Uncontrollable);
+        var q = MarkedStates(2);
+        var plant = new DFA(new Transition[] { (q[0], a, q[0]), (q[0], f, q[1]) }, q[0], "VisibleFault");
+
+        var sup = plant.SynthesizeActivePrognosableSupervisor(new[] { f }, new[] { a, f }, false);
+
+        if (!controllable) Assert.Equal(0, sup.Size);
+        else
+        {
+            Assert.True(sup.TryExecute(new[] { a, a }, out _));
+            Assert.False(sup.TryExecute(new[] { f }, out _));
+            Assert.True(sup.IsPredictable(new[] { f }, new[] { a, f }, out _));
+        }
+    }
+
+    [Fact]
+    public void ActivePrognosis_OptionalFaultWithWinningEstimate_DisablesCompetingLoop()
+    {
+        var a = new Event("a", Controllability.Controllable);
+        var f = new Event("f", Controllability.Controllable);
+        var q = MarkedStates(2);
+        var plant = new DFA(new Transition[] { (q[0], a, q[0]), (q[0], f, q[1]) }, q[0], "OptionalFault");
+
+        var sup = CheckPrognosis(plant, f, new[] { a, f });
+
+        Assert.True(sup.TryExecute(new[] { f }, out _));
+        Assert.False(sup.TryExecute(new[] { a }, out _));
+    }
+
+    [Fact]
+    public void ActiveDiagnosis_NormalLoopBeforeFault_PreservesEntireLanguage()
+    {
+        var a = new Event("a", Controllability.Uncontrollable);
+        var b = new Event("b", Controllability.Uncontrollable);
+        var f = new Event("f", Controllability.Uncontrollable);
+        var q = MarkedStates(3);
+        var plant = new DFA(new Transition[]
+        {
+            (q[0], a, q[0]), (q[0], f, q[1]), (q[1], b, q[2]), (q[2], b, q[2])
+        }, q[0], "NormalLoop");
+        Assert.NotNull(plant.ComputeDiagnosisDelay(new[] { f }, new[] { f }, out _));
+
+        var sup = plant.SynthesizeActiveDiagnosableSupervisor(new[] { f }, new[] { a, b });
+
+        Assert.True(plant.IsGeneratedLanguageEquivalent(sup));
+    }
+
+    [Fact]
+    public void ActiveSynthesis_UnavoidableHiddenCycles_ReturnsEmptyForBothProperties()
+    {
+        var u = new Event("u", Controllability.Uncontrollable);
+        var f = new Event("f", Controllability.Uncontrollable);
+        var q = MarkedStates(2);
+        var plant = new DFA(new Transition[]
+        {
+            (q[0], u, q[0]), (q[0], f, q[1]), (q[1], u, q[1])
+        }, q[0], "HiddenCycles");
+        var obs = Array.Empty<AbstractEvent>();
+
+        Assert.Equal(0, plant.SynthesizeActivePrognosableSupervisor(new[] { f }, obs, false).Size);
+        Assert.Equal(0, plant.SynthesizeActiveDiagnosableSupervisor(new[] { f }, obs, false).Size);
+    }
+
     [Fact]
     public void ClassifyPrognosisStates_PartitionsNonFaultyStatesIntoBoundaryIndicatorAndNonIndicator()
     {

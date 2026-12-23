@@ -114,7 +114,7 @@ Zhong and Wonham introduced vocalization and Output Control Consistency (OCC); W
 - J. C. Basilio and G. M. O. Silva, [“A Diagnoser-Based Approach to Diagnosis and Diagnosability of Repeated Faults of Discrete-Event Systems”](https://doi.org/10.1109/TAC.2025.3546163), IEEE Transactions on Automatic Control 70(8), 5491–5498, 2025.
 - G. M. O. Silva and J. C. Basilio, [“Codiagnosability of Repeated Faults of Discrete Event Systems”](https://doi.org/10.1109/TCYB.2026.3756888), IEEE Transactions on Cybernetics, 2026.
 - R. J. Barcelos and J. C. Basilio, [“Disjunctive fault prediction of decentralized discrete event systems: Verification, predictor design and K-copredictability”](https://doi.org/10.1016/j.automatica.2022.110769), Automatica 148, 110769, 2023.
-- S. Miao, P. Jancar, J. Komenda, T. Masopust, A. Lai and Y. Ji, “Weak Prognosability of Discrete Event Systems”, WODES 2026.
+- S. Miao, P. Jancar, J. Komenda, T. Masopust, A. Lai and Y. Ji, [“Weak Prognosability of Discrete Event Systems”](https://doi.org/10.1109/WODES69290.2026.11598042), WODES 2026, pp. 217-222, doi:10.1109/WODES69290.2026.11598042.
 - S. Hu, S. Miao, J. Komenda and Z. Li, [“Active prognosis and diagnosis of modular discrete-event systems”](https://arxiv.org/abs/2512.10684), arXiv:2512.10684, 2025.
 
 ### State estimation and detection delay

@@ -249,46 +249,254 @@ public static class ActiveDiagnosisPrognosisAlgorithms
         return RestorePlantMarkings(prefixSup, plant, name);
     }
 
-    private static DFA BuildObserverSpecification(
-        FaultLabeledObserver observer,
-        HashSet<int> badStates,
-        HashSet<(int From, AbstractEvent Event)> disabledEdges,
-        IReadOnlyList<AbstractEvent> unobservableEvents,
-        IEnumerable<AbstractEvent> plantAlphabet,
-        string name)
+    // Iteratively remove sinks. Exactly the states from which a hidden cycle is reachable survive.
+    // Faulted estimates are closed under all hidden edges; normal estimates exclude fault edges.
+    private static HashSet<AbstractState> CanDivergeSilently(
+        FaultLabeledObserver observer, HashSet<AbstractEvent> observable, HashSet<AbstractEvent> excluded = null)
     {
-        if (observer.Estimates.Count == 0 || badStates.Contains(0))
-            return EmptyDfa(name, plantAlphabet);
+        var incoming = observer.Edges.Keys.ToDictionary(q => q, _ => new List<AbstractState>());
+        var degree = new Dictionary<AbstractState, int>();
+        var sinks = new Queue<AbstractState>();
+        foreach (var pair in observer.Edges)
+        {
+            var count = 0;
+            foreach (var (ev, to) in pair.Value)
+            {
+                if (observable.Contains(ev) || excluded?.Contains(ev) == true) continue;
+                incoming[to].Add(pair.Key);
+                count++;
+            }
+            degree[pair.Key] = count;
+            if (count == 0) sinks.Enqueue(pair.Key);
+        }
 
-        var allowed = new Dictionary<int, AbstractState>();
-        var queue = new Queue<int>();
-        allowed[0] = new State("o0", Marking.Marked);
-        queue.Enqueue(0);
+        while (sinks.Count != 0)
+            foreach (var predecessor in incoming[sinks.Dequeue()])
+                if (--degree[predecessor] == 0) sinks.Enqueue(predecessor);
 
+        return degree.Where(p => p.Value > 0).Select(p => p.Key).ToHashSet();
+    }
+
+    private static DFA BuildObserverSpecification<T>(
+        T initial, Func<T, IEnumerable<(AbstractEvent Event, T Target)>> successors,
+        AbstractEvent[] unobservable, IEnumerable<AbstractEvent> alphabet, string name)
+    {
+        var states = new Dictionary<T, AbstractState>();
+        var queue = new Queue<T>();
         var transitions = new List<Transition>();
+
+        AbstractState Intern(T key)
+        {
+            if (states.TryGetValue(key, out var existing)) return existing;
+            var state = new State($"o{states.Count}", Marking.Marked);
+            states.Add(key, state);
+            queue.Enqueue(key);
+            return state;
+        }
+
+        var start = Intern(initial);
         while (queue.Count != 0)
         {
-            var idx = queue.Dequeue();
-            var origin = allowed[idx];
+            var key = queue.Dequeue();
+            var origin = states[key];
+            foreach (var ev in unobservable) transitions.Add(new Transition(origin, ev, origin));
+            foreach (var (ev, target) in successors(key))
+                transitions.Add(new Transition(origin, ev, Intern(target)));
+        }
+        return DFA.FromTransitionList(transitions, start, name, alphabet);
+    }
 
-            for (var u = 0; u < unobservableEvents.Count; u++)
-                transitions.Add(new Transition(origin, unobservableEvents[u], origin));
+    private sealed class ObligationState
+    {
+        internal readonly int Estimate;
+        internal readonly AbstractState[] Required;
+        internal readonly Dictionary<AbstractEvent, ObligationState> Next = new();
+        internal ObligationState WithOptionalFault;
+        internal bool Safe;
+        internal int Rank;
+        internal int SccId = -1;
 
-            foreach (var kv in observer.Next[idx])
+        internal ObligationState(int estimate, AbstractState[] required, HashSet<AbstractState> divergent)
+        {
+            Estimate = estimate;
+            Required = required;
+            Safe = !required.Any(divergent.Contains);
+        }
+
+        // Any pending cycle lies inside one SCC, where every kept edge decreases rank.
+        internal bool Allows(ObligationState target) => target.Safe &&
+            (Required.Length == 0 || target.Required.Length == 0 || target.SccId != SccId || target.Rank < Rank);
+    }
+
+    private static DFA PrognosisSpecification(FaultLabeledObserver observer, HashSet<AbstractEvent> faults,
+        HashSet<AbstractEvent> observable, AbstractEvent[] unobservable, IEnumerable<AbstractEvent> alphabet,
+        bool nonBlocking, out DFA preferred)
+    {
+        preferred = null;
+        const string name = "PrognosisSpec";
+        var divergent = CanDivergeSilently(observer, observable, faults);
+        var normal = observer.Estimates.Select(y => y.Where(p => !p.Faulted).Select(p => p.State).ToArray()).ToArray();
+        var imminent = new bool[normal.Length];
+        var optional = new HashSet<AbstractEvent>[normal.Length];
+        for (var y = 0; y < normal.Length; y++)
+        {
+            optional[y] = new HashSet<AbstractEvent>();
+            foreach (var q in normal[y])
+            foreach (var (ev, _) in observer.Edges[q])
             {
-                if (disabledEdges != null && disabledEdges.Contains((idx, kv.Key))) continue;
-                if (badStates.Contains(kv.Value)) continue;
-                if (!allowed.TryGetValue(kv.Value, out var dest))
-                {
-                    dest = new State($"o{kv.Value}", Marking.Marked);
-                    allowed[kv.Value] = dest;
-                    queue.Enqueue(kv.Value);
-                }
-                transitions.Add(new Transition(origin, kv.Key, dest));
+                if (!faults.Contains(ev)) continue;
+                if (!observable.Contains(ev) || !ev.IsControllable) imminent[y] = true;
+                else optional[y].Add(ev);
             }
         }
 
-        return DFA.FromTransitionList(transitions, allowed[0], name, plantAlphabet);
+        // U starts empty or equal to E_n(y). For a non-fault observation, the image of
+        // E_n(y) closed under hidden non-fault edges is exactly E_n(y'): faulted runs
+        // never become normal again. A fault observation gives the empty set. Thus a
+        // single bit distinguishes all reachable U, even when histories merge at y.
+        var arena = new Dictionary<(int, bool), ObligationState>();
+        var queue = new Queue<ObligationState>();
+        ObligationState Intern(int y, bool pending)
+        {
+            pending = imminent[y] || (pending && normal[y].Length != 0);
+            if (arena.TryGetValue((y, pending), out var existing)) return existing;
+            var state = new ObligationState(y, pending ? normal[y] : Array.Empty<AbstractState>(), divergent);
+            arena.Add((y, pending), state);
+            queue.Enqueue(state);
+            return state;
+        }
+
+        var initial = Intern(0, false);
+        while (queue.Count != 0)
+        {
+            var state = queue.Dequeue();
+            var y = state.Estimate;
+            var pending = state.Required.Length != 0;
+            if (!pending && optional[y].Count != 0) state.WithOptionalFault = Intern(y, true);
+            foreach (var edge in observer.Next[y])
+            {
+                if (!pending && optional[y].Contains(edge.Key)) continue;
+                state.Next.Add(edge.Key, Intern(edge.Value, pending && !faults.Contains(edge.Key)));
+            }
+        }
+
+        SolveObligations(arena.Values, observer, observable);
+        if (!initial.Safe) return EmptyDfa(name, alphabet);
+        AssignPendingSccIds(arena.Values);
+
+        IEnumerable<(AbstractEvent Event, ObligationState Target)> Successors(ObligationState state)
+        {
+            // Enabling an optional first fault commits the entire control decision,
+            // including all non-fault alternatives, to the winning full obligation.
+            if (state.WithOptionalFault?.Safe == true) state = state.WithOptionalFault;
+            foreach (var edge in state.Next)
+                if (state.Allows(edge.Value)) yield return (edge.Key, edge.Value);
+        }
+
+        // Preserve the nonblocking overload's preference for an already predictable
+        // branch over forcing a fault by cutting a competing continuation at entry.
+        // Never apply this preference to a pending obligation or an uncontrollable entry.
+        if (nonBlocking && initial.Required.Length == 0)
+        {
+            var repaired = arena.Values.Where(s => s.Safe && imminent[s.Estimate] &&
+                s.Next.Values.Any(target => !s.Allows(target))).ToHashSet();
+            if (repaired.Count != 0 && arena.Values.Any(s => s.Safe && imminent[s.Estimate] && !repaired.Contains(s)))
+            {
+                preferred = BuildObserverSpecification(initial, s => Successors(s).Where(edge =>
+                    s.Required.Length != 0 || !edge.Event.IsControllable || !repaired.Contains(edge.Target)),
+                    unobservable, alphabet, name);
+            }
+        }
+        return BuildObserverSpecification(initial, Successors, unobservable, alphabet, name);
+    }
+
+    private static void AssignPendingSccIds(IEnumerable<ObligationState> arena)
+    {
+        static bool IsSafePending(ObligationState s) => s.Safe && s.Required.Length != 0;
+
+        var pending = arena.Where(IsSafePending);
+        var edges = pending.SelectMany(s => s.Next.Values.Where(IsSafePending), (s, t) => (s, t));
+        var components = edges.StronglyConnectedComponents(ReferenceEquals);
+        for (var id = 0; id < components.Count; id++)
+            foreach (var state in components[id]) state.SccId = id;
+
+        // The edge-based Tarjan helper omits isolated vertices, each a singleton SCC.
+        var nextId = components.Count;
+        foreach (var state in pending)
+            if (state.SccId == -1) state.SccId = nextId++;
+    }
+
+    private static void SolveObligations(IEnumerable<ObligationState> arena, FaultLabeledObserver observer,
+        HashSet<AbstractEvent> observable)
+    {
+        // Greatest safe region. Recompute the least draining attractor whenever an
+        // uncontrollable exit or an undrainable obligation removes a safe state.
+        bool changed;
+        do
+        {
+            foreach (var state in arena)
+                state.Rank = state.Required.Length == 0 ? -1 : int.MaxValue;
+
+            for (var round = 0; ; round++)
+            {
+                var added = false;
+                foreach (var state in arena)
+                {
+                    if (!state.Safe || state.Rank != int.MaxValue) continue;
+                    bool Allowed(AbstractEvent ev) => state.Next[ev].Safe && state.Next[ev].Rank < round;
+                    if (state.Next.Keys.Any(ev => !ev.IsControllable && !Allowed(ev))) continue;
+                    if (!state.Required.All(q => observer.Edges[q].Any(edge =>
+                            !observable.Contains(edge.Event) || Allowed(edge.Event)))) continue;
+                    state.Rank = round;
+                    added = true;
+                }
+                if (!added) break;
+            }
+
+            changed = false;
+            foreach (var state in arena)
+            {
+                if (!state.Safe) continue;
+                if (state.Rank == int.MaxValue || (state.Required.Length == 0 &&
+                    state.Next.Any(edge => !edge.Key.IsControllable && !edge.Value.Safe)))
+                {
+                    state.Safe = false;
+                    changed = true;
+                }
+            }
+        } while (changed);
+    }
+
+    private static DFA DiagnosisSpecification(FaultLabeledObserver observer, HashSet<AbstractEvent> observable,
+        AbstractEvent[] unobservable, IEnumerable<AbstractEvent> alphabet)
+    {
+        const string name = "DiagnosisSpec";
+        var bound = Math.Max(1, observer.Estimates.Count);
+        var divergent = CanDivergeSilently(observer, observable);
+        var uncertain = observer.Estimates.Select(y => y.Any(p => p.Faulted) && y.Any(p => !p.Faulted)).ToArray();
+        var forbidden = observer.Estimates.Select((y, i) => uncertain[i] &&
+            y.Any(p => p.Faulted && divergent.Contains(p.State))).ToArray();
+        if (forbidden[0]) return EmptyDfa(name, alphabet);
+
+        // Only observations extending a previously faulted run count towards the delay.
+        // An uncertain successor can instead be due solely to a new hidden fault.
+        var carried = observer.Estimates.Select(y => y.Where(p => p.Faulted)
+            .SelectMany(p => observer.Edges[p.State]).Select(edge => edge.Event).ToHashSet()).ToArray();
+
+        IEnumerable<(AbstractEvent, (int, int))> Successors((int Y, int Delay) state)
+        {
+            foreach (var edge in observer.Next[state.Y])
+            {
+                var target = edge.Value;
+                if (forbidden[target]) continue;
+                var delay = -1;
+                if (uncertain[target])
+                    delay = state.Delay >= 0 && carried[state.Y].Contains(edge.Key) ? state.Delay + 1 : 0;
+                if (delay < bound) yield return (edge.Key, (target, delay));
+            }
+        }
+
+        return BuildObserverSpecification((0, uncertain[0] ? 0 : -1), Successors, unobservable, alphabet, name);
     }
 
     /// <summary>
@@ -303,8 +511,27 @@ public static class ActiveDiagnosisPrognosisAlgorithms
     /// <returns>
     /// A controllable, normal (and optionally nonblocking) supervisor DFA whose language is prognosable
     /// with respect to <paramref name="faultEvents"/> and <paramref name="observableEvents"/>; returns an empty DFA
-    /// if no nonempty active prognosable supervisor exists.
+    /// if the initial obligation is losing or the nonblocking refinement leaves no solution.
     /// </returns>
+    /// <remarks>
+    /// <para>
+    /// For the active prognosis problem of Hu et al. (arXiv:2512.10684, 2025), the arena pairs a
+    /// fault-labeled observer estimate with the fault-free states that must inevitably reach a fault.
+    /// A greatest safe fixed point encloses a least attractor: obligations must drain without a hidden
+    /// fault-free cycle, a deadlock, or disabling any uncontrollable event. An enabled observable
+    /// first fault also commits the entire fault-free estimate to this obligation.
+    /// </para>
+    /// <para>
+    /// With <paramref name="nonBlocking"/> false, synthesis is existence-complete: the result is empty
+    /// if and only if no nonempty controllable, normal, prognosable supervisor satisfies the specification.
+    /// A repeatable controllable fault-free cycle after a boundary can be unwound arbitrarily many
+    /// times before forcing a fault, so an unrestricted supremal sublanguage need not exist. In the
+    /// safe pending-obligation graph, the policy preserves all edges between strongly connected
+    /// components and requires a strict rank decrease only within each component.
+    /// With nonblocking enabled, the method rechecks predictability after trimming and prefers avoiding
+    /// controllable entries that would force faults if an alternative preserves all reachable fault labels.
+    /// </para>
+    /// </remarks>
     /// <exception cref="ArgumentNullException">Any required argument is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">An event collection contains <c>null</c>.</exception>
     public static DFA SynthesizeActivePrognosableSupervisor(
@@ -333,34 +560,21 @@ public static class ActiveDiagnosisPrognosisAlgorithms
             if (current.IsPredictable(faults, observable, out _))
                 return current;
 
-            var classification = current.ClassifyPrognosisStates(faults);
-            var boundary = new HashSet<AbstractState>(classification.BoundaryStates);
-            var nonIndicators = new HashSet<AbstractState>(classification.NonIndicatorStates);
-
             var observer = new FaultLabeledObserver(current, faults, observable);
-            var badStates = new HashSet<int>();
-            for (var i = 0; i < observer.Estimates.Count; i++)
+            var spec = PrognosisSpecification(observer, faults, observable, unobservable, plant.Events,
+                nonBlocking, out var preferred);
+            var combined = IntersectSameAlphabet(current, spec, plant.Events, "CombinedPrognosisSpec");
+            var next = ComputeSupCN(plant, combined, observable, nonBlocking, resultName);
+            if (!nonBlocking || next.Size == 0) return next;
+            if (preferred != null)
             {
-                var hasBoundary = false;
-                var hasNonIndicator = false;
-                foreach (var (q, faulted) in observer.Estimates[i])
-                {
-                    if (faulted) continue;
-                    if (boundary.Contains(q)) hasBoundary = true;
-                    if (nonIndicators.Contains(q)) hasNonIndicator = true;
-                    if (hasBoundary && hasNonIndicator) break;
-                }
-                if (hasBoundary && hasNonIndicator)
-                    badStates.Add(i);
+                var restricted = IntersectSameAlphabet(next, preferred, plant.Events, "PreferredPrognosisSpec");
+                var candidate = ComputeSupCN(plant, restricted, observable, true, resultName);
+                var retained = candidate.Transitions.Select(t => t.Trigger).Where(faults.Contains).ToHashSet();
+                if (retained.Count != 0 && retained.IsSupersetOf(next.Transitions.Select(t => t.Trigger).Where(faults.Contains))
+                    && candidate.IsPredictable(faults, observable, out _)) return candidate;
             }
-
-            if (badStates.Count == 0 || badStates.Contains(0))
-                return EmptyDfa(resultName, plant.Events);
-
-            var specH = BuildObserverSpecification(observer, badStates, null, unobservable, plant.Events, "PrognosisSpec");
-            var combinedSpec = IntersectSameAlphabet(current, specH, plant.Events, "CombinedPrognosisSpec");
-            var next = ComputeSupCN(plant, combinedSpec, observable, nonBlocking, resultName);
-            if (next.Size == 0) return EmptyDfa(resultName, plant.Events);
+            if (next.IsGeneratedLanguageEquivalent(current)) break;
             current = next;
         }
 
@@ -379,6 +593,11 @@ public static class ActiveDiagnosisPrognosisAlgorithms
     /// <returns>
     /// A controllable, normal (and optionally nonblocking) supervisor DFA enforcing prognosability on the modular plant.
     /// </returns>
+    /// <remarks>
+    /// Parallel composition combines the plant components and, separately, the optional specification
+    /// components. Synthesis is monolithic, not the decentralized local-supervisor construction of
+    /// Section VI of Hu et al. (arXiv:2512.10684, 2025).
+    /// </remarks>
     /// <exception cref="ArgumentNullException">Any required collection is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">A component collection is empty or contains <c>null</c>.</exception>
     public static DFA SynthesizeActivePrognosableSupervisor(
@@ -405,8 +624,16 @@ public static class ActiveDiagnosisPrognosisAlgorithms
     /// <returns>
     /// A controllable, normal (and optionally nonblocking) supervisor DFA whose language is diagnosable
     /// with respect to <paramref name="faultEvents"/> and <paramref name="observableEvents"/>; returns an empty DFA
-    /// if no nonempty active diagnosable supervisor exists.
+    /// if no nonempty supervisor satisfies the bounded diagnosis specification and control constraints.
     /// </returns>
+    /// <remarks>
+    /// An already diagnosable legal closed loop is returned unchanged. Otherwise, following Hu et al.
+    /// (arXiv:2512.10684, 2025), Algorithm 1 and Theorem 2, with Propositions 2 and 5, synthesis
+    /// computes the supremal controllable, normal, N_o-diagnosable sublanguage for the bounded observer
+    /// specification. The bound <c>N_o = |Obs(G)|</c> counts observable steps after a fault in the
+    /// current legal plant, not observations before it. Uncertain estimates with a hidden faulted
+    /// cycle are forbidden even if the observable counter never advances.
+    /// </remarks>
     /// <exception cref="ArgumentNullException">Any required argument is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">An event collection contains <c>null</c>.</exception>
     public static DFA SynthesizeActiveDiagnosableSupervisor(
@@ -442,183 +669,11 @@ public static class ActiveDiagnosisPrognosisAlgorithms
             }
 
             var observer = new FaultLabeledObserver(current, faults, observable);
-            var uncertain = new HashSet<int>();
-            for (var i = 0; i < observer.Estimates.Count; i++)
-            {
-                var hasN = false;
-                var hasY = false;
-                foreach (var (_, faulted) in observer.Estimates[i])
-                {
-                    if (faulted) hasY = true;
-                    else hasN = true;
-                    if (hasN && hasY) break;
-                }
-                if (hasN && hasY) uncertain.Add(i);
-            }
-
-            var badStates = new HashSet<int>();
-            var disabledEdges = new HashSet<(int From, AbstractEvent Event)>();
-
-            // Build twin-observer graph over uncertain observer states: nodes are (qY, qN, obsIdx).
-            // Every transition advances qY by one event (unobservable inside obsIdx or synchronized observable).
-            var matchCache = new Dictionary<(AbstractState State, AbstractEvent Event), AbstractState[]>();
-            AbstractState[] MatchNormal(AbstractState q, AbstractEvent obsEvent)
-            {
-                var key = (q, obsEvent);
-                if (matchCache.TryGetValue(key, out var cached)) return cached;
-                var dests = new HashSet<AbstractState>();
-                var seen = new HashSet<AbstractState> { q };
-                var st = new Stack<AbstractState>();
-                st.Push(q);
-                while (st.Count != 0)
-                {
-                    var cur = st.Pop();
-                    foreach (var (ev, to) in observer.Edges[cur])
-                    {
-                        if (faults.Contains(ev)) continue;
-                        if (ev.Equals(obsEvent)) dests.Add(to);
-                        else if (!observable.Contains(ev) && seen.Add(to)) st.Push(to);
-                    }
-                }
-                return matchCache[key] = dests.ToArray();
-            }
-
-            var nodes = new List<(AbstractState QY, AbstractState QN, int Obs)>();
-            var nodeIndex = new Dictionary<(AbstractState, AbstractState, int), int>();
-
-            foreach (var obsIdx in uncertain)
-            {
-                var est = observer.Estimates[obsIdx];
-                var ys = est.Where(p => p.Faulted).Select(p => p.State).ToArray();
-                var ns = est.Where(p => !p.Faulted).Select(p => p.State).ToArray();
-                for (var yi = 0; yi < ys.Length; yi++)
-                {
-                    for (var ni = 0; ni < ns.Length; ni++)
-                    {
-                        var key = (ys[yi], ns[ni], obsIdx);
-                        nodeIndex[key] = nodes.Count;
-                        nodes.Add(key);
-                    }
-                }
-            }
-
-            var adj = new List<(int To, int ObsFrom, AbstractEvent ObsEvent)>[nodes.Count];
-            for (var i = 0; i < nodes.Count; i++)
-                adj[i] = new List<(int, int, AbstractEvent)>();
-
-            for (var i = 0; i < nodes.Count; i++)
-            {
-                var (qY, qN, obsIdx) = nodes[i];
-                foreach (var (ev, nextY) in observer.Edges[qY])
-                {
-                    if (!observable.Contains(ev))
-                    {
-                        if (nodeIndex.TryGetValue((nextY, qN, obsIdx), out var target))
-                            adj[i].Add((target, obsIdx, null));
-                    }
-                    else if (observer.Next[obsIdx].TryGetValue(ev, out var nextObs) && uncertain.Contains(nextObs))
-                    {
-                        var nTargets = MatchNormal(qN, ev);
-                        for (var k = 0; k < nTargets.Length; k++)
-                        {
-                            if (nodeIndex.TryGetValue((nextY, nTargets[k], nextObs), out var target))
-                                adj[i].Add((target, obsIdx, ev));
-                        }
-                    }
-                }
-            }
-
-            // Tarjan SCC on twin-observer graph to locate all indeterminate cycles.
-            var tIndex = 0;
-            var indices = new int[nodes.Count];
-            var lowlink = new int[nodes.Count];
-            var onStack = new bool[nodes.Count];
-            for (var i = 0; i < nodes.Count; i++) indices[i] = -1;
-            var tarjanStack = new Stack<int>();
-
-            void StrongConnect(int v)
-            {
-                indices[v] = tIndex;
-                lowlink[v] = tIndex;
-                tIndex++;
-                tarjanStack.Push(v);
-                onStack[v] = true;
-
-                foreach (var edge in adj[v])
-                {
-                    var w = edge.To;
-                    if (indices[w] == -1)
-                    {
-                        StrongConnect(w);
-                        if (lowlink[w] < lowlink[v]) lowlink[v] = lowlink[w];
-                    }
-                    else if (onStack[w])
-                    {
-                        if (indices[w] < lowlink[v]) lowlink[v] = indices[w];
-                    }
-                }
-
-                if (lowlink[v] == indices[v])
-                {
-                    var scc = new HashSet<int>();
-                    while (true)
-                    {
-                        var w = tarjanStack.Pop();
-                        onStack[w] = false;
-                        scc.Add(w);
-                        if (w == v) break;
-                    }
-
-                    // Check if SCC contains a cycle (at least one internal edge).
-                    var hasCycle = false;
-                    var obsEdgesInScc = new List<(int ObsFrom, AbstractEvent ObsEvent)>();
-                    var hasUnobsCycleOnly = true;
-
-                    foreach (var u in scc)
-                    {
-                        foreach (var edge in adj[u])
-                        {
-                            if (!scc.Contains(edge.To)) continue;
-                            hasCycle = true;
-                            if (edge.ObsEvent != null)
-                            {
-                                hasUnobsCycleOnly = false;
-                                obsEdgesInScc.Add((edge.ObsFrom, edge.ObsEvent));
-                            }
-                        }
-                    }
-
-                    if (!hasCycle) return;
-
-                    if (hasUnobsCycleOnly)
-                    {
-                        foreach (var u in scc) badStates.Add(nodes[u].Obs);
-                    }
-                    else
-                    {
-                        var controllableEdge = obsEdgesInScc.FirstOrDefault(e => e.ObsEvent.IsControllable);
-                        if (controllableEdge.ObsEvent != null)
-                        {
-                            disabledEdges.Add(controllableEdge);
-                        }
-                        else
-                        {
-                            foreach (var u in scc) badStates.Add(nodes[u].Obs);
-                        }
-                    }
-                }
-            }
-
-            for (var i = 0; i < nodes.Count; i++)
-                if (indices[i] == -1) StrongConnect(i);
-
-            if ((badStates.Count == 0 && disabledEdges.Count == 0) || badStates.Contains(0))
-                return EmptyDfa(resultName, plant.Events);
-
-            var specH = BuildObserverSpecification(observer, badStates, disabledEdges, unobservable, plant.Events, "DiagnosisSpec");
-            var combinedSpec = IntersectSameAlphabet(current, specH, plant.Events, "CombinedDiagnosisSpec");
-            var next = ComputeSupCN(plant, combinedSpec, observable, nonBlocking, resultName);
-            if (next.Size == 0) return EmptyDfa(resultName, plant.Events);
+            var spec = DiagnosisSpecification(observer, observable, unobservable, plant.Events);
+            var combined = IntersectSameAlphabet(current, spec, plant.Events, "CombinedDiagnosisSpec");
+            var next = ComputeSupCN(plant, combined, observable, nonBlocking, resultName);
+            if (!nonBlocking || next.Size == 0) return next;
+            if (next.IsGeneratedLanguageEquivalent(current)) break;
             current = next;
         }
 
@@ -637,6 +692,11 @@ public static class ActiveDiagnosisPrognosisAlgorithms
     /// <returns>
     /// A controllable, normal (and optionally nonblocking) supervisor DFA enforcing diagnosability on the modular plant.
     /// </returns>
+    /// <remarks>
+    /// Parallel composition combines the plant components and, separately, the optional specification
+    /// components. Synthesis is monolithic, not the decentralized local-supervisor construction of
+    /// Section VI of Hu et al. (arXiv:2512.10684, 2025).
+    /// </remarks>
     /// <exception cref="ArgumentNullException">Any required collection is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">A component collection is empty or contains <c>null</c>.</exception>
     public static DFA SynthesizeActiveDiagnosableSupervisor(

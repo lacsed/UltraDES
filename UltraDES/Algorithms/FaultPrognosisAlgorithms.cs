@@ -282,7 +282,7 @@ public sealed class DisjunctiveFaultPredictor
 /// </description></item>
 /// <item><description>
 /// S. Miao, P. Jancar, J. Komenda, T. Masopust, A. Lai and Y. Ji, "Weak Prognosability of Discrete Event Systems",
-/// Proceedings of WODES 2026.
+/// Proceedings of WODES 2026, pp. 217-222, doi:10.1109/WODES69290.2026.11598042.
 /// </description></item>
 /// </list>
 /// </remarks>
@@ -799,7 +799,7 @@ public static class FaultPrognosisAlgorithms
 
     /// <summary>
     /// Verifies weak prognosability of <paramref name="plant"/> under partial observation
-    /// (Miao, Jancar, Komenda, Masopust, Lai and Ji, WODES 2026).
+    /// (Miao, Jancar, Komenda, Masopust, Lai and Ji, WODES 2026, pp. 217-222, doi:10.1109/WODES69290.2026.11598042).
     /// </summary>
     /// <param name="plant">The deterministic plant automaton.</param>
     /// <param name="faultEvents">The set of fault events.</param>
