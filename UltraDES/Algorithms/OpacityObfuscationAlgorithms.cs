@@ -17,7 +17,9 @@ namespace UltraDES;
 /// <para>
 /// Whenever the true observable state estimate of the plant is contained in a utility state set <c>U</c>,
 /// the obfuscated estimate observed by the receiver must also be contained in <c>U</c>, ensuring unambiguous
-/// identification of utility states while current-state opacity conceals secret states. Any event listed in
+/// identification before the plant continues (US1). Conversely, after each release that identifies a utility
+/// set the plant must be in that set (US2). Sets generalize the paper's individually identifiable useful states:
+/// use one singleton per useful state to match Definition 2. Any event listed in
 /// <see cref="CriticalEvents"/> cannot be deleted by the enforcer.
 /// </para>
 /// </remarks>
@@ -133,13 +135,14 @@ public sealed class ShuffleDeletionStep
         IReadOnlyList<AbstractEvent> emittedEvents,
         IReadOnlyList<AbstractEvent> bufferAfter,
         bool wasDeleted,
-        bool wasBuffered)
+        bool wasBuffered, IReadOnlyList<AbstractEvent> deletedEvents)
     {
         InputEvent = inputEvent;
         EmittedEvents = emittedEvents;
         BufferAfter = bufferAfter;
         WasDeleted = wasDeleted;
         WasBuffered = wasBuffered;
+        DeletedEvents = deletedEvents;
     }
 
     /// <summary>Gets the observable event produced by the plant.</summary>
@@ -154,6 +157,9 @@ public sealed class ShuffleDeletionStep
     /// <summary>Gets whether <see cref="InputEvent"/> was deleted rather than emitted or buffered.</summary>
     public bool WasDeleted { get; }
 
+    /// <summary>Gets all observations deleted at this step, including previously buffered occurrences.</summary>
+    public IReadOnlyList<AbstractEvent> DeletedEvents { get; }
+
     /// <summary>Gets whether <see cref="InputEvent"/> was held in the buffer instead of being emitted immediately.</summary>
     public bool WasBuffered { get; }
 }
@@ -163,8 +169,10 @@ public sealed class ShuffleDeletionStep
 /// by buffering/shuffling and deleting observable events.
 /// </summary>
 /// <remarks>
-/// Implements the opacity-enforcer framework of R. J. Barcelos and J. C. Basilio,
-/// <em>Automatica</em> 133, 109836 (2021) and <em>IFAC-PapersOnLine</em> 56(2), 4595-4600 (2023).
+/// Follows Barcelos's 2022 PhD thesis, Chapter 3, and the review in Barcelos and Basilio (IFAC 2023),
+/// Section 5. The Automatica 2021 journal text was not directly consulted. MaxBufferSize bounds held
+/// observations, not per-event step delays SD(k). A finite prefix can retain observations only when
+/// the plant can continue; all observations are released or deleted at a deadlock.
 /// </remarks>
 public sealed class ShuffleDeletionOpacityEnforcer
 {
@@ -175,22 +183,23 @@ public sealed class ShuffleDeletionOpacityEnforcer
         public readonly AbstractEvent[] BufferAfter;
         public readonly bool WasDeleted;
         public readonly bool WasBuffered;
+        public readonly AbstractEvent[] Deleted;
 
-        public ActionRecord(int nextState, AbstractEvent[] emitted, AbstractEvent[] bufferAfter, bool wasDeleted, bool wasBuffered)
+        public ActionRecord(int nextState, AbstractEvent[] emitted, AbstractEvent[] bufferAfter, bool wasDeleted, bool wasBuffered, AbstractEvent[] deleted)
         {
             NextState = nextState;
             Emitted = emitted;
             BufferAfter = bufferAfter;
             WasDeleted = wasDeleted;
             WasBuffered = wasBuffered;
+            Deleted = deleted;
         }
     }
 
     private readonly HashSet<AbstractEvent> _observableEvents;
     private readonly Dictionary<(int State, AbstractEvent Input), ActionRecord> _policy;
     private readonly OpacityObfuscationAlgorithms.IndexedObserver _observer;
-    private readonly bool[,] _inUtility;
-    private readonly int _utilityCount;
+    private readonly OpacityObfuscationAlgorithms.UtilityMonitor _utility;
 
     internal ShuffleDeletionOpacityEnforcer(
         DFA enforcerAutomaton,
@@ -201,8 +210,7 @@ public sealed class ShuffleDeletionOpacityEnforcer
         HashSet<AbstractEvent> observableEvents,
         Dictionary<(int State, AbstractEvent Input), ActionRecord> policy,
         OpacityObfuscationAlgorithms.IndexedObserver observer,
-        bool[,] inUtility,
-        int utilityCount)
+        OpacityObfuscationAlgorithms.UtilityMonitor utility)
     {
         EnforcerAutomaton = enforcerAutomaton;
         AllEnforcementStateCount = allEnforcementStateCount;
@@ -212,8 +220,7 @@ public sealed class ShuffleDeletionOpacityEnforcer
         _observableEvents = observableEvents;
         _policy = policy;
         _observer = observer;
-        _inUtility = inUtility;
-        _utilityCount = utilityCount;
+        _utility = utility;
     }
 
     /// <summary>Gets the deterministic automaton encoding the extracted enforcer state transitions over observable events.</summary>
@@ -275,7 +282,7 @@ public sealed class ShuffleDeletionOpacityEnforcer
                 Array.AsReadOnly(action.Emitted),
                 Array.AsReadOnly(action.BufferAfter),
                 action.WasDeleted,
-                action.WasBuffered));
+                action.WasBuffered, Array.AsReadOnly(action.Deleted)));
             state = action.NextState;
         }
         return steps.AsReadOnly();
@@ -292,31 +299,40 @@ public sealed class ShuffleDeletionOpacityEnforcer
     public bool VerifyOutputTraceOpacity(IEnumerable<AbstractEvent> plantTrace)
     {
         if (plantTrace == null) throw new ArgumentNullException(nameof(plantTrace));
+        var steps = Simulate(plantTrace);
+        return VerifyOutputTraceOpacity(steps.Select(s => s.InputEvent), steps.Select(s => s.EmittedEvents));
+    }
+
+    /// <summary>
+    /// Checks the opacity and utility of a proposed release schedule independently of the extracted policy.
+    /// This checks observer estimates, not whether the schedule respects buffer and deletion permissions.
+    /// </summary>
+    /// <param name="plantTrace">Plant trace; unobservable events are ignored.</param>
+    /// <param name="releases">One ordered output word (possibly empty) for each observable input.</param>
+    /// <returns>Whether the schedule is aligned and satisfies opacity, US1, and US2.</returns>
+    public bool VerifyOutputTraceOpacity(IEnumerable<AbstractEvent> plantTrace, IEnumerable<IEnumerable<AbstractEvent>> releases)
+    {
+        if (plantTrace == null) throw new ArgumentNullException(nameof(plantTrace));
+        if (releases == null) throw new ArgumentNullException(nameof(releases));
         var xObs = 0;
         var zObs = 0;
-        if (_observer.IsSecret[zObs]) return false;
-
-        foreach (var step in Simulate(plantTrace))
+        if (_observer.IsSecret[zObs] || !_utility.UtilitySatisfied(xObs, zObs)) return false;
+        using var words = releases.GetEnumerator();
+        foreach (var ev in plantTrace)
         {
-            if (!_observer.TryStep(xObs, step.InputEvent, out xObs))
+            if (ev == null) return false;
+            if (!_observableEvents.Contains(ev)) continue;
+            if (!_observer.TryStep(xObs, ev, out xObs) || !words.MoveNext() || words.Current == null)
                 return false;
-
-            foreach (var emitted in step.EmittedEvents)
+            foreach (var emitted in words.Current)
             {
-                if (!_observer.TryStep(zObs, emitted, out zObs))
-                    return false;
-                if (_observer.IsSecret[zObs])
+                if (emitted == null || !_observer.TryStep(zObs, emitted, out zObs) || _observer.IsSecret[zObs] ||
+                    !_utility.ReleaseAllowed(xObs, zObs))
                     return false;
             }
-
-            for (var u = 0; u < _utilityCount; u++)
-            {
-                if (_inUtility[xObs, u] && !_inUtility[zObs, u])
-                    return false;
-            }
+            if (!_utility.UtilitySatisfied(xObs, zObs)) return false;
         }
-
-        return true;
+        return !words.MoveNext();
     }
 }
 
@@ -325,9 +341,9 @@ public sealed class ShuffleDeletionOpacityEnforcer
 /// observable events according to an allowed replacement relation.
 /// </summary>
 /// <remarks>
-/// Implements the event-replacement opacity enforcement framework of L. N. R. Reis, L. K. Carvalho,
-/// and M. V. Moreira, "Enforcing current-state opacity of Cyber-Physical Systems with multiple channels
-/// using event replacements", <em>IFAC-PapersOnLine</em> 58(1), 7-12, 2024. doi:10.1016/j.ifacol.2024.07.002.
+/// Single-stream model: the intruder observes every emitted replacement. Replacement groups do not
+/// route reports between channels. For the multi-channel OPER of Reis et al. (2024), see
+/// <see cref="MultiChannelEventReplacementOpacityEnforcer"/>.
 /// </remarks>
 public sealed class EventReplacementOpacityEnforcer
 {
@@ -442,12 +458,12 @@ public sealed class EventReplacementOpacityEnforcer
 /// References:
 /// </para>
 /// <list type="bullet">
-///   <item><description>R. J. Barcelos and J. C. Basilio, "Enforcing current-state opacity through shuffle and deletions", <em>Automatica</em> 133, 109836, 2021. doi:10.1016/j.automatica.2021.109836.</description></item>
+///   <item><description>R. J. Barcelos and J. C. Basilio, "Enforcing current-state opacity through shuffle and deletions of event observations", <em>Automatica</em> 133, 109836, 2021. doi:10.1016/j.automatica.2021.109836.</description></item>
 ///   <item><description>R. J. Barcelos and J. C. Basilio, "Ensuring utility while enforcing current-state opacity", <em>IFAC-PapersOnLine</em> 56(2), 4595-4600, 2023. doi:10.1016/j.ifacol.2023.10.962.</description></item>
 ///   <item><description>L. N. R. Reis, L. K. Carvalho, and M. V. Moreira, "Enforcing current-state opacity of Cyber-Physical Systems with multiple channels using event replacements", <em>IFAC-PapersOnLine</em> 58(1), 7-12, 2024. doi:10.1016/j.ifacol.2024.07.002.</description></item>
 /// </list>
 /// </remarks>
-public static class OpacityObfuscationAlgorithms
+public static partial class OpacityObfuscationAlgorithms
 {
     #region Internal Indexed Observer Helper
 
@@ -485,7 +501,7 @@ public static class OpacityObfuscationAlgorithms
         public static IndexedObserver Build(
             DFA plant,
             HashSet<AbstractState> secretStates,
-            HashSet<AbstractEvent> unobservableEvents)
+            HashSet<AbstractEvent> unobservableEvents, bool initiallyAllStates = false)
         {
             var plantStates = plant.States.ToArray();
             var stateToIdx = new Dictionary<AbstractState, int>(plantStates.Length);
@@ -494,7 +510,7 @@ public static class OpacityObfuscationAlgorithms
 
             var isSecretPlant = new bool[plantStates.Length];
             for (var i = 0; i < plantStates.Length; i++)
-                isSecretPlant[i] = secretStates.Contains(plantStates[i]);
+                isSecretPlant[i] = DistributedSecretSecuringAlgorithms.IsSecret(plantStates[i], secretStates);
 
             var obsEvents = plant.Events.Where(e => !unobservableEvents.Contains(e)).ToArray();
             var obsEventToIdx = new Dictionary<AbstractEvent, int>(obsEvents.Length);
@@ -564,7 +580,7 @@ public static class OpacityObfuscationAlgorithms
                 return id;
             }
 
-            Intern(UnobsReach(new[] { stateToIdx[plant.InitialState] }));
+            Intern(initiallyAllStates ? Enumerable.Range(0, plantStates.Length).ToArray() : UnobsReach(new[] { stateToIdx[plant.InitialState] }));
 
             while (work.Count > 0)
             {
@@ -670,6 +686,7 @@ public static class OpacityObfuscationAlgorithms
     {
         public int TargetPlantStateId;
         public int[] EmittedIndices;
+        public int[] DeletedIndices;
         public int[] BufferAfterIndices;
         public bool WasDeleted;
         public bool WasBuffered;
@@ -750,39 +767,14 @@ public static class OpacityObfuscationAlgorithms
             }
         }
 
-        // Precompute utility membership for each observer state
-        var utilitySets = options.Utility?.UtilityStateSets ?? Array.Empty<IReadOnlyCollection<AbstractState>>();
-        var utilityCount = utilitySets.Count;
-        var inUtility = new bool[observer.Estimates.Length, utilityCount];
-        for (var u = 0; u < utilityCount; u++)
-        {
-            var uPlantIdx = new HashSet<int>();
-            foreach (var s in utilitySets[u])
-            {
-                if (observer.PlantStateToIndex.TryGetValue(s, out var idx))
-                    uPlantIdx.Add(idx);
-            }
+        var utility = new UtilityMonitor(observer, options.Utility);
+        if (!utility.UtilitySatisfied(0, 0)) return false;
 
-            for (var obsId = 0; obsId < observer.Estimates.Length; obsId++)
-            {
-                var est = observer.Estimates[obsId];
-                var allIn = est.Length > 0;
-                for (var k = 0; k < est.Length; k++)
-                {
-                    if (!uPlantIdx.Contains(est[k])) { allIn = false; break; }
-                }
-                inUtility[obsId, u] = allIn;
-            }
-        }
-
-        bool UtilitySatisfied(int xObs, int zObs)
-        {
-            for (var u = 0; u < utilityCount; u++)
-            {
-                if (inUtility[xObs, u] && !inUtility[zObs, u]) return false;
-            }
-            return true;
-        }
+        // Even a hidden transition can lead to deadlock. An observation-based policy must
+        // finish draining before waiting for another input if any possible run can end here.
+        var terminals = new HashSet<int>(observer.PlantStateToIndex.Values);
+        foreach (var t in plant.Transitions) terminals.Remove(observer.PlantStateToIndex[t.Origin]);
+        var mustDrain = observer.Estimates.Select(est => est.Any(terminals.Contains)).ToArray();
 
         // Build two-player safety arena:
         // Plant states: BufferStateKey(xObs, zObs, Buffer)
@@ -821,19 +813,8 @@ public static class OpacityObfuscationAlgorithms
                 var actions = new List<ShuffleCandidateAction>();
                 plantTransitions[stateId][evIdx] = actions;
 
-                // Mode 1: Keep event evIdx (pool = buf U {evIdx})
-                var keepPool = InsertSorted(buf, evIdx);
-                ExplorePoolEmissions(
-                    observer, keepPool, maxBuffer, zObs, xNext, evIdx, wasDeleted: false,
-                    buf, UtilitySatisfied, InternPlant, actions);
-
-                // Mode 2: Delete event evIdx (if allowed, pool = buf)
-                if (deletableIdx[evIdx])
-                {
-                    ExplorePoolEmissions(
-                        observer, buf, maxBuffer, zObs, xNext, evIdx, wasDeleted: true,
-                        buf, UtilitySatisfied, InternPlant, actions);
-                }
+                ExplorePoolEmissions(observer, InsertSorted(buf, evIdx), mustDrain[xNext] ? 0 : maxBuffer,
+                    zObs, xNext, evIdx, deletableIdx, utility, InternPlant, actions);
             }
         }
 
@@ -949,11 +930,12 @@ public static class OpacityObfuscationAlgorithms
                     bufAfterEvents[i] = observer.ObservableEvents[best.BufferAfterIndices[i]];
 
                 if (bufAfterEvents.Length > maxBufferUsed) maxBufferUsed = bufAfterEvents.Length;
-                if (best.WasDeleted) usesDeletions = true;
+                var deleted = best.DeletedIndices.Select(i => observer.ObservableEvents[i]).ToArray();
+                if (deleted.Length != 0) usesDeletions = true;
                 if (best.WasBuffered) usesShuffles = true;
 
                 policy[(compactState, ev)] = new ShuffleDeletionOpacityEnforcer.ActionRecord(
-                    targetCompact, emittedEvents, bufAfterEvents, best.WasDeleted, best.WasBuffered);
+                    targetCompact, emittedEvents, bufAfterEvents, best.WasDeleted, best.WasBuffered, deleted);
                 dfaTransitions.Add(new Transition(dfaStates[compactState], ev, dfaStates[targetCompact]));
             }
         }
@@ -970,88 +952,118 @@ public static class OpacityObfuscationAlgorithms
             obsSet,
             policy,
             observer,
-            inUtility,
-            utilityCount);
+            utility);
         return true;
     }
 
+    internal sealed class UtilityMonitor
+    {
+        private readonly bool[,] _possible;
+        private readonly bool[,] _certain;
+
+        internal UtilityMonitor(IndexedObserver observer, ShuffleDeletionUtilitySpec spec)
+        {
+            var sets = spec?.UtilityStateSets ?? Array.Empty<IReadOnlyCollection<AbstractState>>();
+            _possible = new bool[observer.Estimates.Length, sets.Count];
+            _certain = new bool[observer.Estimates.Length, sets.Count];
+            for (var u = 0; u < sets.Count; u++)
+            {
+                var indices = new HashSet<int>(sets[u].Where(observer.PlantStateToIndex.ContainsKey)
+                    .Select(s => observer.PlantStateToIndex[s]));
+                for (var i = 0; i < observer.Estimates.Length; i++)
+                {
+                    _possible[i, u] = observer.Estimates[i].Any(indices.Contains);
+                    _certain[i, u] = observer.Estimates[i].All(indices.Contains);
+                }
+            }
+        }
+
+        // US1: every possible useful visit must be identified before the next input.
+        internal bool UtilitySatisfied(int xObs, int zObs)
+        {
+            for (var u = 0; u < _possible.GetLength(1); u++)
+                if (_possible[xObs, u] && !_certain[zObs, u]) return false;
+            return true;
+        }
+
+        // US2 applies at every release, including intermediate letters of a flush, not on silence.
+        internal bool ReleaseAllowed(int xObs, int zObs)
+        {
+            for (var u = 0; u < _certain.GetLength(1); u++)
+                if (_certain[zObs, u] && !_certain[xObs, u]) return false;
+            return true;
+        }
+    }
+
     private static void ExplorePoolEmissions(
-        IndexedObserver observer,
-        int[] pool,
-        int maxBuffer,
-        int zStart,
-        int xNext,
-        int inputEvIdx,
-        bool wasDeleted,
-        int[] prevBuffer,
-        Func<int, int, bool> utilitySatisfied,
-        Func<BufferStateKey, int> internPlant,
+        IndexedObserver observer, int[] pool, int maxBuffer, int zStart, int xNext, int inputEvIdx,
+        bool[] deletable, UtilityMonitor utility, Func<BufferStateKey, int> internPlant,
         List<ShuffleCandidateAction> actions)
     {
         var used = new bool[pool.Length];
         var emitted = new List<int>(pool.Length);
-        var seenTargets = new HashSet<(int TargetId, int Cost)>();
+        var deleted = new List<int>();
+        var seenTargets = new HashSet<(int Target, int Deleted)>();
 
-        void Dfs(int zCur, int remaining)
+        // Deletions do not change either estimate. Enumerate them in sorted order after
+        // the releases, so different interleavings of the same deletions are equivalent.
+        void Finish(int z, int start, int remaining)
         {
-            if (remaining <= maxBuffer && utilitySatisfied(xNext, zCur))
+            if (remaining <= maxBuffer)
             {
-                var remBuf = new int[remaining];
-                var pos = 0;
-                for (var i = 0; i < pool.Length; i++)
+                var buffer = pool.Where((_, i) => !used[i]).ToArray();
+                var target = internPlant(new BufferStateKey(xNext, z, buffer));
+                if (target >= 0 && seenTargets.Add((target, deleted.Count)))
                 {
-                    if (!used[i]) remBuf[pos++] = pool[i];
-                }
-
-                var targetId = internPlant(new BufferStateKey(xNext, zCur, remBuf));
-                if (targetId >= 0)
-                {
-                    var isExactPassThrough = !wasDeleted && emitted.Count == 1 && emitted[0] == inputEvIdx &&
-                                             prevBuffer.Length == 0 && remBuf.Length == 0;
-                    var wasBuffered = !wasDeleted && !isExactPassThrough &&
-                                      (remBuf.Length > 0 || emitted.Count != 1 || emitted[0] != inputEvIdx);
-
-                    var cost = isExactPassThrough
-                        ? 0
-                        : (wasDeleted ? 1000 : 10) + remBuf.Length * 5 + emitted.Count;
-
-                    if (seenTargets.Add((targetId, cost)))
+                    // For indistinguishable occurrences, consume older ones first.
+                    var held = Array.IndexOf(buffer, inputEvIdx) >= 0;
+                    var direct = pool.Length == 1 && emitted.Count == 1;
+                    actions.Add(new ShuffleCandidateAction
                     {
-                        actions.Add(new ShuffleCandidateAction
-                        {
-                            TargetPlantStateId = targetId,
-                            EmittedIndices = emitted.ToArray(),
-                            BufferAfterIndices = remBuf,
-                            WasDeleted = wasDeleted,
-                            WasBuffered = wasBuffered,
-                            Cost = cost
-                        });
-                    }
+                        TargetPlantStateId = target,
+                        EmittedIndices = emitted.ToArray(),
+                        DeletedIndices = deleted.ToArray(),
+                        BufferAfterIndices = buffer,
+                        WasDeleted = !held && deleted.Contains(inputEvIdx),
+                        WasBuffered = held,
+                        Cost = direct ? 0 : deleted.Count * 1000 + 10 + remaining * 5 + emitted.Count
+                    });
                 }
             }
+            var last = -1;
+            for (var i = start; i < pool.Length; i++)
+            {
+                var ev = pool[i];
+                if (used[i] || ev == last || !deletable[ev]) continue;
+                last = ev;
+                used[i] = true;
+                deleted.Add(ev);
+                Finish(z, i + 1, remaining - 1);
+                deleted.RemoveAt(deleted.Count - 1);
+                used[i] = false;
+            }
+        }
 
-            if (remaining == 0) return;
-
-            var lastTried = -1;
+        void Release(int z, int remaining)
+        {
+            if (utility.UtilitySatisfied(xNext, z)) Finish(z, 0, remaining);
+            var last = -1;
             for (var i = 0; i < pool.Length; i++)
             {
-                if (used[i]) continue;
                 var ev = pool[i];
-                if (ev == lastTried) continue; // avoid duplicate permutations of identical buffered events
-                lastTried = ev;
-
-                if (!observer.Next[zCur].TryGetValue(ev, out var zNext)) continue;
-                if (observer.IsSecret[zNext]) continue;
-
+                if (used[i] || ev == last) continue;
+                last = ev;
+                if (!observer.Next[z].TryGetValue(ev, out var next) || observer.IsSecret[next] ||
+                    !utility.ReleaseAllowed(xNext, next)) continue;
                 used[i] = true;
                 emitted.Add(ev);
-                Dfs(zNext, remaining - 1);
+                Release(next, remaining - 1);
                 emitted.RemoveAt(emitted.Count - 1);
                 used[i] = false;
             }
         }
 
-        Dfs(zStart, pool.Length);
+        Release(zStart, pool.Length);
     }
 
     private static int[] InsertSorted(int[] sorted, int value)
@@ -1069,20 +1081,13 @@ public static class OpacityObfuscationAlgorithms
         return result;
     }
 
-    private static bool ArraysEqual(int[] a, int[] b)
-    {
-        if (a.Length != b.Length) return false;
-        for (var i = 0; i < a.Length; i++)
-            if (a[i] != b[i]) return false;
-        return true;
-    }
-
     #endregion
 
     #region Event Replacement Opacity Enforcement
 
     /// <summary>
-    /// Synthesizes an event-replacement current-state opacity enforcer using an explicit allowed-replacement map.
+    /// Synthesizes a single-stream enforcer using an explicit map. The intruder sees all observable replacements;
+    /// this is not the multi-channel OPER of Reis et al.
     /// </summary>
     /// <param name="plant">The deterministic finite automaton modeling the plant.</param>
     /// <param name="secretStates">States to conceal from the intruder.</param>
@@ -1346,8 +1351,8 @@ public static class OpacityObfuscationAlgorithms
     }
 
     /// <summary>
-    /// Synthesizes an event-replacement current-state opacity enforcer for a multi-channel system
-    /// where events assigned to the same channel may replace one another.
+    /// Synthesizes a single-stream enforcer using replacement groups. The intruder sees all observable
+    /// replacements. These groups do not model routing or partial channel observation as in multi-channel OPER.
     /// </summary>
     /// <param name="plant">The deterministic finite automaton modeling the plant.</param>
     /// <param name="secretStates">States to conceal from the intruder.</param>
@@ -1447,7 +1452,8 @@ partial class DeterministicFiniteAutomaton
             this, secretStates, unobservableEvents, out enforcer, options);
 
     /// <summary>
-    /// Synthesizes an event-replacement current-state opacity enforcer for this automaton using an explicit replacement map.
+    /// Synthesizes a single-stream enforcer using a replacement map. All observable replacements are visible
+    /// to the intruder, unlike multi-channel OPER.
     /// </summary>
     /// <param name="secretStates">States to conceal from the intruder.</param>
     /// <param name="unobservableEvents">Events unobservable to both the enforcer and the intruder.</param>
@@ -1463,7 +1469,8 @@ partial class DeterministicFiniteAutomaton
             this, secretStates, unobservableEvents, allowedReplacements, out enforcer);
 
     /// <summary>
-    /// Synthesizes an event-replacement current-state opacity enforcer for this automaton using multi-channel replacement groups.
+    /// Synthesizes a single-stream enforcer using replacement groups. All observable replacements are visible
+    /// to the intruder, unlike multi-channel OPER.
     /// </summary>
     /// <param name="secretStates">States to conceal from the intruder.</param>
     /// <param name="unobservableEvents">Events unobservable to both the enforcer and the intruder.</param>

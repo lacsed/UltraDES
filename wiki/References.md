@@ -91,11 +91,11 @@ Zhong and Wonham introduced vocalization and Output Control Consistency (OCC); W
 - X. Yin and S. Lafortune, “A New Approach for the Verification of Infinite-Step and K-Step Opacity Using Two-Way Observers”, Automatica 80, 2017.
 - J. Dubreil, P. Darondeau and H. Marchand, [“Supervisory Control for Opacity”](https://doi.org/10.1109/TAC.2010.2042008), IEEE Transactions on Automatic Control 55, 2010.
 - Y. Falcone and H. Marchand, [“Enforcement and Validation (at Runtime) of Various Notions of Opacity”](https://doi.org/10.1007/s10626-014-0196-4), Discrete Event Dynamic Systems 25, 2015.
-- R. J. Barcelos and J. C. Basilio, [“Enforcing current-state opacity through shuffle and deletions”](https://doi.org/10.1016/j.automatica.2021.109836), Automatica 133, 109836, 2021.
+- R. J. Barcelos and J. C. Basilio, [“Enforcing current-state opacity through shuffle and deletions of event observations”](https://doi.org/10.1016/j.automatica.2021.109836), Automatica 133, 109836, 2021.
 - R. J. Barcelos and J. C. Basilio, [“Ensuring utility while enforcing current-state opacity”](https://doi.org/10.1016/j.ifacol.2023.10.962), IFAC-PapersOnLine 56(2), 4595–4600, 2023.
 - L. N. R. Reis, L. K. Carvalho and M. V. Moreira, [“Enforcing current-state opacity of Cyber-Physical Systems with multiple channels using event replacements”](https://doi.org/10.1016/j.ifacol.2024.07.002), IFAC-PapersOnLine 58(1), 7–12, 2024.
-- W. Duan, C. Liu, M. P. Fanti, C. N. Hadjicostis and Z. Li, [“Opacity Enforcement in Discrete Event Systems via Edit Functions with Incomparable Observations”](https://arxiv.org/abs/2410.08471), arXiv:2410.08471, 2024/2025.
-- T. Matsui, K. Cai and K. Rudie, [“Distributed Secret Securing in Discrete-Event Systems”](https://arxiv.org/abs/2402.08878), arXiv:2402.08878, 2024.
+- W. Duan, Ruotian Liu, M. P. Fanti, C. N. Hadjicostis and Z. Li, [“Opacity Enforcement by Edit Functions Under Incomparable Observations”](https://arxiv.org/abs/2410.08471), arXiv:2410.08471, 2024/2025.
+- Shoma Matsui, K. Cai and K. Rudie, [“Distributed Secret Securing in Discrete-Event Systems”](https://doi.org/10.23919/ACC60939.2024.10644775), ACC 2024, [arXiv:2402.08878](https://arxiv.org/abs/2402.08878).
 
 ## Diagnosability and detectability
 
