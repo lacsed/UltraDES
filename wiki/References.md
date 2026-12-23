@@ -332,7 +332,7 @@ For language definitions and tooling, see the [Eclipse ESCET CIF documentation](
 ### Completely reachable automata, synchronization, and synchronization games
 
 - R. Ferens and M. Szykuła, [“Completely Reachable Automata: A Polynomial Algorithm and Quadratic Upper Bounds”](https://doi.org/10.4230/LIPIcs.ICALP.2023.59), *ICALP 2023*, LIPIcs 261, 59:1–59:17, 2023 (extended version [arXiv:2208.05956](https://arxiv.org/abs/2208.05956)).
-- E. A. Bondar and M. V. Volkov, “Completely Reachable Automata”, *Developments in Language Theory (DLT 2016)*, LNCS 9840, 1–17, 2016.
+- E. A. Bondar and M. V. Volkov, [“Completely Reachable Automata”](https://doi.org/10.1007/978-3-319-41114-9_1), *Descriptional Complexity of Formal Systems (DCFS 2016)*, LNCS 9777, pp. 1–17, 2016.
 - D. Eppstein, [“Reset Sequences for Monotonic Automata”](https://doi.org/10.1137/0219033), *SIAM Journal on Computing* 19(3), 500–510, 1990.
 - H. Fernau, C. Haase, S. Hoffmann, and M. Volkov, [“Winning Strategies for the Synchronization Game on Subclasses of Finite Automata”](https://arxiv.org/abs/2409.06971), *NCMA 2024*, 2024.
 - F. M. Fominykh, P. V. Martyugin, and M. V. Volkov, “P(l)aying for Synchronization”, *International Journal of Foundations of Computer Science* 24(6), 765–780, 2013.

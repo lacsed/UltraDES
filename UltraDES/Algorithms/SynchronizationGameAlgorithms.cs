@@ -33,8 +33,8 @@ public enum SynchronizationGameMode
     AlternatingTurn,
 
     /// <summary>
-    /// Players alternate, and the Desynchronizer may additionally choose to pass (apply no event, represented by <c>null</c>)
-    /// instead of applying an event from its alphabet.
+    /// UltraDES extension: players alternate, but the Desynchronizer may pass (<c>null</c>) instead of
+    /// applying a letter. A pass counts as one move and leaves the active subset unchanged.
     /// </summary>
     AdversarialDisturbance
 }
@@ -42,11 +42,19 @@ public enum SynchronizationGameMode
 /// <summary>
 /// Configuration options for <see cref="SynchronizationGameAlgorithms.SolveSynchronizationGame"/>.
 /// </summary>
+/// <remarks>
+/// The defaults match Fominykh, Martyugin and Volkov (IJFCS 2013) and Fernau, Haase, Hoffmann and Volkov
+/// (NCMA 2024): in <see cref="SynchronizationGameMode.AlternatingTurn"/>, the Synchronizer (Alice) moves
+/// first and the players alternate, each choosing a letter from the full alphabet Σ (both alphabets
+/// <c>null</c>). Neither paper defines the UltraDES extensions: allowing the Desynchronizer to pass,
+/// restricting either player's alphabet or letting the Desynchronizer start.
+/// </remarks>
 public sealed class SynchronizationGameOptions
 {
     /// <summary>
     /// Gets or sets which player makes the first move from the full state set <c>Q</c>.
-    /// Defaults to <see cref="SynchronizationGamePlayer.Synchronizer"/>.
+    /// Defaults to <see cref="SynchronizationGamePlayer.Synchronizer"/>. Starting with
+    /// <see cref="SynchronizationGamePlayer.Desynchronizer"/> is an UltraDES extension.
     /// </summary>
     public SynchronizationGamePlayer FirstPlayer { get; set; } = SynchronizationGamePlayer.Synchronizer;
 
@@ -57,11 +65,13 @@ public sealed class SynchronizationGameOptions
 
     /// <summary>
     /// Gets or sets the subset of events available to the Synchronizer, or <c>null</c> to use the full automaton alphabet.
+    /// Restricting this alphabet is an UltraDES extension.
     /// </summary>
     public IReadOnlyCollection<AbstractEvent> SynchronizerAlphabet { get; set; }
 
     /// <summary>
     /// Gets or sets the subset of events available to the Desynchronizer, or <c>null</c> to use the full automaton alphabet.
+    /// Restricting this alphabet is an UltraDES extension.
     /// </summary>
     public IReadOnlyCollection<AbstractEvent> DesynchronizerAlphabet { get; set; }
 
@@ -69,6 +79,12 @@ public sealed class SynchronizationGameOptions
     /// Gets or sets the maximum number of arena states <c>(S, turn)</c> explored before stopping.
     /// Defaults to <c>100000</c>.
     /// </summary>
+    /// <remarks>
+    /// If another state would exceed this limit, the game is undecided. The solver sets
+    /// <see cref="SynchronizationGameResult.ArenaLimitExceeded"/> to <c>true</c> and returns no strategy.
+    /// Check <c>IsComplete &amp;&amp; !ArenaLimitExceeded</c> before using <see cref="SynchronizationGameResult.Winner"/>;
+    /// otherwise <c>Desynchronizer</c> is only a placeholder, not a game outcome.
+    /// </remarks>
     public int MaxArenaStates { get; set; } = 100000;
 
     internal SynchronizationGameOptions Clone()
@@ -204,7 +220,7 @@ public sealed class SynchronizationGameResult
     /// <summary>
     /// Initializes a new instance of the <see cref="SynchronizationGameResult"/> class.
     /// </summary>
-    /// <param name="winner">The winning player from the initial configuration <c>(Q, FirstPlayer)</c>.</param>
+    /// <param name="winner">The winner from <c>(Q, FirstPlayer)</c>, or the <c>Desynchronizer</c> placeholder if undecided.</param>
     /// <param name="isComplete">Whether the input automaton is complete.</param>
     /// <param name="arenaLimitExceeded">Whether arena exploration stopped due to <see cref="SynchronizationGameOptions.MaxArenaStates"/>.</param>
     /// <param name="worstCaseMovesToSynchronize">Exact minimax move count to reach a singleton when Synchronizer wins, or <c>null</c>.</param>
@@ -235,13 +251,26 @@ public sealed class SynchronizationGameResult
         Options = options;
     }
 
-    /// <summary>Gets the player who has a winning strategy from the initial state set <c>Q</c>.</summary>
+    /// <summary>
+    /// Gets the winner from <c>Q</c> only when <see cref="IsComplete"/> is <c>true</c> and
+    /// <see cref="ArenaLimitExceeded"/> is <c>false</c>. Check both flags first. Otherwise the game is
+    /// undecided: <see cref="SynchronizationGamePlayer.Desynchronizer"/> is a placeholder that conveys
+    /// no information about who wins, and <see cref="WinningStrategy"/> is <c>null</c>.
+    /// </summary>
     public SynchronizationGamePlayer Winner { get; }
 
-    /// <summary>Gets a value indicating whether the input automaton is complete.</summary>
+    /// <summary>
+    /// Gets whether the input automaton is complete, not whether exploration finished. For an incomplete
+    /// automaton the solver returns no strategy and uses <c>Desynchronizer</c> as a placeholder.
+    /// </summary>
     public bool IsComplete { get; }
 
-    /// <summary>Gets a value indicating whether arena exploration hit <see cref="SynchronizationGameOptions.MaxArenaStates"/>.</summary>
+    /// <summary>
+    /// Gets whether another arena state would have exceeded <see cref="SynchronizationGameOptions.MaxArenaStates"/>.
+    /// If <c>true</c>, the game is undecided, <see cref="WinningStrategy"/> is <c>null</c> and the
+    /// <c>Desynchronizer</c> value of <see cref="Winner"/> is only a placeholder. Check that this flag is
+    /// <c>false</c> and <see cref="IsComplete"/> is <c>true</c> before interpreting the winner.
+    /// </summary>
     public bool ArenaLimitExceeded { get; }
 
     /// <summary>
@@ -259,7 +288,7 @@ public sealed class SynchronizationGameResult
     /// <summary>Gets the number of arena states in the Desynchronizer's winning region.</summary>
     public int DesynchronizerWinningStateCount { get; }
 
-    /// <summary>Gets a memoryless winning strategy for <see cref="Winner"/>.</summary>
+    /// <summary>Gets a memoryless winning strategy for <see cref="Winner"/>, or <c>null</c> if undecided.</summary>
     public SynchronizationGameStrategy WinningStrategy { get; }
 
     /// <summary>Gets a snapshot of the options used to solve the game.</summary>
@@ -399,8 +428,11 @@ public static class SynchronizationGameAlgorithms
     /// <param name="automaton">The deterministic finite automaton.</param>
     /// <param name="options">Optional game configuration (turn order, mode, player alphabets, arena state limit).</param>
     /// <returns>
-    /// A <see cref="SynchronizationGameResult"/> containing the winner, exact minimax move count (when Synchronizer wins),
-    /// and a callable winning strategy for the winning player.
+    /// Check <c>IsComplete &amp;&amp; !ArenaLimitExceeded</c> before interpreting <see cref="SynchronizationGameResult.Winner"/>.
+    /// If both conditions hold, the result gives the winner, a winning strategy and, for a Synchronizer win,
+    /// the exact minimax move count. An incomplete automaton (<c>IsComplete = false</c>) or truncated exploration
+    /// (<c>ArenaLimitExceeded = true</c>) leaves the game undecided. In either case <c>Winner = Desynchronizer</c>
+    /// is a placeholder that says nothing about the outcome, and <c>WinningStrategy</c> is <c>null</c>.
     /// </returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="automaton"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when <see cref="SynchronizationGameOptions.MaxArenaStates"/> is not positive.</exception>
