@@ -41,7 +41,7 @@ public enum GfSafeVerificationMethod
     Verifier,
 
     /// <summary>
-    /// Explicit diagnoser (subset-construction observer) tracking attack certainty and post-detection uncontrollable reach.
+    /// Explicit diagnoser tracking attack certainty and reach under uncontrollable and forced actuator events.
     /// </summary>
     Diagnoser
 }
@@ -234,8 +234,8 @@ public sealed class GfSafeControllabilityResult
 /// <remarks>
 /// Tracks the observed event sequence against the nominal closed-loop observer <c>Obs(S / G)</c> and supervisor <c>S</c>.
 /// As soon as an observation falls outside <c>P_o(L(S / G))</c> or is disabled by <c>S</c>, <see cref="AttackDetected"/>
-/// becomes <c>true</c> and <see cref="CurrentEnabledEvents"/> disables all controllable events, leaving only
-/// uncontrollable events enabled (Carvalho, Wu, Kwong &amp; Lafortune, Automatica 2018).
+/// becomes <c>true</c>. The defense commands all controllable events off, but vulnerable actuators can
+/// override that command (Carvalho, Wu, Kwong &amp; Lafortune, Automatica 97, 2018, Algorithms 2 and 6).
 /// </remarks>
 public sealed class OnlineAttackDetector
 {
@@ -263,8 +263,9 @@ public sealed class OnlineAttackDetector
     /// </summary>
     /// <remarks>
     /// Before detection, returns the events enabled by the nominal supervisor at its current state.
-    /// Once <see cref="AttackDetected"/> is <c>true</c>, all controllable events are disabled and only
-    /// uncontrollable events remain enabled.
+    /// Once <see cref="AttackDetected"/> is <c>true</c>, returns only uncontrollable events. This is the
+    /// defense command, not the set of possible plant moves: vulnerable actuators can still force disabled
+    /// events (Carvalho et al., Automatica 97, 2018, Algorithm 2, step 9).
     /// </remarks>
     public IReadOnlyCollection<AbstractEvent> CurrentEnabledEvents
     {
@@ -351,6 +352,13 @@ public static class CyberAttackMitigationAlgorithms
     /// <param name="unsafeStates">The set of unsafe plant states <c>Q_unsafe</c>.</param>
     /// <param name="capabilities">The attacker's actuator and sensor compromise capabilities.</param>
     /// <returns>An <see cref="AttackedSystemModel"/> containing the attacked DFA and nominal observer.</returns>
+    /// <remarks>
+    /// Combines the three attack classes as discussed in Carvalho et al. (2018), Section 8.3.
+    /// After detection, states <c>(p,D)</c> record only the plant state. Following Algorithms 2 and 6,
+    /// they retain uncontrollable plant events and uncontrollable <c>e_a</c> copies of vulnerable
+    /// controllable events forced despite the disable-all command. Sensor variants are projected out
+    /// after detection: erasure has the same plant successor and insertion leaves the plant unchanged.
+    /// </remarks>
     /// <exception cref="ArgumentNullException">Thrown when any required argument is <c>null</c>.</exception>
     public static AttackedSystemModel BuildAttackedSystemModel(
         this DFA plant,
@@ -472,15 +480,14 @@ public static class CyberAttackMitigationAlgorithms
 
             if (cur.o < 0)
             {
-                // Attack detected: defense disables all controllable events; only uncontrollable events occur.
+                // The disable-all command cannot prevent forced actuator events.
                 foreach (var kv in sys.PlantTransitions[cur.p])
                 {
                     int eIdx = kv.Key;
-                    if (!sys.Events[eIdx].IsControllable)
-                    {
-                        var nextKey = (kv.Value, cur.s, -1, true);
-                        transitions.Add(new Transition(curState, sys.Events[eIdx], GetOrCreateState(nextKey)));
-                    }
+                    var ev = sys.Events[eIdx];
+                    if (ev.IsControllable && !vulnAct[eIdx]) continue;
+                    var trigger = ev.IsControllable ? GetActEvent(eIdx) : ev;
+                    transitions.Add(new Transition(curState, trigger, GetOrCreateState((kv.Value, cur.s, -1, true))));
                 }
                 continue;
             }
@@ -506,7 +513,7 @@ public static class CyberAttackMitigationAlgorithms
                     else
                     {
                         bool obsValid = obs.Transitions[cur.o].TryGetValue(eIdx, out int nextO);
-                        bool supValid = !sys.SupervisorAlphabet[eIdx] || sys.SupTransitions[cur.s].ContainsKey(eIdx);
+                        bool supValid = sys.AcceptsObservation(cur.s, eIdx);
                         int nextS = supValid ? sys.StepSupervisor(cur.s, eIdx) : cur.s;
                         var nextKey = (obsValid && supValid)
                             ? (nextP, nextS, nextO, cur.f)
@@ -551,7 +558,7 @@ public static class CyberAttackMitigationAlgorithms
                 if (!insertable[eIdx] || sys.Unobservable[eIdx]) continue;
 
                 bool obsValid = obs.Transitions[cur.o].TryGetValue(eIdx, out int nextO);
-                bool supValid = !sys.SupervisorAlphabet[eIdx] || sys.SupTransitions[cur.s].ContainsKey(eIdx);
+                bool supValid = sys.AcceptsObservation(cur.s, eIdx);
                 var insKey = (obsValid && supValid)
                     ? (cur.p, sys.StepSupervisor(cur.s, eIdx), nextO, true)
                     : (cur.p, cur.s, -1, true);
@@ -609,6 +616,12 @@ public static class CyberAttackMitigationAlgorithms
     /// A <see cref="GfSafeControllabilityResult"/> indicating whether the system is GF-safe controllable and,
     /// if not, providing a concrete counterexample attack trace reaching an unsafe state.
     /// </returns>
+    /// <remarks>
+    /// Tests safety before and at detection, then checks reachability through uncontrollable events and
+    /// forced vulnerable actuators (Carvalho et al., Automatica 97, 2018, Algorithm 2, step 9, and
+    /// Algorithm 6, steps 17–27). An observation, real or inserted, must be consistent with both the
+    /// nominal closed loop and the supervisor to avoid detection.
+    /// </remarks>
     /// <exception cref="ArgumentNullException">Thrown when any required argument is <c>null</c>.</exception>
     public static GfSafeControllabilityResult IsGfSafeControllable(
         this DFA plant,
@@ -634,11 +647,11 @@ public static class CyberAttackMitigationAlgorithms
         var vulnAct = CyberAttackInternalHelpers.BuildEventMask(sys, capabilities.VulnerableActuators);
         var erasable = CyberAttackInternalHelpers.BuildEventMask(sys, capabilities.ErasableSensors);
         var insertable = CyberAttackInternalHelpers.BuildEventMask(sys, capabilities.InsertableSensors);
-        var ucReach = CyberAttackInternalHelpers.ComputeUncontrollableBackwardReach(sys);
+        var postReach = CyberAttackInternalHelpers.ComputePostDetectionReach(sys, vulnAct);
 
         return method == GfSafeVerificationMethod.Diagnoser
-            ? VerifyGfSafeByDiagnoser(sys, vulnAct, erasable, insertable, ucReach)
-            : VerifyGfSafeByVerifier(sys, vulnAct, erasable, insertable, ucReach);
+            ? VerifyGfSafeByDiagnoser(sys, vulnAct, erasable, insertable, postReach)
+            : VerifyGfSafeByVerifier(sys, vulnAct, erasable, insertable, postReach);
     }
 
     private readonly struct VerifierKey : IEquatable<VerifierKey>
@@ -682,21 +695,18 @@ public static class CyberAttackMitigationAlgorithms
         bool[] vulnAct,
         bool[] erasable,
         bool[] insertable,
-        CyberAttackInternalHelpers.UncontrollableReach ucReach)
+        CyberAttackInternalHelpers.PostDetectionReach postReach)
     {
         var init = new VerifierKey(0, 0, false, 0, 0);
         var parents = new Dictionary<VerifierKey, VerifierParent> { [init] = null };
         var queue = new Queue<VerifierKey>();
         queue.Enqueue(init);
 
-        if (ucReach.IsBad[0])
-        {
-            var suffix = CyberAttackInternalHelpers.BuildUncontrollableSuffix(sys, ucReach, 0, detected: false);
-            var reached = suffix.Count > 0 ? suffix[suffix.Count - 1].TargetPlantState : sys.PlantStates[0];
-            return new GfSafeControllabilityResult(false, GfSafeVerificationMethod.Verifier, suffix, reached, 1);
-        }
+        if (sys.UnsafePlantStates[0])
+            return new GfSafeControllabilityResult(false, GfSafeVerificationMethod.Verifier,
+                Array.Empty<CyberAttackStep>(), sys.PlantStates[0], 1);
 
-        List<CyberAttackStep> Reconstruct(VerifierKey key, CyberAttackStep finalStep, int plantStateForSuffix, bool detectedAtFinal)
+        List<CyberAttackStep> Reconstruct(VerifierKey key)
         {
             var stack = new Stack<CyberAttackStep>();
             var cur = key;
@@ -705,11 +715,16 @@ public static class CyberAttackMitigationAlgorithms
                 if (p.Step != null) stack.Push(p.Step);
                 cur = p.Prev;
             }
-            var trace = new List<CyberAttackStep>(stack);
-            if (finalStep != null) trace.Add(finalStep);
-            var suffix = CyberAttackInternalHelpers.BuildUncontrollableSuffix(sys, ucReach, plantStateForSuffix, detectedAtFinal);
-            trace.AddRange(suffix);
-            return trace;
+            return new List<CyberAttackStep>(stack);
+        }
+
+        GfSafeControllabilityResult Unsafe(List<CyberAttackStep> trace, CyberAttackStep step, int nextAp)
+        {
+            trace.Add(step);
+            if (step.AttackDetected)
+                trace.AddRange(CyberAttackInternalHelpers.BuildPostDetectionSuffix(sys, postReach, nextAp));
+            return new GfSafeControllabilityResult(false, GfSafeVerificationMethod.Verifier, trace,
+                trace[trace.Count - 1].TargetPlantState, parents.Count);
         }
 
         while (queue.Count > 0)
@@ -743,11 +758,8 @@ public static class CyberAttackMitigationAlgorithms
                 {
                     int nextAs = sys.StepSupervisor(cur.As, eIdx);
                     var step = new CyberAttackStep(ev, null, CyberAttackKind.Normal, sys.PlantStates[nextAp], false);
-                    if (ucReach.IsBad[nextAp])
-                    {
-                        var trace = Reconstruct(cur, step, nextAp, false);
-                        return new GfSafeControllabilityResult(false, GfSafeVerificationMethod.Verifier, trace, trace[trace.Count - 1].TargetPlantState, parents.Count);
-                    }
+                    if (sys.UnsafePlantStates[nextAp])
+                        return Unsafe(Reconstruct(cur), step, nextAp);
                     var nextKey = new VerifierKey(nextAp, nextAs, cur.Attacked, cur.Np, cur.Ns);
                     if (!parents.ContainsKey(nextKey))
                     {
@@ -758,11 +770,8 @@ public static class CyberAttackMitigationAlgorithms
                 else if (enabledBySup && !sys.Unobservable[eIdx] && erasable[eIdx])
                 {
                     var step = new CyberAttackStep(ev, null, CyberAttackKind.SensorErasure, sys.PlantStates[nextAp], false);
-                    if (ucReach.IsBad[nextAp])
-                    {
-                        var trace = Reconstruct(cur, step, nextAp, false);
-                        return new GfSafeControllabilityResult(false, GfSafeVerificationMethod.Verifier, trace, trace[trace.Count - 1].TargetPlantState, parents.Count);
-                    }
+                    if (sys.UnsafePlantStates[nextAp])
+                        return Unsafe(Reconstruct(cur), step, nextAp);
                     var nextKey = new VerifierKey(nextAp, cur.As, true, cur.Np, cur.Ns);
                     if (!parents.ContainsKey(nextKey))
                     {
@@ -774,13 +783,9 @@ public static class CyberAttackMitigationAlgorithms
                 {
                     if (sys.Unobservable[eIdx] || erasable[eIdx])
                     {
-                        var kind = sys.Unobservable[eIdx] ? CyberAttackKind.ActuatorEnablement : CyberAttackKind.ActuatorEnablement;
-                        var step = new CyberAttackStep(ev, null, kind, sys.PlantStates[nextAp], false);
-                        if (ucReach.IsBad[nextAp])
-                        {
-                            var trace = Reconstruct(cur, step, nextAp, false);
-                            return new GfSafeControllabilityResult(false, GfSafeVerificationMethod.Verifier, trace, trace[trace.Count - 1].TargetPlantState, parents.Count);
-                        }
+                        var step = new CyberAttackStep(ev, null, CyberAttackKind.ActuatorEnablement, sys.PlantStates[nextAp], false);
+                        if (sys.UnsafePlantStates[nextAp])
+                            return Unsafe(Reconstruct(cur), step, nextAp);
                         var nextKey = new VerifierKey(nextAp, cur.As, true, cur.Np, cur.Ns);
                         if (!parents.ContainsKey(nextKey))
                         {
@@ -804,7 +809,7 @@ public static class CyberAttackMitigationAlgorithms
 
                 if (enabledBySup)
                 {
-                    bool supDefined = !sys.SupervisorAlphabet[eIdx] || sys.SupTransitions[cur.As].ContainsKey(eIdx);
+                    bool supDefined = sys.AcceptsObservation(cur.As, eIdx);
                     int nextAs = supDefined ? sys.StepSupervisor(cur.As, eIdx) : cur.As;
                     obsCandidates.Add((eIdx, nextAp, nextAs, cur.Attacked, CyberAttackKind.Normal, ev, !supDefined));
                 }
@@ -818,7 +823,7 @@ public static class CyberAttackMitigationAlgorithms
             for (int eIdx = 0; eIdx < sys.EventCount; eIdx++)
             {
                 if (!insertable[eIdx] || sys.Unobservable[eIdx]) continue;
-                bool supDefined = !sys.SupervisorAlphabet[eIdx] || sys.SupTransitions[cur.As].ContainsKey(eIdx);
+                bool supDefined = sys.AcceptsObservation(cur.As, eIdx);
                 int nextAs = supDefined ? sys.StepSupervisor(cur.As, eIdx) : cur.As;
                 obsCandidates.Add((eIdx, cur.Ap, nextAs, true, CyberAttackKind.SensorInsertion, null, !supDefined));
             }
@@ -826,24 +831,23 @@ public static class CyberAttackMitigationAlgorithms
             foreach (var cand in obsCandidates)
             {
                 var oEv = sys.Events[cand.oIdx];
-                // Check if this 1-step observable move enters uncontrollable backward reach of unsafe states
-                if (ucReach.IsBad[cand.nextAp])
+                bool twinMatches = sys.PlantTransitions[cur.Np].TryGetValue(cand.oIdx, out int nextNp)
+                    && sys.AcceptsObservation(cur.Ns, cand.oIdx);
+                if (postReach.IsBad[cand.nextAp] && (cand.immediateSupDetect || !twinMatches || sys.UnsafePlantStates[cand.nextAp]))
                 {
-                    bool nomCanMatch = !cand.immediateSupDetect
-                        && sys.PlantTransitions[cur.Np].ContainsKey(cand.oIdx)
-                        && sys.IsEnabledBySupervisor(cur.Ns, cand.oIdx)
-                        && (!sys.SupervisorAlphabet[cand.oIdx] || sys.SupTransitions[cur.Ns].ContainsKey(cand.oIdx));
-                    var step = new CyberAttackStep(cand.plantEv, oEv, cand.kind, sys.PlantStates[cand.nextAp], !nomCanMatch);
-                    var trace = Reconstruct(cur, step, cand.nextAp, !nomCanMatch);
-                    return new GfSafeControllabilityResult(false, GfSafeVerificationMethod.Verifier, trace, trace[trace.Count - 1].TargetPlantState, parents.Count);
+                    // A single nominal twin failing to match does not establish detection. Check the
+                    // observation history before switching to the post-detection event set.
+                    var trace = Reconstruct(cur);
+                    bool detected = cand.immediateSupDetect || (!twinMatches && !MatchesNominalRun(sys, trace, cand.oIdx));
+                    if (detected || sys.UnsafePlantStates[cand.nextAp])
+                    {
+                        var step = new CyberAttackStep(cand.plantEv, oEv, cand.kind, sys.PlantStates[cand.nextAp], detected);
+                        return Unsafe(trace, step, cand.nextAp);
+                    }
                 }
 
-                if (cand.immediateSupDetect) continue;
-
-                // Synchronize with nominal copy on the same observable event
-                if (sys.PlantTransitions[cur.Np].TryGetValue(cand.oIdx, out int nextNp)
-                    && sys.IsEnabledBySupervisor(cur.Ns, cand.oIdx)
-                    && (!sys.SupervisorAlphabet[cand.oIdx] || sys.SupTransitions[cur.Ns].ContainsKey(cand.oIdx)))
+                // All matching twins continue with the pre-detection control policy.
+                if (!cand.immediateSupDetect && twinMatches)
                 {
                     int nextNs = sys.StepSupervisor(cur.Ns, cand.oIdx);
                     var nextKey = new VerifierKey(cand.nextAp, cand.nextAs, cand.nextAttacked, nextNp, nextNs);
@@ -858,6 +862,37 @@ public static class CyberAttackMitigationAlgorithms
         }
 
         return new GfSafeControllabilityResult(true, GfSafeVerificationMethod.Verifier, Array.Empty<CyberAttackStep>(), null, parents.Count);
+    }
+
+    // Replay only this candidate observation sequence, keeping the verifier polynomial even when
+    // the full nominal observer is exponentially larger than the closed loop.
+    private static bool MatchesNominalRun(CyberAttackInternalHelpers.IndexedSystem sys, List<CyberAttackStep> prefix, int last)
+    {
+        var estimate = new HashSet<(int p, int s)> { (0, 0) };
+        var observations = prefix.Where(step => step.ObservedEvent != null).Select(step => sys.EventIndex[step.ObservedEvent]);
+        foreach (int observed in observations.Append(last))
+        {
+            var queue = new Queue<(int p, int s)>(estimate);
+            var next = new HashSet<(int p, int s)>();
+            while (queue.Count > 0)
+            {
+                var (p, s) = queue.Dequeue();
+                foreach (var move in sys.PlantTransitions[p])
+                {
+                    int e = move.Key;
+                    if (e == observed && sys.AcceptsObservation(s, e))
+                        next.Add((move.Value, sys.StepSupervisor(s, e)));
+                    else if (sys.Unobservable[e] && sys.IsEnabledBySupervisor(s, e))
+                    {
+                        var silent = (move.Value, sys.StepSupervisor(s, e));
+                        if (estimate.Add(silent)) queue.Enqueue(silent);
+                    }
+                }
+            }
+            if (next.Count == 0) return false;
+            estimate = next;
+        }
+        return true;
     }
 
     private readonly struct DiagTuple : IEquatable<DiagTuple>, IComparable<DiagTuple>
@@ -902,7 +937,11 @@ public static class CyberAttackMitigationAlgorithms
             _hash = h;
         }
 
-        public bool IsCertain => Items.Length > 0 && Items.All(t => t.Attacked);
+        // The unattacked tuples in this key are exactly the nominal observer estimate: they start
+        // in the nominal silent closure and advance only by nominal moves. No separate observer ID
+        // is needed to distinguish histories with different nominal estimates.
+        public bool CanObserve(CyberAttackInternalHelpers.IndexedSystem sys, int eIdx) =>
+            Items.Any(t => !t.Attacked && sys.PlantTransitions[t.Ap].ContainsKey(eIdx) && sys.AcceptsObservation(t.As, eIdx));
 
         public bool Equals(DiagStateSet other)
         {
@@ -921,7 +960,7 @@ public static class CyberAttackMitigationAlgorithms
         bool[] vulnAct,
         bool[] erasable,
         bool[] insertable,
-        CyberAttackInternalHelpers.UncontrollableReach ucReach)
+        CyberAttackInternalHelpers.PostDetectionReach postReach)
     {
         // Unobservable closure of a set of (ap, as, attacked) tuples, recording a witness step per reached tuple.
         Dictionary<DiagTuple, List<CyberAttackStep>> ExpandUnobservable(
@@ -1004,100 +1043,61 @@ public static class CyberAttackMitigationAlgorithms
         while (queue.Count > 0)
         {
             var (curSet, curPaths) = queue.Dequeue();
-            bool isCertain = curSet.IsCertain;
 
-            // Check if any tuple in this diagnoser state is in the uncontrollable backward reach of unsafe states
             foreach (var t in curSet.Items)
             {
-                if (ucReach.IsBad[t.Ap])
-                {
-                    var trace = new List<CyberAttackStep>(curPaths[t]);
-                    trace.AddRange(CyberAttackInternalHelpers.BuildUncontrollableSuffix(sys, ucReach, t.Ap, isCertain));
-                    var reached = trace.Count > 0 ? trace[trace.Count - 1].TargetPlantState : sys.PlantStates[t.Ap];
-                    return new GfSafeControllabilityResult(false, GfSafeVerificationMethod.Diagnoser, trace, reached, visited.Count);
-                }
+                if (sys.UnsafePlantStates[t.Ap])
+                    return new GfSafeControllabilityResult(false, GfSafeVerificationMethod.Diagnoser,
+                        curPaths[t], sys.PlantStates[t.Ap], visited.Count);
             }
 
-            // Once certain (attack detected), defense disables all controllable events; safe since none is in ucReach.
-            if (isCertain) continue;
-
-            // Expand observable transitions
             for (int eIdx = 0; eIdx < sys.EventCount; eIdx++)
             {
                 if (sys.Unobservable[eIdx]) continue;
                 var ev = sys.Events[eIdx];
+                bool nominal = curSet.CanObserve(sys, eIdx);
                 var nextSeeds = new List<(DiagTuple tuple, List<CyberAttackStep> path)>();
 
                 foreach (var t in curSet.Items)
                 {
-                    // Plant occurrence of eIdx
-                    if (sys.PlantTransitions[t.Ap].TryGetValue(eIdx, out int nextAp))
+                    bool detected = !nominal || !sys.AcceptsObservation(t.As, eIdx);
+
+                    // Handle first certainty on the incoming edge, before any silent moves can
+                    // use the old control command. Only undetected seeds enter the next closure.
+                    GfSafeControllabilityResult Advance(int nextAp, CyberAttackKind kind)
                     {
-                        bool enabledBySup = sys.IsEnabledBySupervisor(t.As, eIdx);
-                        if (enabledBySup)
+                        if (detected && !postReach.IsBad[nextAp]) return null;
+                        var plantEvent = kind == CyberAttackKind.SensorInsertion ? null : ev;
+                        var trace = new List<CyberAttackStep>(curPaths[t])
                         {
-                            bool supDefined = !sys.SupervisorAlphabet[eIdx] || sys.SupTransitions[t.As].ContainsKey(eIdx);
-                            if (!supDefined)
-                            {
-                                // Immediately detected
-                                if (ucReach.IsBad[nextAp])
-                                {
-                                    var trace = new List<CyberAttackStep>(curPaths[t])
-                                    {
-                                        new CyberAttackStep(ev, ev, CyberAttackKind.Normal, sys.PlantStates[nextAp], true)
-                                    };
-                                    trace.AddRange(CyberAttackInternalHelpers.BuildUncontrollableSuffix(sys, ucReach, nextAp, true));
-                                    return new GfSafeControllabilityResult(false, GfSafeVerificationMethod.Diagnoser, trace, trace[trace.Count - 1].TargetPlantState, visited.Count);
-                                }
-                            }
-                            else
-                            {
-                                var nextPath = new List<CyberAttackStep>(curPaths[t])
-                                {
-                                    new CyberAttackStep(ev, ev, CyberAttackKind.Normal, sys.PlantStates[nextAp], false)
-                                };
-                                nextSeeds.Add((new DiagTuple(nextAp, sys.StepSupervisor(t.As, eIdx), t.Attacked), nextPath));
-                            }
+                            new CyberAttackStep(plantEvent, ev, kind, sys.PlantStates[nextAp], detected)
+                        };
+                        if (detected)
+                        {
+                            trace.AddRange(CyberAttackInternalHelpers.BuildPostDetectionSuffix(sys, postReach, nextAp));
+                            return new GfSafeControllabilityResult(false, GfSafeVerificationMethod.Diagnoser,
+                                trace, trace[trace.Count - 1].TargetPlantState, visited.Count);
                         }
-                        else if (ev.IsControllable && vulnAct[eIdx])
+
+                        var next = new DiagTuple(nextAp, sys.StepSupervisor(t.As, eIdx), t.Attacked || kind != CyberAttackKind.Normal);
+                        nextSeeds.Add((next, trace));
+                        return null;
+                    }
+
+                    if (sys.PlantTransitions[t.Ap].TryGetValue(eIdx, out int target))
+                    {
+                        bool enabled = sys.IsEnabledBySupervisor(t.As, eIdx);
+                        if (enabled || vulnAct[eIdx])
                         {
-                            // Immediately detected actuator enablement
-                            if (ucReach.IsBad[nextAp])
-                            {
-                                var trace = new List<CyberAttackStep>(curPaths[t])
-                                {
-                                    new CyberAttackStep(ev, ev, CyberAttackKind.ActuatorEnablement, sys.PlantStates[nextAp], true)
-                                };
-                                trace.AddRange(CyberAttackInternalHelpers.BuildUncontrollableSuffix(sys, ucReach, nextAp, true));
-                                return new GfSafeControllabilityResult(false, GfSafeVerificationMethod.Diagnoser, trace, trace[trace.Count - 1].TargetPlantState, visited.Count);
-                            }
+                            var failure = Advance(target, enabled ? CyberAttackKind.Normal : CyberAttackKind.ActuatorEnablement);
+                            if (failure != null) return failure;
                         }
                     }
 
-                    // Sensor insertion of eIdx
                     if (insertable[eIdx])
                     {
-                        bool supDefined = !sys.SupervisorAlphabet[eIdx] || sys.SupTransitions[t.As].ContainsKey(eIdx);
-                        if (!supDefined)
-                        {
-                            if (ucReach.IsBad[t.Ap])
-                            {
-                                var trace = new List<CyberAttackStep>(curPaths[t])
-                                {
-                                    new CyberAttackStep(null, ev, CyberAttackKind.SensorInsertion, sys.PlantStates[t.Ap], true)
-                                };
-                                trace.AddRange(CyberAttackInternalHelpers.BuildUncontrollableSuffix(sys, ucReach, t.Ap, true));
-                                return new GfSafeControllabilityResult(false, GfSafeVerificationMethod.Diagnoser, trace, trace[trace.Count - 1].TargetPlantState, visited.Count);
-                            }
-                        }
-                        else
-                        {
-                            var nextPath = new List<CyberAttackStep>(curPaths[t])
-                            {
-                                new CyberAttackStep(null, ev, CyberAttackKind.SensorInsertion, sys.PlantStates[t.Ap], false)
-                            };
-                            nextSeeds.Add((new DiagTuple(t.Ap, sys.StepSupervisor(t.As, eIdx), true), nextPath));
-                        }
+                        var failure = Advance(t.Ap, CyberAttackKind.SensorInsertion);
+                        if (failure != null) return failure;
                     }
                 }
 
@@ -1174,6 +1174,9 @@ internal static class CyberAttackInternalHelpers
             return SupTransitions[sIdx].ContainsKey(eIdx);
         }
 
+        public bool AcceptsObservation(int sIdx, int eIdx) =>
+            !SupervisorAlphabet[eIdx] || SupTransitions[sIdx].ContainsKey(eIdx);
+
         public int StepSupervisor(int sIdx, int eIdx)
         {
             if (!SupervisorAlphabet[eIdx]) return sIdx;
@@ -1188,7 +1191,7 @@ internal static class CyberAttackInternalHelpers
         public Dictionary<int, int>[] Transitions;
     }
 
-    public sealed class UncontrollableReach
+    public sealed class PostDetectionReach
     {
         public bool[] IsBad;
         public int[] NextEvent;
@@ -1456,7 +1459,7 @@ internal static class CyberAttackInternalHelpers
         };
     }
 
-    public static UncontrollableReach ComputeUncontrollableBackwardReach(IndexedSystem sys)
+    public static PostDetectionReach ComputePostDetectionReach(IndexedSystem sys, bool[] vulnAct)
     {
         int n = sys.PlantCount;
         var rev = new List<(int from, int eIdx)>[n];
@@ -1466,7 +1469,7 @@ internal static class CyberAttackInternalHelpers
         {
             foreach (var kv in sys.PlantTransitions[p])
             {
-                if (!sys.Events[kv.Key].IsControllable)
+                if (!sys.Events[kv.Key].IsControllable || vulnAct[kv.Key])
                     rev[kv.Value].Add((p, kv.Key));
             }
         }
@@ -1505,7 +1508,7 @@ internal static class CyberAttackInternalHelpers
             }
         }
 
-        return new UncontrollableReach
+        return new PostDetectionReach
         {
             IsBad = isBad,
             NextEvent = nextEvent,
@@ -1513,21 +1516,21 @@ internal static class CyberAttackInternalHelpers
         };
     }
 
-    public static List<CyberAttackStep> BuildUncontrollableSuffix(
+    public static List<CyberAttackStep> BuildPostDetectionSuffix(
         IndexedSystem sys,
-        UncontrollableReach ucReach,
-        int startPlantState,
-        bool detected)
+        PostDetectionReach postReach,
+        int startPlantState)
     {
         var suffix = new List<CyberAttackStep>();
         int cur = startPlantState;
-        while (!sys.UnsafePlantStates[cur] && ucReach.NextState[cur] >= 0)
+        while (!sys.UnsafePlantStates[cur] && postReach.NextState[cur] >= 0)
         {
-            int eIdx = ucReach.NextEvent[cur];
-            int next = ucReach.NextState[cur];
+            int eIdx = postReach.NextEvent[cur];
+            int next = postReach.NextState[cur];
             var ev = sys.Events[eIdx];
             var obsEv = sys.Unobservable[eIdx] ? null : ev;
-            suffix.Add(new CyberAttackStep(ev, obsEv, CyberAttackKind.Normal, sys.PlantStates[next], detected));
+            var kind = ev.IsControllable ? CyberAttackKind.ActuatorEnablement : CyberAttackKind.Normal;
+            suffix.Add(new CyberAttackStep(ev, obsEv, kind, sys.PlantStates[next], attackDetected: true));
             cur = next;
         }
         return suffix;
